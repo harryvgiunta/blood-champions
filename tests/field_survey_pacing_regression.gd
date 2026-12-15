@@ -142,7 +142,7 @@ func ready(director: RunDirector, new_ground: bool = true) -> bool:
 	if new_ground:
 		check(raising_frames >= 2 and is_instance_valid(director.stage) and director.stage.get_instance_id() == private_id,
 			"The stage must be built over frames, then the same instance moved to the live world")
-		if director.stands_whole_map():
+		if director.biome_id in RunDirector.RUN_BIOMES and not director.shop_level:
 			if rendered:
 				check(submitted.has("skin"), "No private draw of a reserved skinned mesh before publication")
 				check(submitted.has("override"), "No private draw of the dressed surface overrides")
@@ -153,7 +153,11 @@ func ready(director: RunDirector, new_ground: bool = true) -> bool:
 				if director.biome_id == "wilderness":
 					check(submitted.has("weapon"), "No dressed hand submitted before publication")
 				print("MUSTER_DRAW ", director.biome_id, " meshes=", submitted.keys().filter(func(k): return k is int).size())
-			check(reserved.size() == director._roster.size(), "The private roster must be the entire opening encounter")
+			check(not reserved.is_empty() and reserved.size() == director._spawn_done
+				and reserved.size() + director._queue.size() == director._roster.size(),
+				"The gate readies every opening body and preserves all later arrivals")
+			if director.biome_id == "caves":
+				check(not director._queue.is_empty(), "Ordinary cave gates hold reinforcements back")
 			for mob in director._mobs:
 				if not mob is RunDirector.BloodSpawn:
 					check(reserved.has(mob.get_instance_id()), "A readied actor was rebuilt at publication")

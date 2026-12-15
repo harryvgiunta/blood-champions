@@ -1,8 +1,8 @@
 # The run — levels, shops, bosses, keys
 
-A Blood Champions run is twenty stages: **Forest 1–10, Cave 11–20**. The town is
-the lobby and the walk-in Armory is where a player decides what to carry. The
-Start Run Portal opens the Forest; claiming the Cave boss's rewards wins the run.
+A run is thirty stages: **Forest 1–10, Cave 11–20, Black Sanctuary 21–30**.
+Kit up at the town Armory and take the Start Run Portal to the Forest. Claiming
+all rewards after the Sanctuary boss wins the run.
 
 > **Design record:** the Crab Champions-shaped loop — gate contracts, typed
 > chests, trials, and the decisions behind them — is in
@@ -11,13 +11,13 @@ Start Run Portal opens the Forest; claiming the Cave boss's rewards wins the run
 > feature research is in [crab-feature-backlog.md](crab-feature-backlog.md).
 >
 > **Pacing:** two fights, then a shopping stop. Repeat three times, then fight
-> the boss. The rhythm starts over in the Cave.
+> the boss. The rhythm starts over in each new biome.
 
 ## The counters
 
 | Counter | Meaning |
 | --- | --- |
-| `level` | the global stage, 1..20 |
+| `level` | the global stage, 1..30 |
 | `wave` | the level inside its depth block, 1..10 |
 | `stage_index` | the depth block, 0-based (`(level - 1) / 10`) |
 | `shop_level` | wave 3, 6 or 9 — protected stalls; claiming the reward reveals the gates. Perimeter Blood Spawn need not be cleared. |
@@ -25,21 +25,18 @@ Start Run Portal opens the Forest; claiming the Cave boss's rewards wins the run
 | `boss_level` | `level % 10 == 0` - the faction's boss and its escort |
 | `level_cleared` | the objective is complete (wave swept or faction boss defeated) and the rewards stand on the ground |
 | `active_contract` | the gate the party took: its trial, biome/faction and promised chest |
-| `run_biome_id` | Forest (`wilderness`) for 1–10, Cave (`caves`) for 11–20; a Blood Pit does not change it |
+| `run_biome_id` | Forest (`wilderness`) for 1–10, Cave (`caves`) for 11–20, Black Sanctuary (`sanctuary`) for 21–30; a Blood Pit does not change it |
 | `biome_id` | the current encounter ground, including a possible `arena` combat detour |
 
 Each biome has fights at **1–2, 4–5 and 7–8**, **markets at 3 and 6**,
 a **full shop at 9** and a **boss at 10**. Claiming every floor reward
 reveals the next routes. Combat stages offer three current-biome contracts; a
 seeded **50% chance** replaces exactly one destination with the Blood Pit.
-Markets, shops and bosses each have one current-biome gate. After the Forest
-boss falls and all rewards are claimed, **one Cave portal** opens. No fixed
-stage or biome transition offers Blood Pit. After the Cave boss's final claim,
-the run ends in victory; there is no stage 21.
-
-Every new stage replaces the ground, even if its biome is unchanged. Each
-biome uses all five rotating layouts before drawing another set. The final
-boss gate at the floor 19 shop always opens **Black Sanctuary**, outside that rotation.
+Markets, shops and bosses each have one current-biome gate. Claim every reward
+on floor 10 to enter the Cave and on floor 20 to enter **Black Sanctuary**.
+Neither transition can divert you to the Pit. Every floor rebuilds the ground.
+Forest and Cave rotate through five layouts each. Black Sanctuary has a fixed
+pentagram layout, with its own encounters, markets, trials and final boss.
 
 Each gate is a **contract**, not just a door: the biome, a trial, and the next
 chest's surface and tier. The three trials:
@@ -77,7 +74,8 @@ Each destination draws from these **16 shared challenges** and **four local elit
 
 A local elite roll **adds** the named foe without shrinking the normal roster:
 Forest offers a runt, warden, archer or grimoire; Cave
-offers a bat, hell beast, gargoyle or succubus. The Pit adds an iron, swift or
+offers a bat, hell beast, gargoyle or succubus. The Sanctuary adds a Brimstone
+Ram or Ashen Gargoyle, including armoured and swift variants. The Pit adds an iron, swift or
 vicious clone (+50% life, speed or damage respectively), or a veteran with the
 next depth's kit. The Pit still sends one duelist at a time.
 
@@ -93,7 +91,7 @@ it improves. A drawback does not qualify a card for another chest category.
 | `weapons` | rows tagged with a weapon family (bow, staff, sword, two_hand, dagger, shield, melee, ranged) | cards |
 | `damage` | direct damage, elemental oils, damage over time, counter and conditional bonuses, splashes and bursts | cards |
 | `health` | max HP, heals, lifesteal, regen, damage taken, dodge, block | cards |
-| `stamina` | Deep Reserves (+10% base maximum), Stamina on Kill and Victor's Breath (+20 per kill each), Efficient Attacks and Efficient Abilities (5% less cost), Efficient Skill (−8 stamina for T) | cards |
+| `stamina` | Deep Reserves (+10% base maximum), Stamina on Kill and Victor's Breath (+20 per kill each), Efficient Attacks and Efficient Abilities (5% less cost), Efficient Skill (−8 stamina for F and G) | cards |
 | `speed` | movement speed, air jumps, roll speed and distance, slide speed, duration and damage, spell casting speed and skill cooldown | cards |
 | `luck` | luck, drops, chests, shop and gold | cards |
 | `critical` | crit chance, crit multiplier, mega crit, crit bursts | cards |
@@ -121,7 +119,9 @@ current weapon, and upgrade caps. A depleted shelf stays short or empty; it
 never substitutes unrelated rewards. Selection rechecks the displayed reward's
 identity and eligibility before awarding it.
 
-Ability chests draw from the combat ability catalog rather than the modifier pool. Every offer fits the recipient's current weapon and offhand. A choice can teach an ability or increase its run rank, up to the cap. If fewer distinct choices fit, the chest offers fewer. Rank is recorded on the recipient's run, not their permanent ledger. Clearing the first stage of each biome (floors 1 and 11) gives each player a separate common Damage chest alongside the opening reward. The opening reward favors Ability while eligible choices remain. An ordinary gate can promise an Ability chest, but it does not add the bonus Damage chest.
+**Ability chests** offer two level-ups and one new technique when possible. Your free starter counts as a known ability. If one category runs short, the chest fills the remaining slots from the other. Offers must fit your gear, never repeat a technique in the same hand and stop at rank 10. Ranks reset between runs.
+
+When everyone can still gain an ability, each biome opens with an Ability chest and one of the three gates after each market offers another (floors 4, 7, 14, 17, 24 and 27). Other gates can also roll Ability. The separate common Damage chest on floors 1, 11 and 21 offers **Level Up Skill** for both F and G unless they are already at level 11.
 
 Speed Demon adds 5% movement speed per rank. Long Roll adds 0.5 m of travel
 per rank without changing the roll's duration. Low Slide adds 7% slide duration
@@ -144,15 +144,13 @@ same-biome gate, has fresh ground and its own loading identity.
 
 How enemies arrive depends on the destination:
 
-- **The wood and the caves stand the whole level at once.** Every body the
-  budget buys is on the map before the level's first drawn frame, spread across
-  the ground the party has to sweep (`RogueliteStage.spread_points`): no two
-  closer than the ground allows, none inside a terrace's stone or the chamber's
-  rock, and none within **nine metres** of the party's own line (a little over
-  half the play radius in a chamber, which is one room and not an island). The
-  level is **cleared by sweeping the map** - the last body on the ground - so a
-  party reads the fight as a place to take rather than a queue to outlast, and
-  the depth curve, not a frame budget, decides how many bodies the ground holds.
+- **Forest and Black Sanctuary** field the rolled faction roster at entry.
+- **Hollow fights** open with at most one bat or adult spider and up to two
+  ground enemies solo, plus one more ground foe per extra player. The boss
+  always joins the opening group on floor 20. While combat continues, the first
+  reinforcement arrives after five seconds, then one every 2.5 seconds solo.
+  Larger parties receive their larger reserves faster. No kills are required
+  for the next arrival. Clearing the field brings the next enemy in immediately.
 - **The pit still queues.** A clone is a duellist and a ring of them walked in
   together is a wall, so the arena keeps the drip: the first body after **five
   seconds**, then **4.5, four, 3.5, three, 2.5, two, 1.6, 1.1 and 0.5**, with
@@ -167,12 +165,13 @@ How enemies arrive depends on the destination:
 A level is clear when nothing is owed and nothing is standing - `_queue` empty
 and `_live_mobs()` zero - on either kind of map.
 
-## The two biomes and Blood Pit
+## The three biomes and Blood Pit
 
 | Gate | Biome | Faction | Pool base | Blow base | Speed base | What it fights |
 | --- | --- | --- | --- | --- | --- | --- |
 | Watchers | `wilderness` | watchers | ×1.00 | ×1.00 | ×1.00 | runts, wardens, bowmen, cursed grimoires from level 2, and a dedicated caster from level 5 |
 | Demons | `caves` | demons | ×1.45 | ×1.35 | ×1.05 | spawns, goats, succubi, beasts, gargoyles and screech bats |
+| Black Sanctuary | `sanctuary` | Caldera Brood | ×1.45 | ×1.35 | ×1.05 | Brimstone Rams, Ashen Gargoyles and Magma Salamanders |
 | Blood clones | `arena` | clones | ×0.85 | ×0.45 | ×1.00 | rangers with a rolled loadout - their damage is their kit, not a multiplier |
 
 From **level two**, every Hollow **archer** in a wave draws one of the **ranged
@@ -345,9 +344,9 @@ A **DPS dummy** stands to the right of the main counter at each stop, inside the
 protected area. Its meter shows the party's combined damage per second over the
 last two seconds. Practice hits don't grant gold or loot.
 
-At markets (3, 6, 13, 16), press **G** at the blue **Gear Stall** to the left of the
+At markets (3, 6, 13, 16, 23, 26), press **R** at the blue **Gear Stall** to the left of the
 main counter. It shares stock, sales and re-roll prices with **Gear Shop** at
-the main counter. Full shops (9, 19) have only the main counter. Each shelf
+the main counter. Full shops (9, 19, 29) have only the main counter. Each shelf
 rolls makeshift or leather armor for all five slots. Common pieces have two
 stats. One or two pieces are Uncommon with a third stat. Buying equips the
 displayed piece and drops any replaced owned gear at your feet.
@@ -374,10 +373,8 @@ signed compacts. A capped item drops out of training and ordinary offers.
 
 ## Level flow
 
-1. The gate taken stands the party on the island and queues the wave after a
-   1.6 s beat. On the wood and the caves the whole queue is posted on the map
-   that same frame, spread across it; on the pit the mobs feed in from the queue
-   at the live cap.
+1. The gate brings the party onto fresh ground. The Forest and Sanctuary open
+   with a full encounter. Hollow and Blood Pit reinforcements arrive in stages.
 2. On an ordinary combat floor, spend the faction queue and finite Blood Spawn hatch and defeat the posted enemies. A crowded floor waits for a clear spawn rather than placing two bodies on the same post. Trading floors are not gated on the brood. On a boss floor, defeating the faction boss ends the encounter without clearing every add.
 
    Wave mobs keep pursuing a standing party member when they lose sight. On the high road and tower spans, they use the ramps to reach the same level as their quarry. If a hunter stops gaining ground, it can follow a wall away from the player to get out of a pocket, or scramble over a shallow pit lip with clear headroom and a walkable landing. Attacks still need a usable position; reaching the spot directly below a player on a bridge is not melee contact.
@@ -397,23 +394,23 @@ signed compacts. A capped item drops out of training and ordinary offers.
    player can claim the shared Key chest. Only then, with all rewards settled, do the next routes appear; disconnected owners don't
    strand survivors. Optional kill caches and leftover cards never block
    travel. The host chooses the next gate.
-5. The **markets** at levels 3, 6, 13 and 16 have two stalls, a reward chest and
+5. The **markets** at levels 3, 6, 13, 16, 23 and 26 have two stalls, a reward chest and
    **1–4 breakable health fountains**. Breaking a fountain restores 35 HP to each
    standing player within 4 m and in line of sight. Rich Ground doesn't change
    the count. Claim the chest to reveal three gates back to combat.
-6. Level 9 (and 19) is the full **shop**: a larger stall and reward chest, with no weapon replacements.
+6. Levels 9, 19 and 29 have a full **shop**: a larger stall and reward chest, with no weapon replacements.
    Claim the reward to reveal one current-biome boss gate. All three trading stops
    pay the chest promised by their incoming gate, including its surface and tier.
-8. Defeating either boss leaves a hoard for each player and one Key chest for the party. Opening the Key chest banks three unlock keys per player, once. Surviving escorts and pending births leave without extra kill income. Travel still waits for every floor reward claim.
-9. The Forest's final claim reveals one Cave portal to stage 11; the Cave's
-   final claim ends the run victoriously, with no further gate.
+7. Defeating each boss leaves a hoard for each player and one Key chest for the party. Opening the Key chest banks three unlock keys per player, once. Surviving escorts and pending births leave without extra kill income. Travel still waits for every floor reward claim.
+8. The Forest's final claim reveals one Cave portal to stage 11; the Cave's
+   final claim reveals one Black Sanctuary portal to stage 21.
 
 Nothing dead follows the party: `_begin_level` clears the field through
 `_free_mobs`, which frees the living **and** the corpses they left, so a
 five-minute corpse lies for the level it fell on and never into the next one.
 The ragdoll keeps the creature's live size through the fall and the settled pose; the shared hold removes it intact at expiry. `CorpseHold` drops the `ELITE`/`BOSS` tag on death, not when the corpse expires.
 
-Stage 20 is the finale: defeat the Cave boss and claim all rewards to win. A
+Stage 30 is the finale: defeat the Sanctuary boss and claim all rewards to win. A
 wipe — a live wave with nobody standing — ends the run early. Both return the
 band to Hearthstead. The host sends the reached stage,
 biome, total kills, keys earned and party purse before teardown. Each seat
@@ -433,8 +430,9 @@ Every run floor has a separate, finite hatch. It does not spend the faction's
 budget or its random numbers. Packs of three arrive from 4–6 separated nests;
 solo levels 1–4 budget 12 arrivals with six ordinary attackers at once. Levels
 5–10 use a quarter of the normal hatch, including the trading perimeter and
-boss floor. The Cave uses its full hatch. Each extra player adds 50% of the
-solo arrivals. The town is not a run floor.
+boss floor. Ordinary Hollow floors keep their full hatch but release packs
+at 1.5-second intervals, starting 1.5 seconds after entry. Each extra player
+adds 50% of the solo arrivals. The town is not a run floor.
 
 Slow bodies pursue at 4.225 m/s and fast ones at 6.825 m/s before level tuning.
 A biter commits to a lane: its jaw tests range, height and cover at 60% of the
@@ -640,17 +638,19 @@ are authored with each layout. Enemy placement samples the actual mesh and the
 capsule-eroded navigation surface, including holes, slopes and cover. Navigation
 routes follow ramps and causeways; local steering still handles nearby bodies.
 
-### Black Sanctuary · floor 20
+### Black Sanctuary · floors 21–30
 
 From the south landing, cross the causeway to the obsidian pentagram. The
-Cave boss starts on the central seal, with escort posts in the chain choir
+final boss starts on the central seal, with escort posts in the chain choir
 (west), throne hall (north) and furnace (east). Follow the sapphire, ruby and
 amber glass to tell them apart. The gilded edge is a ward: it stops both jumps
 and projectiles. The magma below is scenery, not a second floor. Defeat the
 boss and collect every hoard and the shared Key chest at the seal to win.
 
-**Caldera Brood** replaces the ordinary Cave escort on this floor only. The
-central boss and the separate Blood Spawn nests keep their usual rules.
+The **Caldera Brood** occupies the Sanctuary. Its flying group builds from
+one Ashen Gargoyle to four, leaving room for ground enemies from floor 21.
+Floor 30 crowns a Brimstone Ram or Ashen Gargoyle as the boss. Blood Spawn
+still emerge from separate nests.
 
 - **Brimstone Rams** lower their horns for just under a second. The glowing
   chevrons show the full lane, including the run past you. Roll **across**
@@ -663,7 +663,7 @@ central boss and the separate Blood Spawn nests keep their usual rules.
   The pools cool after three seconds. Jump clear or lead the swarm away.
 
 To visit directly during a run, the host can open **F9 → Travel**, enter
-**20** under **Floor** and choose **GO**.
+**21** under **Floor** and choose **GO**. Enter **30** for the boss fight.
 
 ### Rebuilding the layouts
 
@@ -739,7 +739,7 @@ The town's four counters (`PlayerState.VENDORS`' three stalls and the
 quartermaster's desk) sell **medicine and nothing else**: a linen bandage and a
 healing draught, each out of the shared purse and into the band's medicine stock.
 `Z` uses a bandage; `V` uses a draught. The keepers do not sell steel. Walk east between Brann and Vey
-into the Armory; its open doorway connects the square directly to the aisles. Press **G** at a stand to fit any weapon or shield without keys. With a one-handed main weapon fitted, **Shift+G** at a one-handed weapon stand selects it for the offhand, including a pair of the same weapon. Two-handed weapons still require both hands. Armor and utility offhands are not issued here. Each practice dummy measures its own incoming damage over two seconds.
+into the Armory; its open doorway connects the square directly to the aisles. Press **R** at a stand to fit any weapon or shield without keys. With a one-handed main weapon fitted, **Shift+R** at a one-handed weapon stand selects it for the offhand, including a pair of the same weapon. Two-handed weapons still require both hands. Armor and utility offhands are not issued here. Each practice dummy measures its own incoming damage over two seconds.
 
 Each weapon has its own model, including the three axes and the throwing knife.
 The same piece appears in either hand, on its stand, on the ground and in flight.
@@ -762,7 +762,7 @@ Cyan offers the default technique. With a weapon in each hand, the middle amber
 pedestal offers **Three Strike** instead of Crosscut or Needle Rush. Stow the
 second weapon to restore the original choice. The amethyst **Discipline**
 pedestal is specific to the implement: swap a club for
-an axe and Cairn Choir becomes Amber Hew. Press **G** at a pedestal to select
+an axe and Cairn Choir becomes Amber Hew. Press **R** at a pedestal to select
 it for free. The crown and CHOSEN inscription mark the selection. Shields have no lesson or free skill rank.
 
 ### Worn slots
@@ -823,7 +823,7 @@ the remaining experimental rows marked `ready: false`, which are never offered.
 
 A Gear chest offers **two different armor slots and either a Blood Signet or an
 Ember Amulet**. It never offers a weapon, shield or focus. Aim at a piece to
-read its roll. **G**, **left click** or **pad A** equips just that piece;
+read its roll. **R**, **left click** or **pad A** equips just that piece;
 cancelling and reopening keeps the same three offers. Replaced owned gear drops
 at your feet. Armory loans never turn into loot.
 
@@ -895,15 +895,23 @@ A successful parry flashes **Parry!** in gold above your crosshair. A full block
 
 With a bow, hold **right mouse** to repeat **three-arrow basic volleys**. Each volley costs **36 stamina** before discounts, exactly three times a single shot, and each arrow deals **80%** damage. This volley does not roll a replacement technique. Right mouse takes priority while both buttons are held; left mouse retains ordinary shots and wheel-selected nocks.
 
-At the **Skill Lectern** just inside the Armory on the right, press **G** to browse skills. Use the mouse or arrow keys to preview, **Enter** or **Equip on T** to choose, and **Esc** to cancel. All 19 choices work with every weapon. If your saved skill is no longer offered, it stays equipped until you replace it. Your selection is personal, persists between runs and does not change your Starter Rite. Use **T** to activate the skill. Its cooldown follows you across weapon swaps.
+At the **Skill Lectern** just inside the Armory on the right, press **R** to browse skills. Use the mouse or arrow keys to preview, **F** or **G** to equip to that key, **Enter** for F and **Esc** to cancel. Both slots use the same 26 choices with any weapon. Each has its own cooldown and charges, even if you bind the same skill twice. Both selections persist across runs and weapon swaps, independently of your Starter Rite. Saved choices stay in slot order. New characters start with **Throw** on F and **Fan of Knives** on G.
 
-With **Throw** (the default), T launches your main weapon at full speed. A throw can catch enemies up to 0.6 m beyond their outline. Each item deals **twice** the modified damage of a normal swing (including a staff sweep) or a fully drawn arrow or bolt. Hitting an enemy or scenery sends out a **1.5 m shockwave** for **40% damage**. It won't hit the same enemy twice, hurt allies or pass through walls. The **5-second cooldown** starts on launch and follows you across weapon swaps. From cover you still need a clear line of fire.
+- **The Boys** summons one copy of your champion per skill level for 8 seconds. Copies attack and cast at twice the normal speed, use the other equipped skill and cannot summon more copies. They deal 25% damage and take four times normal damage. Recasting replaces the group.
+- **Ambush** hides you and increases movement speed by 10% per skill level (+10% at level 1, +110% at level 11). Attacking ends both effects, even on a miss. The opening attack deals double damage to enemies facing away when you commit. A sharp snap and a violet flash mark the first bonus hit. Incoming area attacks can still hit you.
+- **Fly** lifts you for 3 seconds at run speed. Look up or down while flying forward to climb or dive. Release movement to hover.
+- **Avatar** turns you silver for 8 seconds. Attack at half speed, deal triple damage and take half damage.
+- **Big Arrow** flies slowly for up to 90 m and stuns for 2 seconds. Its 250% weapon damage doubles after 20 m and triples after 40 m, scaling continuously with distance.
+- **Pyromancer** roots you for 2.4 seconds. Track targets with the crosshair while five mortars launch in sequence. Each arcs for up to 0.8 seconds, then explodes and leaves fire for 3 seconds.
+- **Grapple Hook** reaches 36 m and pulls you to the first foe or surface hit. A skewered foe takes 300% weapon damage. Hold the key to cling to scenery, release mid-pull to carry your momentum, or release from a wall to spring away.
 
-**Skill progression:** Level Up Skill from Damage rewards or shops increases your skill from level 1 to 11 during the run. Each choice grows differently. Fan of Knives gains two knives per level and unlocks a rotating triple fan at level 11. Meteor gains blast radius and damage. The Armory previews the growth of each skill.
+**Throw** (default F) launches your main weapon at full speed. A throw can catch enemies up to 0.6 m beyond their outline. Each item deals **twice** the modified damage of a normal swing (including a staff sweep) or a fully drawn arrow or bolt. Hitting an enemy or scenery sends out a **1.5 m shockwave** for **40% damage**. It won't hit the same enemy twice, hurt allies or pass through walls. The **5-second cooldown** starts on launch and follows you across weapon swaps.
 
-**Skill modifiers** follow the equipped skill. Heavy Skill adds 100% damage and 20% of base cooldown per rank. Quick Skill subtracts 10% of the same base per rank. Efficient Skill saves 8 stamina per rank after attack discounts, down to zero. Repeats pay once and share one cooldown. See [Skill upgrades](upgrade-pool.md#skill-upgrades) for odds, elements and stacking.
+**Skill progression:** Level Up Skill from Damage rewards or shops raises both skills from level 1 to 11 during the run. Each choice grows differently. Fan of Knives gains two knives per level and unlocks a rotating triple fan at level 11. Meteor gains blast radius and damage. The Armory previews the growth of each skill.
 
-Every committed attack needs its full stamina cost: **8** per dagger swing, **14** per one-handed melee swing, **24** per two-handed or physical staff swing, and **12 per arrow or bolt**. Skills on T pay for one basic attack. Cancelling a draw is free. Each successful triggered technique or shield counter pays its listed ability price on top of the attack or block; every extra spell layer must pay separately. Without enough stamina, the base attack continues without that ability. Direct staff spells pay only their listed ability cost. **Efficient Attacks** and **Efficient Abilities** each reduce their respective costs by 5% per stack, up to ten stacks / 50%.
+**Skill modifiers** apply to both slots. Heavy Skill adds 100% damage and 20% of base cooldown per rank. Quick Skill subtracts 10% of the same base per rank. Efficient Skill saves 8 stamina per rank after attack discounts, down to zero. Repeats pay once and share one cooldown. See [Skill upgrades](upgrade-pool.md#skill-upgrades) for odds, elements and stacking.
+
+Every committed attack needs its full stamina cost: **8** per dagger swing, **14** per one-handed melee swing, **24** per two-handed or physical staff swing, and **12 per arrow or bolt**. Skills on F and G each pay for one basic attack. Cancelling a draw is free. Each successful triggered technique or shield counter pays its listed ability price on top of the attack or block; every extra spell layer must pay separately. Without enough stamina, the base attack continues without that ability. Direct staff spells pay only their listed ability cost. **Efficient Attacks** and **Efficient Abilities** each reduce their respective costs by 5% per stack, up to ten stacks / 50%.
 
 **Deep Reserves** adds 10% of base maximum stamina per stack. **Stamina on Kill** and **Victor's Breath** each restore 20 stamina per stack. Both pay once per enemy to the credited killer, never above maximum stamina. Each card stacks ten times.
 
@@ -913,9 +921,9 @@ Main-hand swings and ranged shots roll compatible performed weapon techniques, i
 
 With a staff, **left mouse alternates two-handed high and low sweeps at greatsword speed**, **right mouse casts the selected spell starter**, and either wheel direction keeps the physical overhead. The sweeping grip straddles the shaft's middle. Ordinary sweeps cover floor-level enemies as well as standing foes, without needing to aim into the ground; reach, walls and the two-target limit still apply. Hold either mouse button to repeat; right-click casting takes priority while both are held. The right-click base cast is guaranteed when its stamina cost is affordable. Physical swings roll spell starters and learned spells, and can perform a learned two-handed melee technique. Successful affordable spells run alongside the swing or cast without stealing its animation. Staves qualify for both two-handed melee and spell upgrades, so a build can specialize in close combat or ranged casting.
 
-**Ember Edge** is now an active T skill for any weapon. Press T to ignite your attacks for **7 seconds**. Contacts add **18 fire damage** with a **0.7 m** splash at level 1, without a second hit on the primary victim. Each additional level adds 3 fire damage and 0.08 m of reach. Repeated casts from Double or Triple Skill multiply the fire damage, not the duration.
+**Ember Edge** works on either key with any weapon. Activate it to ignite your attacks for **7 seconds**. Contacts add **18 fire damage** with a **0.7 m** splash at level 1, without a second hit on the primary victim. Each additional level adds 3 fire damage and 0.08 m of reach. Repeated casts from Double or Triple Skill multiply the fire damage, not the duration.
 
-An existing character with the old Ember Edge starter moves it to T and keeps Fireball as the default staff spell.
+An existing character with the old Ember Edge starter moves it to slot 1 and keeps Fireball as the default staff spell.
 
 An ability reward grants a compatible technique or raises an existing rank. **Abilities** shows spells, techniques and bonus attacks. **Damage Mods** shows outgoing damage effects; **Upgrades** holds speed, defense and other bonuses. The inspector gives the selected entry's full effect, chance and power. Dropping a tradable rank removes one rank; the starter supplied by a weapon and bound Greed bargains cannot be traded. Earned run ranks clear in town.
 
@@ -1144,8 +1152,8 @@ them, so a legendary promise is readable from the entry line. Presentation only:
 the director still owns the reward.
 
 **The draft** (`world_draft.gd`): a compass locates chests this player can open.
-Press **G** in reach. The offers rise above the lid and stay in the world; look
-at a specimen with the character's crosshair to read it. Press and release **G**,
+Press **R** in reach. The offers rise above the lid and stay in the world; look
+at a specimen with the character's crosshair to read it. Press and release **R**,
 **left click** or **pad A** on that same specimen to take it. Esc, Tab or pad B
 closes the draft without spending the chest. Other players do not see your draft.
 

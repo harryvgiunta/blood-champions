@@ -108,7 +108,7 @@ func check_rewards_and_stacks(player: Player) -> void:
 	player.set_weapon("dagger_iron")
 	player.apply_stats()
 	check(Combat.skill_stamina(player.body) == 0.0 and not player.chest_draft(Mods.CHEST_STAMINA,
-		Mods.RARITY_COMMON, IDS.size()).has("efficient_skill"), "free T leaves room for useful Stamina offers")
+		Mods.RARITY_COMMON, IDS.size()).has("efficient_skill"), "free F leaves room for useful Stamina offers")
 	player.body.rig.apply_loadout(State.build_loadout("staff_fire", "", {}))
 	player.set_weapon("staff_fire")
 	player.apply_stats()

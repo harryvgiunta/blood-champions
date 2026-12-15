@@ -310,6 +310,9 @@ func check_zoom(controller) -> void:
 func check_live_input(controller, host_id: int, guest_id: int) -> void:
 	var host = controller.body_of(host_id)
 	var guest = controller.body_of(guest_id)
+	check(not controller._command(key_event(KEY_R)) and not controller._command(key_event(KEY_T)),
+		"the skill controller leaves R for world interactions and T unbound")
+	check(not controller.apply_action(guest_id, "cover", Vector3.FORWARD), "the host rejects a retired cover command")
 	for keycode in [KEY_BRACKETLEFT, KEY_BRACKETRIGHT, KEY_F1, KEY_F2, KEY_1, KEY_0, KEY_TAB]:
 		controller._unhandled_input(key_event(keycode))
 	check(controller.active_actor == host and host.rig.weapon == "sword" and not guest.is_local,

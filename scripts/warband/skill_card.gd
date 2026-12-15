@@ -223,7 +223,8 @@ static func ability_entry(id: String, rank: int, starter: bool, staff: bool) -> 
 		"element": copy.element, "tint": copy.tint, "brief": copy.trigger, "stats": stats,
 		"detail": copy.action, "status": copy.status}
 
-static func mod_entry(id: String, rank: int, engine, family: String, skill_id: String = "throw") -> Dictionary:
+static func mod_entry(id: String, rank: int, engine, family: String, skill_id: String = "throw",
+		skill_f_id: String = SkillRules.DEFAULT_F) -> Dictionary:
 	var rarity := Mods.rarity_of(id)
 	var row := Mods.get_mod(id)
 	var group := Mods.inventory_group_of(id)
@@ -237,12 +238,12 @@ static func mod_entry(id: String, rank: int, engine, family: String, skill_id: S
 		if tagged and not engine.row_matches(family, row):
 			family = str(row.tags[0]) # A shield quotes the shield, not the sword beside it.
 		for key in row.get("stats", {}):
-			var line := _stat_line(engine, family, str(key), tagged, skill_id)
+			var line := _stat_line(engine, family, str(key), tagged, skill_id, skill_f_id)
 			if not line.is_empty(): lines.append(line)
 	var brief := str(lines[0]) if not lines.is_empty() else rarity.capitalize()
 	var stats := "Current totals: " + "  ·  ".join(lines) if not lines.is_empty() else ""
 	if id == "level_up_skill":
-		stats += "\n" + SkillRules.growth(skill_id)
+		stats += "\n" + _skill_details(skill_id, skill_f_id)
 	if not active:
 		brief = "Inactive"
 		stats = "Inactive with current equipment"
@@ -251,7 +252,22 @@ static func mod_entry(id: String, rank: int, engine, family: String, skill_id: S
 		"name": Mods.name_of(id), "detail": detail, "icon": InventoryArt.mod_icon(id), "stats": stats}
 
 
-static func _stat_line(engine, family: String, key: String, tagged: bool, skill_id: String) -> String:
+## Share the level but spell out each skill's benefit. A mirrored loadout
+## needs only one set of numbers, tagged with both bindings.
+static func _skill_details(first: String, second: String, reduction: Variant = null, level := 1) -> String:
+	var lines := PackedStringArray()
+	for id: String in [first, second]:
+		var keys := "F/G" if first == second else ("F" if id == first else "G")
+		var heading := "[%s] %s" % [keys, SkillRules.title(id)]
+		if reduction == null:
+			lines.append(heading + "\n" + SkillRules.growth(id))
+		else:
+			lines.append("%s: %s s" % [heading, String.num(Combat.throw_interval(reduction, id, level), 2)])
+		if first == second: break
+	return "\n".join(lines)
+
+
+static func _stat_line(engine, family: String, key: String, tagged: bool, skill_id: String, skill_f_id: String) -> String:
 	match key:
 		"wave_step": return "" # Already reflected in wave_damage.
 		"proc_coeff_mult": return "" # Projectile metadata, not a bonus to damage or odds.
@@ -264,9 +280,10 @@ static func _stat_line(engine, family: String, key: String, tagged: bool, skill_
 	# The wave scales a fixed base, not the swing that released it.
 	if key == "wave_damage": return "Base damage per crescent: %s" % String.num(value * 60.0, 2)
 	if key == "throw_cooldown_reduction":
-		return "Skill cooldown: %s s" % String.num(Combat.throw_interval(value, skill_id), 2)
+		var level := 1 + int(engine.stat("skill_level"))
+		return "Skill cooldowns\n" + _skill_details(skill_id, skill_f_id, value, level)
 	if key == "skill_level":
-		return "%s · Level %d/%d" % [SkillRules.title(skill_id), 1 + int(value), SkillRules.MAX_LEVEL]
+		return "Level %d/%d" % [1 + int(value), SkillRules.MAX_LEVEL]
 	if PERCENT_LABEL.has(key):
 		return "%s: %s%%" % [PERCENT_LABEL[key], String.num(value * 100.0, 2)]
 	if key == "crit_mult_flat": value = engine.crit_multiplier()
@@ -295,7 +312,7 @@ static func carried(body) -> Array[Dictionary]:
 			entries.append(entry)
 	var family := AbilityRules.primary_family(rig)
 	for row in run.engine.mod_list():
-		entries.append(mod_entry(row.id, row.stacks, run.engine, family, body.skill_id))
+		entries.append(mod_entry(row.id, row.stacks, run.engine, family, body.skill_id, body.skill_f_id))
 	return entries
 
 static func tip(entry: Dictionary) -> String:

@@ -380,7 +380,7 @@ static func _flat(v: Vector3) -> Vector3:
 
 
 func _eligible(body) -> bool:
-	return is_instance_valid(body) and body != self and Blast.living(body) and not _protected(body.global_position)
+	return Senses.can_target(body) and body != self and Blast.living(body) and not _protected(body.global_position)
 
 
 func hunt(body: Node3D) -> void:
@@ -472,6 +472,8 @@ func _physics_process(delta: float) -> void:
 		if _received:
 			_replay(delta)
 		return
+	if _prey != null and not Senses.can_target(_prey):
+		_prey = null # Finish the committed lane without following the body.
 	_motion_rate = Elements.motion(self)
 	if _motion_rate == 0.0:
 		_achieved = Vector3.ZERO

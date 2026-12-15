@@ -1,6 +1,8 @@
 extends Node
 ## A grounded sprint-crouch burst. The owning controller still resolves all collisions.
 const SlideSfx = preload("res://scripts/audio/sfx.gd")
+const SkillEffects = preload("res://scripts/skills/skill_effects.gd")
+const Crouch = preload("res://scripts/crouch.gd")
 const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 const DURATION := 0.75
 const START_SPEED := 10.5
@@ -26,6 +28,7 @@ var start_speed := START_SPEED
 var end_speed := END_SPEED
 var _start_direction := Vector3.FORWARD
 var contact_damage := 0.0
+var _strike: SkillEffects.Strike
 var _collider: CollisionShape3D
 var _contact := PhysicsShapeQueryParameters3D.new()
 var _wall := PhysicsRayQueryParameters3D.new()
@@ -39,14 +42,14 @@ func _still_at_travel_end(body: CharacterBody3D) -> bool:
 
 func setup_contacts(collider: CollisionShape3D) -> void:
 	_collider = collider
-	_contact.shape = collider.shape # Cover resizes this very capsule as the body ducks.
+	_contact.shape = collider.shape # Follow the live capsule as the body ducks.
 	_contact.collision_mask = HOSTILES
 	_wall.collision_mask = 1
 	_wall.hit_from_inside = true
 
-func try_start(body: CharacterBody3D, stance: Node, sprinting: bool, rolling: bool) -> bool:
+func try_start(body: CharacterBody3D, stance: Crouch, sprinting: bool, rolling: bool) -> bool:
 	if active or not sprinting or rolling or not body.is_on_floor() \
-		or stance.active or stance.crouched or stance.crouch_requested:
+		or stance.crouched or stance.crouch_requested:
 		return false
 	if not _still_at_travel_end(body):
 		return false
@@ -60,13 +63,13 @@ func try_start(body: CharacterBody3D, stance: Node, sprinting: bool, rolling: bo
 	progress = 0.0
 	speed = start_speed
 	active = true
-	stance.crouch_requested = true
+	_strike = SkillEffects.commit(body) if contact_damage > 0.0 else null
 	return true
 
-func step(delta: float, body: CharacterBody3D, stance: Node, desired_direction: Vector3, rolling: bool) -> Vector3:
+func step(delta: float, body: CharacterBody3D, stance: Crouch, desired_direction: Vector3, rolling: bool) -> Vector3:
 	if not active:
 		return Vector3.ZERO
-	if not body.is_on_floor() or not _still_at_travel_end(body) or not stance.crouch_requested or stance.active or rolling:
+	if not body.is_on_floor() or not _still_at_travel_end(body) or not stance.crouch_requested or rolling:
 		reset()
 		return Vector3.ZERO
 	# Commit only the part of the solver tick the slide owns. Keep it active
@@ -189,7 +192,8 @@ func _pay_contact(space: PhysicsDirectSpaceState3D, hit: Dictionary, body: Chara
 	var hp := float(target.get("health"))
 	if target.has_method("note_attacker"):
 		target.call("note_attacker", body)
-	target.call("take_damage", contact_damage, source)
+	target.call("take_damage", contact_damage * (_strike.factor(target) if _strike != null else 1.0), source)
 	if not is_instance_valid(target) or float(target.get("health")) < hp:
 		SlideSfx.play("body", _wall.from)
 		CombatReceipts.record_fx("slide", _wall.from, source)
+		if _strike != null and is_instance_valid(target): _strike.landed(target, hp - float(target.get("health")))

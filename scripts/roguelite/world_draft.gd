@@ -263,7 +263,7 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventKey:
 		if not event.echo:
 			match event.keycode:
-				KEY_G:
+				KEY_R:
 					_confirm_edge(&"interact", event.pressed)
 				KEY_ESCAPE, KEY_TAB:
 					if event.pressed:

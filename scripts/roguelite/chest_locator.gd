@@ -1,7 +1,7 @@
 extends Control
 ## A pocket compass, not another reticle. Every locally collectible chest gets
 ## a pip; the brass needle and distance take the soul to the nearest one. The
-## actual in-reach verb still belongs to the world's G resolver (revive, stall
+## actual in-reach verb still belongs to the world's R resolver (revive, stall
 ## and another player's chest can all take precedence).
 
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")

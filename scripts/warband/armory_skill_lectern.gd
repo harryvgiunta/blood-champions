@@ -57,9 +57,9 @@ static func build(gallery: Node3D, solids: StaticBody3D) -> void:
 	Kit.add_box(m, Vector3(2.47, .72, .05), Vector3(0, 3.08, -.25), enamel)
 	m.commit(stand, "IlluminatedFolio")
 	stand.add_child(Plasma.shell(AABB(SEAL - Vector3(.46, .46, .12), Vector3(.92, .92, .24)), AQUA))
-	_label(stand, "T", SEAL + Vector3.BACK * .24, .014, Display)
+	_label(stand, "F / G", SEAL + Vector3.BACK * .24, .009, Display)
 	_label(stand, "Skill Lectern", Vector3(0, 3.19, -.20), .0069, Display)
-	_label(stand, "G   ·   ANY WEAPON", Vector3(0, 2.91, -.20), .0029, Letter)
+	_label(stand, "R   ·   ANY WEAPON", Vector3(0, 2.91, -.20), .0029, Letter)
 
 
 static func _label(parent: Node3D, text: String, at: Vector3, pitch: float, font: Font) -> void:

@@ -111,7 +111,7 @@ func _chosen_files(biome: String, variation: int) -> PackedStringArray:
 		files.append(ArenaLayout.DIR + id + ".glb")
 		files.append(ArenaLayout.DIR + id + "_navigation.res")
 	var layers := PackedStringArray(["terrain_noise"])
-	if biome == "caves" and variation == ArenaLayout.SANCTUARY:
+	if biome == "sanctuary":
 		const SanctuaryArt := preload("res://scripts/sanctuary_mob_visual.gd")
 		for path: String in SanctuaryArt.MODELS.values(): files.append(path)
 		for key in ArenaLayout.Sanctuary.MAPS:
@@ -120,7 +120,7 @@ func _chosen_files(biome: String, variation: int) -> PackedStringArray:
 			files.append(CaveKit.DIR + "textures/cave_basalt_" + channel + ".png")
 		layers.append_array(PackedStringArray(["rock", "rock_n", "granite", "granite_n", "flame",
 			"stone_blocks", "bone", "bone_n"]))
-	if biome != "caves":
+	elif biome != "caves":
 		# The title's threaded world load normally already holds these panoramas.
 		var sky: Texture2D = WorldEnvironmentKit.OUTDOORS[biome].sky
 		files.append(sky.resource_path)

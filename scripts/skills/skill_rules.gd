@@ -2,12 +2,15 @@ extends RefCounted
 ## The Armory's third choice. These identifiers are independent of the weapon
 ## starter catalogue, including when two actions share a name (e.g. Barrage).
 const MAX_LEVEL := 11
+const DEFAULT_F := "fan_of_knives"
 # Append only: existing saves and compact co-op snapshots use this order.
 const IDS := [
 	"throw", "fan_of_knives", "ember_edge", "earthsplitter", "whirling_axe",
 	"blade_dance", "earthquake", "impale", "bladestorm", "shield_ricochet",
 	"arrow_rain", "barrage", "meteor", "fire_tornado", "fire_nova", "flame_wall",
 	"phoenix", "bone_prison", "bone_shrapnel", "raise_dead", "soul_harvest", "corpse_explosion",
+	"the_boys", "ambush", "fly", "avatar",
+	"big_arrow", "pyromancer", "grapple_hook",
 ]
 
 const STEEL := Color("8ce6d7")
@@ -83,6 +86,27 @@ const SKILLS := {
 	"corpse_explosion": {"cd": 8.0, "color": BONE, "sound": "grave",
 		"text": "Detonate up to three fallen spirits. Each deals 45% of its former maximum health within 4 m.",
 		"growth": "+5 points of damage and +0.2 m per level. One extra corpse every three levels."},
+	"the_boys": {"cd": 18.0, "color": GOLD, "sound": "grave_seed",
+		"text": "Summon one copy per skill level for 8 s. Copies attack and cast at 200% speed, deal 25% damage and take 4× damage. They cannot summon more copies.",
+		"growth": "+1 copy per level. Recasting replaces the group."},
+	"ambush": {"cd": 12.0, "color": BONE, "sound": "ember_fold",
+		"text": "Turn invisible and move 10% faster per skill level until you attack. Strike from behind for 200% damage and a violet flash.",
+		"growth": "+10% move speed per level, starting at level 1. −0.4 s base cooldown per additional level."},
+	"fly": {"cd": 10.0, "color": SKY, "sound": "wind",
+		"text": "Fly at run speed for 3 s. Move with WASD and look up or down to climb or dive. Stop moving to hover.",
+		"growth": "−0.3 s base cooldown per level."},
+	"avatar": {"cd": 20.0, "color": Color("daeaff"), "sound": "stone_lock",
+		"text": "Turn silver for 8 s. Gain 200% more damage, attack 50% slower and take 50% less damage.",
+		"growth": "−0.6 s base cooldown per level."},
+	"big_arrow": {"cd": 9.0, "color": SKY, "sound": "lance_loose",
+		"text": "Fire a huge, slow arrow up to 90 m. It stuns for 2 s and deals 250% weapon damage, doubled at 20 m and tripled at 40 m.",
+		"growth": "+20% weapon damage per level before the distance multiplier."},
+	"pyromancer": {"cd": 16.0, "color": FIRE, "sound": "cinder_loose",
+		"text": "Stand still for 2.4 s and lob five giant mortars. Aim each with the crosshair. Each lands after a short delay and leaves fire for 3 s.",
+		"growth": "+12% weapon damage per impact per level."},
+	"grapple_hook": {"cd": 8.0, "color": STEEL, "sound": "throw",
+		"text": "Fire a chain hook up to 36 m. Skewer a foe for 300% weapon damage and pull yourself in. Hold to cling to scenery; release to fly free.",
+		"growth": "+25% weapon damage per level."},
 }
 
 # Keep old bindings playable without offering them to new loadouts.
@@ -109,9 +133,15 @@ static func growth(id: String) -> String:
 static func color(id: String) -> Color:
 	return SKILLS[id].color
 
-static func cooldown(id: String) -> float:
-	return SKILLS[id].cd
+static func cooldown(id: String, rank := 1) -> float:
+	var reduction := 0.0
+	match id:
+		"ambush": reduction = 0.4
+		"fly": reduction = 0.3
+		"avatar": reduction = 0.6
+	return SKILLS[id].cd - reduction * (rank - 1)
 
 static func level(actor) -> int:
 	var run = actor.get("roguelite") if is_instance_valid(actor) else null
-	return 1 + int(run.engine.stat("skill_level")) if is_instance_valid(run) else 1
+	if is_instance_valid(run): return 1 + int(run.engine.stat("skill_level"))
+	return int(actor.get_meta(&"boy_level", 1)) if is_instance_valid(actor) else 1

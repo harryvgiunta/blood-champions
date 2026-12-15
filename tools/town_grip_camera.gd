@@ -172,7 +172,7 @@ func beat(label: String, frames: int) -> void:
 		tick += 1
 		actor.input_age = 0.0
 		actor.combat.set_aim(actor.global_position + Vector3(0.0, 1.3, -5.0))
-		actor.step(DT, [], tick)
+		actor.step(DT, [])
 		actor.rig.advance_animation(DT)
 		if tick % 3 == 1: guest.apply_snapshot(actor.snapshot(), tick)
 		else: guest.rig.advance_animation(DT)

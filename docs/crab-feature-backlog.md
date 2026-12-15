@@ -164,7 +164,7 @@ effort band; “Now” means it reuses existing systems.
 | ---: | --- | --- | --- | --- | --- |
 | 7 | **Difficulty + Challenge Level + medals** | Easy/Normal/Nightmare/Ultra Chaos; red/green modifiers; per-weapon medals | A Hearthstead “Blood Oath” board: 3–4 tiers, 6 red modifiers, optional green gifts; Oath points; per-weapon depth medals. | L | **The biggest long-term win.** Do after the cheap trio. |
 | 8 | **Combo meter** | Combo 1–5, reset on damage; Damage Combo / Crystal Combo | Personal kill combo, max 5, direct hits reset it, DoT ticks do not; HUD; 2–3 rows. | M | **Next.** Skill expression and a reason to chain fights. |
-| 9 | **Ally revive + gate vote** | Revival zones; majority portal vote | Hold G to revive a downed ally; party pips on the gate cards, host confirms. | M | **Next.** The co-op layer. |
+| 9 | **Ally revive + gate vote** | Revival zones; majority portal vote | Hold R to revive a downed ally; party pips on the gate cards, host confirms. | M | **Next.** The co-op layer. |
 | 10 | **Boss/Elite decay + armour** | Bosses take reduced damage that decays; extra bosses on loop; armour | Boss starts at 40–50% damage reduction, decays over 20–30 s; armour plates; phase at 50% health. | M/L | **Next.** Makes boss fights last long enough to matter. |
 
 ### Tier 3 — deep build and pacing
@@ -367,7 +367,7 @@ Source: [Game Mechanics](https://crabchampions.wiki.gg/wiki/Game_Mechanics),
 
 ### 6.2 Co-op revive and gate vote
 
-**Revive.** Hold `G` beside a downed ally for 2.5 s:
+**Revive.** Hold `R` beside a downed ally for 2.5 s:
 
 - Moving, guard-breaking or taking a direct hit interrupts.
 - The revived body stands at 25–50% of its pool; one revive per body per level.

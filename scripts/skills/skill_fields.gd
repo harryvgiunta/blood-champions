@@ -289,8 +289,8 @@ func _launch(c) -> void:
 	var actor = c.actor
 	# Echo casts add another explosion and shower to the same flight, not
 	# another vertical impulse. Preserve spent air jumps and lateral control.
-	if c.copy_index == 0 and not actor.roll.active and not actor.air.strike_flight \
-			and actor.combat.stagger_time <= 0.0 and actor.cover.prepare_jump():
+	if c.copy_index == 0 and actor.skill_effects.root_left <= 0.0 and not actor.roll.active and not actor.air.strike_flight \
+			and actor.combat.stagger_time <= 0.0 and actor.crouch.prepare_jump():
 		if actor.slide.active:
 			actor.slide.reset()
 			actor.rig.set_slide(-1.0, Vector3.FORWARD)

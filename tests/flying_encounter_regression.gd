@@ -74,14 +74,18 @@ func progression() -> void:
 		for level in range(1, Director.FINAL_LEVEL + 1):
 			var step := posmod(level - 1, Director.LEVELS_PER_ISLAND) + 1
 			if step in Director.SHOP_STOPS: continue
-			var biome := "wilderness" if level <= 10 else "caves"
-			var index := 0 if level <= 10 else 1
+			var index := int((level - 1) / Director.LEVELS_PER_ISLAND)
+			var biome: String = Director.RUN_BIOMES[index]
 			var budget := director._budget_at(index, step, 1.0)
 			dice.seed = 1201 + sample
 			rites.seed = 7001 + sample
 			var wave := director._roll_wave(level, biome, budget, {}, dice, rites)
 			var flyers := flyer_count(wave)
-			if level == 5:
+			if biome == "sanctuary":
+				check(flyers == ceili(step / 3.0), "Caldera flocks build within their own depth block")
+				var species := wave.map(func(spec): return spec.species)
+				check("brimstone_ram" in species and "magma_salamander" in species, "every Sanctuary fight funds its ground pack")
+			elif level == 5:
 				check(flyers < previous, "the smaller Forest waves also thin the flying group")
 			else:
 				check(flyers >= previous, "the flying group grows within each population band")
@@ -91,8 +95,8 @@ func progression() -> void:
 			for spec in wave:
 				spent += float(spec.cost)
 				if spec.kind == "flying":
-					if level == Director.FINAL_LEVEL and not spec.get("boss", false):
-						check(spec.species == "ashen_gargoyle", "Sanctuary replaces the ordinary bat escort, not the seeded boss")
+					if biome == "sanctuary":
+						check(spec.species == "ashen_gargoyle", "Sanctuary fliers and flying bosses belong to the Caldera")
 					else:
 						check(spec.species == ("screech_bat" if biome == "caves" else "cursed_grimoire"), "only Cave encounters field bats, including elites and bosses")
 					if spec.get("elite", false): saw_flying_elite = true
@@ -107,7 +111,7 @@ func progression() -> void:
 			previous = flyers
 	check(counts[11] > counts[10] and counts[20] > counts[11], "the Cave restores the full flying group and builds toward its boss")
 	check(saw_flying_elite, "the level allotment still admits ranked flyers")
-	for level in [2, 8, 11, 20]:
+	for level in [2, 8, 11, 20, 22, 28]:
 		check(flyer_count(director._roll_wave(level, "arena", 40.0, {}, dice, rites)) == 0, "Blood Pit remains a clone encounter")
 	var bat_cost := 0.0
 	for row: Dictionary in Director.FACTIONS.demons:

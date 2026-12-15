@@ -86,6 +86,9 @@ const EVENTS := {
 		"db": -6.0, "pitch": [0.95, 1.05], "unit_size": 5.0, "max_distance": 44.0},
 	"lance_stop": {"folder": "forge", "stem": "lance_stop", "count": 3,
 		"db": -4.0, "pitch": [0.94, 1.06], "unit_size": 5.5, "max_distance": 42.0},
+	# A short, higher metallic snap above the attack's ordinary impact.
+	"ambush_hit": {"folder": "forge", "stem": "lance_stop", "count": 3,
+		"db": -6.0, "pitch": [1.28, 1.40], "unit_size": 6.0, "max_distance": 48.0},
 	"bone_break": {"folder": "forge", "stem": "bone_break", "count": 3,
 		"db": -4.0, "pitch": [0.92, 1.05], "unit_size": 5.5, "max_distance": 42.0},
 	# A graze is readable nearby but never carries as far as the terminal.

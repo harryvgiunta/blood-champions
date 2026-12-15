@@ -301,7 +301,7 @@ func tick(delta: float) -> void:
 		elif node.flying: node._physics_process(delta)
 	if moving:
 		var travelling: bool = not body.ability.step_velocity(delta).is_zero_approx()
-		body.step(delta, [], 0)
+		body.step(delta, [])
 		# After the travel window the normal locomotion controller brakes its
 		# momentum. Measure the skill's distance before that separate motion.
 		if travelling: committed_travel = -body.position.z

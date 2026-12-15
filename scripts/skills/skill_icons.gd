@@ -79,6 +79,28 @@ const SHARD := """
 <path fill="#fffbe5" d="M0 7L0 31L-8 38L-4 28Z"/>
 <path fill="#50edc0" d="M-4 44L0 61L4 46Z"/>"""
 
+const SENTINEL := """
+<path fill="url(#steel)" stroke="#101a30" stroke-width="3" d="M-28 32L-24 16L-10 10H10L24 16L28 32L0 38Z"/>
+<path fill="#234263" d="M-23 21L0 30L23 21L17 32L0 36L-17 32Z"/>
+<path fill="url(#gold)" stroke="#181b2b" stroke-width="3" d="M-17 6V-13Q-17 -25 0 -29Q17 -25 17 -13V6L0 24Z"/>
+<path fill="#102038" d="M-15 -7L0 -2L15 -7V0L4 5L2 18H-2L-4 5L-15 0Z"/>
+<path fill="#e1fffb" d="M-13 -4L-4 -1V2L-11 0ZM13 -4L4 -1V2L11 0Z"/>
+<path fill="url(#steel)" d="M0 -35L5 -28L2 -7L0 -2L-2 -7L-5 -28Z"/>"""
+const PINION := """
+<path fill="url(#steel)" stroke="#102444" stroke-width="2" d="M44 53C39 27 26 37 8 11Q8 34 26 40L10 35Q14 49 31 52L17 51Q24 63 39 64Z"/>
+<path fill="#fffde1" d="M8 11Q22 29 36 33L23 30ZM11 36L32 45L22 44ZM18 52L35 56L27 57Z"/>
+<path fill="#4b8ab2" d="M19 30L38 39L41 47ZM24 46L40 50L39 55ZM29 58L39 59L37 62Z"/>
+<path fill="#9aeaf9" d="M16 62Q30 76 38 67L28 84L29 74ZM29 12L35 18L34 27L26 20Z"/>"""
+
+const COMET := """
+<path fill="url(#fire)" d="M-10 4Q-21 -11 -36 -51Q-27 -39 -19 -36Q-23 -45 -35 -58Q-12 -47 -4 -30L-3 -39Q10 -24 11 -3Z"/>
+<path fill="#ffcf43" d="M-8 4Q-10 -17 -26 -37L-11 -25L-17 -40Q4 -20 7 -2Z"/>
+<circle r="13" fill="#ff6b25" stroke="#631624" stroke-width="2"/>
+<circle r="10" fill="#ffdf56"/><path fill="#fffde6" d="M-6 3L-7 -5L-3 -9L4 -7L8 1L4 6L0 3L0 -2Z"/>"""
+const LINK := """
+<rect x="-7" y="-12" width="14" height="24" rx="7" fill="none" stroke="#071a28" stroke-width="9"/>
+<rect x="-7" y="-12" width="14" height="24" rx="7" fill="none" stroke="url(#steel)" stroke-width="5"/>"""
+
 static func _figure(id: String) -> String:
 	match id:
 		"throw":
@@ -151,6 +173,32 @@ static func _figure(id: String) -> String:
 <circle cx="35" cy="56" r="21" fill="#18465f" stroke="#fff6ce" stroke-width="2"/>
 <path fill="url(#steel)" d="M35 35L41 49L56 56L41 62L35 77L29 62L14 56L29 49Z"/>
 <circle cx="35" cy="56" r="8" fill="url(#gold)" stroke="#254568" stroke-width="3"/>""" + _stamp(GLINT, "translate(78 38) scale(1.3)")
+		"big_arrow":
+			return """
+<path fill="#74caff" d="M8 49L31 12L43 9ZM45 87L80 55L84 42ZM9 61L36 31L28 47ZM36 86L59 61L54 73Z"/>
+<g transform="rotate(45 48 48)">
+<path fill="url(#steel)" stroke="#112446" stroke-width="3" d="M48 49L32 68L32 82L39 75L34 87L34 95L48 86L62 95L62 87L57 75L64 82L64 68Z"/>
+<path fill="#2984bc" d="M34 70L45 59V65L34 76ZM62 70L51 59V65L62 76ZM37 88L45 77V83ZM59 88L51 77V83Z"/>
+<path fill="url(#gold)" stroke="#261c31" stroke-width="3" d="M43 24H53V89L48 97L43 89Z"/>
+<path fill="#fffed2" d="M45 28H48V90L45 87Z"/>
+<path fill="url(#steel)" stroke="#101932" stroke-width="3" d="M48 -2L69 40L54 34L48 45L42 34L27 40Z"/>
+<path fill="#346298" d="M48 3L65 37L48 26V40L43 31L32 36Z"/>
+<path fill="#fffde8" d="M48 3L48 26L32 36Z"/>
+<path fill="url(#gold)" d="M48 10L53 29L48 37L43 29Z"/>
+</g>""" + _stamp(GLINT, "translate(65 20) scale(.8)")
+		"pyromancer":
+			return """
+<path fill="#ed5034" d="M7 49Q24 -16 78 24Q31 -3 7 49M11 62Q16 32 37 29Q20 38 11 62"/>
+<path fill="url(#fire)" d="M8 71L24 78L19 65L36 75L35 57L46 71L54 61L58 77L84 69L73 80L88 83Q55 92 14 84Z"/>
+<path fill="#fff7a1" d="M18 82L36 81L42 73L49 81L68 78L62 83Z"/>""" + _stamp(COMET, "translate(32 50) rotate(16) scale(.47)") + _stamp(COMET, "translate(78 34) rotate(-19) scale(.57)") + _stamp(COMET, "translate(58 52) rotate(-9) scale(1.02 .79)") + _stamp(GLINT, "translate(60 55) scale(.7)")
+		"grapple_hook":
+			return """
+<path fill="#49bcb7" d="M9 48Q12 9 52 8Q19 17 9 48M47 86Q72 80 86 54Q84 83 47 86"/>""" + _stamp(LINK, "translate(20 74) rotate(34)") + _stamp(LINK, "translate(36 60) rotate(65)") + """
+<path fill="url(#gold)" stroke="#151a2e" stroke-width="3" d="M32 52L64 21L74 30L44 63L32 66L29 59Z"/>
+<path fill="url(#steel)" stroke="#10253a" stroke-width="3" d="M73 15L88 8L81 25Q89 66 49 68L43 73L48 47L56 56Q72 53 66 32Q45 25 40 41L49 49L23 54L28 48Q30 7 73 15Z"/>
+<path fill="#357599" d="M84 13L78 24Q84 60 50 65L47 69L55 60Q78 55 70 28ZM29 50L35 43Q39 22 63 26Q40 16 29 50Z"/>
+<path fill="url(#gold)" stroke="#332339" stroke-width="2" d="M30 48L49 67L41 70L26 55ZM48 31L63 46L70 35L59 24Z"/>
+<circle fill="#184453" stroke="#ffe398" stroke-width="3" cx="59" cy="35" r="6"/>""" + _stamp(GLINT, "translate(70 18) scale(.9)")
 		"arrow_rain":
 			return """
 <path fill="#7fbba8" d="M25 8L8 51L12 31ZM53 12L23 71L42 21ZM86 34L68 87L83 59Z"/>
@@ -208,6 +256,30 @@ static func _figure(id: String) -> String:
 <path fill="#c1ffe5" d="M24 60Q18 41 32 33Q29 44 24 60"/>""") + """
 <path fill="url(#fire)" stroke="#23172b" stroke-width="3" d="M48 86C41 76 22 65 31 51Q39 39 48 51Q57 39 65 51C74 65 55 76 48 86"/>
 <path fill="#ffe9ab" d="M34 61Q35 46 45 54L39 56L39 66Z"/>""" + _stamp(GLINT, "translate(48 30)")
+		"the_boys":
+			return _mirror(_stamp(SENTINEL, "translate(24 38) scale(.70)")) + _stamp(SENTINEL, "translate(48 49)") + _stamp(GLINT, "translate(48 76) scale(.65)")
+		"ambush":
+			return """
+<path fill="#8656be" d="M11 66Q24 53 14 23Q31 38 25 55ZM66 58Q81 47 82 16Q95 39 66 58M65 74L87 56Q83 72 65 74"/>
+<path fill="#100f24" stroke="#b49bfa" stroke-width="3" d="M9 71Q17 57 21 35Q25 17 45 8Q71 21 70 53L77 65L47 85Z"/>
+<path fill="#654995" d="M12 67L24 38Q26 19 45 10L64 35L46 24L20 52L29 49ZM43 60L63 45L52 68Z"/>
+<path fill="#efe8ff" d="M23 43L45 17L58 30L45 23ZM31 37L43 41L40 45ZM59 35L47 41L49 45Z"/>
+<path fill="#be75ef" d="M25 50L45 55L61 47L45 63Z"/>""" + _stamp(KNIFE, "translate(21 79) rotate(59) scale(1.12 .98)") + _stamp(GLINT, "translate(75 46) scale(.72)")
+		"fly":
+			return _mirror(PINION) + """
+<path fill="url(#gold)" stroke="#243252" stroke-width="2" d="M48 6L64 45L54 39L48 84L42 39L32 45Z"/>
+<path fill="#fffde8" d="M48 10V60L44 33L37 40Z"/>
+<path fill="#80d8fa" d="M42 85L37 77L41 68ZM54 85L59 77L55 68Z"/>""" + _stamp(GLINT, "translate(48 37) scale(.7)")
+		"avatar":
+			return _orbit('<path fill="url(#gold)" d="M48 5L53 22H43Z"/>', 12) + """
+<circle cx="48" cy="44" r="27" fill="#2c4663" stroke="#ffdb7d" stroke-width="4"/>""" + _mirror("""
+<path fill="url(#steel)" stroke="#112443" stroke-width="2" d="M48 89L10 73L15 53L33 48L48 62Z"/>
+<path fill="#3c6589" d="M13 72L18 61L41 72L21 68L38 82ZM21 55L32 51L39 63Z"/>
+<path fill="#fffde4" d="M15 54L32 49L34 53L14 61Z"/>""") + """
+<path fill="url(#steel)" stroke="#122345" stroke-width="3" d="M48 10L55 31L71 20L65 46L61 56L48 69L35 56L31 46L25 20L41 31Z"/>
+<path fill="#325678" d="M30 29L45 39L48 60L51 39L66 29L62 46L55 49L56 57L48 64L40 57L41 49L34 46Z"/>
+<path fill="#fff9c0" d="M34 39L44 43L45 47L36 44ZM62 39L52 43L51 47L60 44Z"/>
+<path fill="url(#gold)" d="M48 12L53 31L48 40L43 31ZM48 67L58 74L48 87L38 74Z"/>""" + _stamp(GLINT, "translate(48 75) scale(.65)")
 		"corpse_explosion":
 			return _orbit('<path fill="#d83941" d="M21 25L36 29L32 12L43 23L50 6L56 30L67 18L65 33Z"/><path fill="#ffb23b" d="M34 29L50 17L53 30L59 29L47 43Z"/>', 4) + """
 <path fill="url(#bone)" stroke="#301932" stroke-width="3" d="M25 50Q20 26 44 22L50 35L46 42L54 36L51 22Q76 24 70 51L76 54L63 60L60 73L53 68L48 74L44 69L37 73L35 62L24 57Z"/>

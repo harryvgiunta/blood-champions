@@ -82,7 +82,7 @@ const BOW_DATA = [
 	{"name":"Recurve", "subtitle":"Balanced horn-and-yew recurve", "draw_seconds":2.0, "speed":84.0, "length":1.4, "attack_rate":2.25},
 	{"name":"Longbow", "subtitle":"Heavy heartwood war bow", "draw_seconds":3.0, "speed":102.0, "length":1.8, "attack_rate":1.5},
 	# Crossbows start loaded. The whole cycle is recoil followed by reload.
-	# The throw pose has a separate clock when waiting to clear cover.
+	# Throwing a loaded crossbow still takes a full windup.
 	{"name":"Heavy crossbow", "subtitle":"A windlass prod of iron and horn", "draw_seconds":0.0,
 		"speed":200.0, "length":1.05, "style":"crossbow", "recover_seconds":2.95,
 		"release_seconds":0.16, "throw_seconds":2.4},
@@ -348,7 +348,6 @@ var _slide_direction := Vector3.FORWARD
 var _slide_weight := 0.0
 var _velocity := Vector3.ZERO
 var _grounded := true
-var _cover_active := false
 var _blocking := false
 var _block_forward := Vector3.FORWARD
 ## The guard's own line, in three dimensions, and its elevation in radians: what
@@ -356,8 +355,6 @@ var _block_forward := Vector3.FORWARD
 ## (`face_block`). A level guard is 0.
 var _block_normal := Vector3.FORWARD
 var _block_pitch := 0.0
-var _cover_normal := Vector3.ZERO
-var _cover_lean := Vector3.ZERO
 var _crouch_amount := 0.0
 var _ground_sampler := Callable()
 var _aim_point := Vector3(0,1.5,-20)
@@ -532,10 +529,7 @@ var _clip_seconds := {}
 var _crouch_pose: Array[Transform3D] = []
 var _slide_crouch_pose: Array[Transform3D] = []
 var _crouch_lowering := 0.0
-var _cover_bones := PackedInt32Array()
-var _cover_neutral: Array[Transform3D] = []
-var _cover_turns: Array[Basis] = []
-var _cover_shift := Vector3.ZERO
+var _trunk_bones := PackedInt32Array()
 var _guard_bones := PackedInt32Array()
 var _guard_pose: Array[Transform3D] = []
 var _display_clip := ""
@@ -725,11 +719,9 @@ func _ready() -> void:
 	_lower_pose.resize(_leg_bones.size())
 	_lower_blend_pose.resize(_leg_bones.size())
 	for bone_name in ["pelvis","spine_01","spine_02","spine_03","neck_01","Head"]:
-		_cover_bones.append(_bones[bone_name])
-	_sample_clip(str(_profile.clips.cover_top.name),0.0)
-	for bone in _cover_bones:
-		_cover_neutral.append(skeleton.get_bone_global_pose(bone))
-		_cover_turns.append(Basis.IDENTITY)
+		_trunk_bones.append(_bones[bone_name])
+	# Measure the authored drop from standing idle before fitting it to the capsule.
+	_sample_clip("Idle_Loop",0.0)
 	var standing_pelvis := skeleton.get_bone_global_pose(_bones.pelvis).origin.y
 	_sample_clip(str(_profile.clips.crouch_idle.name),0.0)
 	_crouch_lowering = 0.58-(standing_pelvis-skeleton.get_bone_global_pose(_bones.pelvis).origin.y)
@@ -839,7 +831,7 @@ func set_downed(value: bool) -> void:
 	_downed_clock = 0.0
 	if value:
 		# Nothing else may own the skeleton while the body is on the floor: a
-		# held draw, a swing, a slide or a lean would all be posed on top of the
+		# held draw, a swing or a slide would all be posed on top of the
 		# lie and pull it apart.
 		_clear_repeater()
 		_bow_link = 0.0
@@ -853,7 +845,6 @@ func set_downed(value: bool) -> void:
 		_roll_progress = -1.0
 		set_step(-1.0, Vector3.FORWARD)
 		set_slide(-1.0, Vector3.FORWARD)
-		_cover_active = false
 		_crouch_amount = 0.0
 	else:
 		_downed_blend = 0.0
@@ -1350,7 +1341,7 @@ func show_spell_pose(definition: Dictionary, direction: Vector3, elapsed: float)
 		return
 	if _blocking or is_melee() or repeater_shouldered() or downed_pose or _ragdoll_owns_pose \
 			or _roll_progress >= 0.0 or _step_progress >= 0.0 or slide_progress >= 0.0 \
-			or _slide_weight > 0.0 or _cover_active or _hit_react > 0.0:
+			or _slide_weight > 0.0 or _hit_react > 0.0:
 		return
 	if elapsed >= float(definition.duration):
 		return
@@ -2520,6 +2511,7 @@ var run_spell_rate_scale := 1.0
 var run_compact_rate := 1.0
 ## Serial bonus attacks use this independent factor, never mutate normal haste.
 var extra_attack_rate := 1.0
+var avatar_rate := 1.0
 ## The bow's own draw channel: Quick Draw writes the scale and Magical Nock the
 ## no-nock flag in a run. A campaign body leaves them at the authored 1.0 / false.
 var bow_draw_scale := 1.0
@@ -2528,10 +2520,10 @@ var bow_no_nock := false
 ## Rate multiplier: a 1.0 s draw becomes `1.0 / attack_rate()` seconds.
 func attack_rate(hand: String = "right") -> float:
 	var rate := run_off_rate_scale if hand == "left" and player_hands and weapon == "dual" else run_rate_scale
-	return TrinketStats.attack_rate(trinket_stats) * maxf(rate, 0.01) * extra_attack_rate
+	return TrinketStats.attack_rate(trinket_stats) * maxf(rate, 0.01) * extra_attack_rate * avatar_rate
 
 func spell_attack_rate() -> float:
-	return TrinketStats.attack_rate(trinket_stats) * maxf(run_spell_rate_scale, 0.01) * extra_attack_rate
+	return TrinketStats.attack_rate(trinket_stats) * maxf(run_spell_rate_scale, 0.01) * extra_attack_rate * avatar_rate
 
 ## The weapon class one hand is actually swinging, or "" when that hand is
 ## empty or holding a bow. The class — not the catalog id — decides a passive,
@@ -2625,7 +2617,7 @@ func begin_draw() -> void:
 	_yield_spell_pose()
 	_rest_draw_from = _rest_weight
 	# Combat can commit a loaded shot on this same tick, including the
-	# validated aim, cover exposure, volley cost and ability roll.
+	# validated aim, volley cost and ability roll.
 	var loaded := is_crossbow()
 	if loaded:
 		_repeater_lift = 1.0
@@ -2701,7 +2693,7 @@ func is_automatic() -> bool:
 ## Crossbow haste belongs to the reload, not to a nonexistent draw. The
 ## attack rate already includes compact and bonus speed, each exactly once.
 func bow_cycle_rate() -> float:
-	return attack_rate() if is_automatic() else run_compact_rate * extra_attack_rate
+	return attack_rate() if is_automatic() else run_compact_rate * extra_attack_rate * avatar_rate
 
 func set_repeater_held(held: bool) -> void:
 	_repeater_held = held and is_automatic() and not is_ability()
@@ -3037,18 +3029,11 @@ func set_slide(progress: float, direction: Vector3) -> void:
 			_slide_direction = planar.normalized()
 		if phase == "READY" and _roll_progress < 0.0:
 			global_basis = Basis(Vector3.UP,atan2(-_slide_direction.x,-_slide_direction.z))
-	elif _crouch_amount <= 0.0 or _cover_active:
+	elif _crouch_amount <= 0.0:
 		_slide_weight = 0.0
 
-func set_cover(active: bool, outward: Vector3, crouch_amount: float, peeking: bool, lean: Vector3) -> void:
-	_cover_active = active
-	if active:
-		_yield_spell_pose()
-	_cover_normal = outward
-	_cover_lean = lean if active else Vector3.ZERO
-	_crouch_amount = clampf(crouch_amount,0.0,1.0)
-	if active and (phase == "READY" or not peeking):
-		global_basis = Basis(Vector3.UP,atan2(-outward.x,-outward.z))
+func set_crouch(amount: float) -> void:
+	_crouch_amount = clampf(amount,0.0,1.0)
 
 ## A bare main hand can defend with its actual shield, not with a bare fist.
 func can_guard() -> bool:
@@ -3156,7 +3141,7 @@ func set_locomotion(world_velocity: Vector3, grounded: bool, facing: Vector3 = V
 	_grounded = grounded
 	var heading := facing if facing.is_finite() else world_velocity
 	var follows_travel := (phase == "READY" and _bow_link <= 0.0) or (is_spell_pose() and not _spell_tracks_aim)
-	if not heading_locked and not _cover_active and not _blocking and not is_consuming() and follows_travel and _roll_progress < 0.0 and slide_progress < 0.0 and _step_progress < 0.0 and _step_facing_hold <= 0.0 and Vector2(heading.x,heading.z).length_squared() > 0.01:
+	if not heading_locked and not _blocking and not is_consuming() and follows_travel and _roll_progress < 0.0 and slide_progress < 0.0 and _step_progress < 0.0 and _step_facing_hold <= 0.0 and Vector2(heading.x,heading.z).length_squared() > 0.01:
 		# A quick step keeps the original facing; its travel is applied by the
 		# hips and shoulders below instead of snapping the whole body sideways.
 		global_basis = Basis(Vector3.UP,atan2(-heading.x,-heading.z))
@@ -3417,7 +3402,7 @@ func apply_animation_state(state: Variant) -> void:
 	if replicated_phase == "READY" and (not local_locomotion or Vector2(_velocity.x, _velocity.z).length_squared() <= REST_SPEED_SQ):
 		_check_rest_equipment()
 		_set_quiet_time(clampf(float(state.time), -1.0, REST_DELAY + REST_SETTLE))
-	# The owning actor applies its single authoritative cover snapshot via set_cover first.
+	# The owning actor supplies the crouch amount before this solve.
 	_update_pose(0.0)
 
 func get_arrow_origin() -> Vector3:
@@ -3694,7 +3679,7 @@ func _allows_equipped_rest() -> bool:
 	return true # Fitted performers also have a mob-owned spell/strike clock.
 
 func _hands_at_ease() -> bool:
-	return phase == "READY" and not _blocking and _grounded and not _cover_active \
+	return phase == "READY" and not _blocking and _grounded \
 		and _crouch_amount <= 0.0 and _roll_progress < 0.0 and _step_progress < 0.0 \
 		and slide_progress < 0.0 and _slide_weight <= 0.0 and _hit_react <= 0.0 \
 		and not downed_pose and _downed_blend <= 0.0 and not corpse_still \
@@ -3743,7 +3728,7 @@ func _advance_motion(delta: float) -> void:
 		# moves every frame; the next snapshot only corrects the value.
 		_roll_progress = minf(1.0,_roll_progress+delta/DodgeRoll.DURATION)
 	var slide_target := 1.0 if slide_progress >= 0.0 else 0.0
-	_slide_weight = move_toward(_slide_weight,slide_target,delta/BLEND_SECONDS) if _grounded and _roll_progress < 0.0 and not _cover_active else 0.0
+	_slide_weight = move_toward(_slide_weight,slide_target,delta/BLEND_SECONDS) if _grounded and _roll_progress < 0.0 else 0.0
 	var travel := Vector3(_velocity.x,0.0,_velocity.z)
 	var speed := travel.length()
 	# The lagging velocity gives the direction of acceleration, including braking
@@ -3756,7 +3741,7 @@ func _advance_motion(delta: float) -> void:
 	if _grounded and slide_progress < 0.0 and speed > 0.0:
 		# Roll the shoes backwards instead of twisting a pelvis 180 degrees
 		# underneath fixed shoulders. Hysteresis keeps a pure strafe stable.
-		if body_skin.is_empty() and (strafing or _blocking or phase != "READY" or _cover_active):
+		if body_skin.is_empty() and (strafing or _blocking or phase != "READY"):
 			var along := travel.dot(-global_basis.z)/speed
 			_backpedal = along < (0.18 if _backpedal else -0.18)
 		else:
@@ -3776,7 +3761,7 @@ func _advance_step(delta: float) -> void:
 	if phase in ["RELEASE", "RECOVER"]:
 		_phase_time += delta * bow_cycle_rate()
 	elif phase in ["T_RELEASE", "T_RECOVER"]:
-		_phase_time += delta * run_compact_rate * extra_attack_rate
+		_phase_time += delta * run_compact_rate * extra_attack_rate * avatar_rate
 	elif phase == "ABILITY":
 		_phase_time += delta * ability_rate
 	else:
@@ -4139,7 +4124,7 @@ func _throw_clip() -> Dictionary:
 	return _profile.clips.overhead if weapon == "bow" or swings_two_handed() or _staff_shown() else _profile.clips.overhead_one_hand
 
 func _throw_clip_time() -> float:
-	# An exposed throw starts at the strike. Replaying the entire chamber after
+	# A released throw starts at the strike. Replaying the entire chamber after
 	# launch compresses the overhead lift into a few frames and snaps the elbows.
 	var clip := _throw_clip()
 	var strike_start := float(clip.strike_start)
@@ -4311,7 +4296,7 @@ func _compose_authored(diagonal_id: int) -> void:
 				var right_pose := skeleton.get_bone_pose(_leg_bones[index+5])
 				skeleton.set_bone_pose(_leg_bones[index],_mirror_transform(right_pose))
 				skeleton.set_bone_pose(_leg_bones[index+5],_mirror_transform(left_pose))
-			for bone in _cover_bones:
+			for bone in _trunk_bones:
 				skeleton.set_bone_pose(bone,_mirror_transform(skeleton.get_bone_pose(bone)))
 		for index in _guard_bones.size():
 			skeleton.set_bone_pose(_guard_bones[index],_guard_pose[index])
@@ -4463,7 +4448,7 @@ func _solve_pose(delta: float) -> void:
 	# body jogged would read as a dropped weapon, so it settles over a fifth of a
 	# second and comes back up the same way.
 	_carry_blend = move_toward(_carry_blend, _carry_target(speed), delta * CARRY_RATE)
-	var sliding := _grounded and _roll_progress < 0.0 and not _cover_active and (slide_progress >= 0.0 or _slide_weight > 0.0)
+	var sliding := _grounded and _roll_progress < 0.0 and (slide_progress >= 0.0 or _slide_weight > 0.0)
 	var stepping := _grounded and _step_progress >= 0.0 and _roll_progress < 0.0 and not sliding
 	# The quick step owns its own planted lunge; the forward locomotion cycle
 	# would read as a sprint in the step direction instead of a side step.
@@ -4482,13 +4467,13 @@ func _solve_pose(delta: float) -> void:
 	var drawing := weapon == "bow" and (phase in ["DRAWING","HOLDING","RELEASE","RECOVER"] or burst)
 	var aim_bow := drawing or bow_ability
 	var throwing := phase in ["T_DRAW","T_HOLD","T_RELEASE","T_RECOVER"]
-	var traveling_knife := moving and phase == "READY" and weapon == "dagger" and not _blocking and not _cover_active and body_skin.is_empty()
+	var traveling_knife := moving and phase == "READY" and weapon == "dagger" and not _blocking and body_skin.is_empty()
 	var coupled_carry := weapon == "sword" and (swings_two_handed() or _staff_shown()) and not is_melee() and not throwing and not consuming
 	var guarding := (coupled_carry or _blocking) and _grounded and _roll_progress < 0.0
 	var arm_overlay := coupled_carry and not guarding and not ability
 	var heavy_thrust := has_melee("right") and _right_variant == "stab" and swings_two_handed() and not _staff_shown()
 	arm_overlay = (arm_overlay or heavy_thrust) and not roll_grip
-	var action := is_melee() or drawing or throwing or guarding or _cover_active or consuming or moving_ability
+	var action := is_melee() or drawing or throwing or guarding or consuming or moving_ability
 	var layer_lower_body := action and (not ability or moving_ability) and (moving or ((guarding or _spell_pose) and _grounded and _landing_weight > 0.0))
 	var spear_cut := weapon == "sword" and not _staff_shown() and sword_index == 6 and has_melee("right") \
 		and (_right_variant == "overhead" or is_diagonal_swing("right"))
@@ -4560,14 +4545,10 @@ func _solve_pose(delta: float) -> void:
 	# taking either hand out of its normal locomotion pose.
 	var turning_legs := moving and (layer_lower_body or (strafing and phase == "READY"))
 	var archery := _archery_weight() if aim_bow else 0.0
-	if _roll_progress < 0.0 and not consuming and not ability and (phase != "READY" or burst or _cover_active):
+	if _roll_progress < 0.0 and not consuming and not ability and (phase != "READY" or burst):
 		var offset := _aim_point-global_position
 		if Vector2(offset.x,offset.z).length_squared() > 0.0001:
-			var yaw := atan2(-offset.x,-offset.z)
-			if _cover_active:
-				var tucked_yaw := atan2(-_cover_normal.x,-_cover_normal.z)
-				yaw = lerp_angle(tucked_yaw,yaw,smoothstep(0.0,1.0,_cover_lean.length()))
-			global_basis = Basis(Vector3.UP,yaw)
+			global_basis = Basis(Vector3.UP,atan2(-offset.x,-offset.z))
 	# Every shot rides the crosshair: the body turns onto it on every pose solve,
 	# so each shaft leaves from the stance the player is looking through instead
 	# of the heading the skill began with.
@@ -4578,7 +4559,7 @@ func _solve_pose(delta: float) -> void:
 	# These nodes are rotation-only. Repeated Euler setters preserve extracted
 	# scale and accumulate float drift until weapon/foot slerps cease to be rotations.
 	var facing_yaw := global_rotation.y
-	var free_stance := phase == "READY" and not burst and not _blocking and not _cover_active and _grounded \
+	var free_stance := phase == "READY" and not burst and not _blocking and _grounded \
 		and _roll_progress < 0.0 and not sliding and not stepping and not downed_pose and _downed_blend <= 0.0
 	if free_stance and not heading_locked and not _display_clip.is_empty():
 		_body_yaw = _turn_gait(_body_yaw,facing_yaw,delta)
@@ -4653,7 +4634,7 @@ func _solve_pose(delta: float) -> void:
 		clip = "Idle_Loop"
 		time = fposmod(_motion_time, _clip_length(clip))
 	if lower_clip == clip:
-		# A moving free upper body already sampled these legs (e.g. cover).
+		# The base clip already supplies these legs.
 		lower_clip = ""
 		layer_lower_body = false
 		lower_weight = 0.0
@@ -4721,9 +4702,6 @@ func _solve_pose(delta: float) -> void:
 	if _crouch_amount > 0.0 and _ability_needs_standing():
 		_crouch_amount = 0.0
 	var crouching := _crouch_amount > 0.0 and _roll_progress < 0.0
-	var leaning := _cover_active and not _cover_lean.is_zero_approx() and _roll_progress < 0.0
-	if leaning:
-		_sample_cover_lean()
 	if crouching and (not full_body or _spell_pose):
 		var crouch_moving := moving or (sliding and slide_progress < 0.0 and speed > 0.1)
 		var crouch_clip := str(_profile.clips.crouch_forward.name if crouch_moving else _profile.clips.crouch_idle.name)
@@ -4786,7 +4764,7 @@ func _solve_pose(delta: float) -> void:
 	if crouching:
 		if drawing and archery < 1.0:
 			_blend_bow_crouch_upper(_crouch_amount*(1.0-archery))
-		_apply_cover_crouch(drawing or is_melee() or throwing or coupled_carry or _blocking or weapon == "dual" or consuming or _spell_pose, full_body and not _spell_pose)
+		_apply_crouch(drawing or is_melee() or throwing or coupled_carry or _blocking or weapon == "dual" or consuming or _spell_pose, full_body and not _spell_pose)
 	# The gait legs may change direction under a fixed aim, but never turn a
 	# committed action's plant. At a stop unwind with the lower-body crossfade.
 	var settling_legs := action and not moving and _lower_blend_time < BLEND_SECONDS
@@ -4830,8 +4808,6 @@ func _solve_pose(delta: float) -> void:
 		var load := _gait_lean*(1.0-_crouch_amount)
 		spine.basis = Basis(Quaternion(Vector3.UP,(Vector3.UP+load).normalized()))*spine.basis
 		_set_bone_world(_bones.spine_01,spine)
-	if leaning:
-		_apply_cover_lean()
 	var cut: Variant
 	if not roll_grip and is_melee() and (spear_cut or melee_variant(_melee_hand) in ["overhead", "stab"]):
 		_pose_melee_shoulders()
@@ -5771,7 +5747,7 @@ func _pose_dual_arms(moving: bool, paired_carry: bool) -> void:
 			for bone: int in _neutral_right_arm:
 				skeleton.set_bone_pose(bone,_neutral_right_arm[bone])
 
-func _apply_cover_crouch(lower_only: bool, preserve_strike: bool) -> void:
+func _apply_crouch(lower_only: bool, preserve_strike: bool) -> void:
 	# Authored crouch steps replace standing strides; aim and sword grips keep their upper-body pose.
 	if not preserve_strike:
 		if lower_only:
@@ -5822,7 +5798,7 @@ func _blend_slide_exit(sliding: bool, delta: float) -> void:
 
 func _apply_slide_pose(lower_only: bool) -> void:
 	# Slide offsets are measured against the imported leg chains. Only fixed-length
-	# limb rotations follow the targets; physical crouch remains owned by CoverMovement.
+	# limb rotations follow the targets; the actor owns the physical crouch.
 	var weight := smoothstep(0.0,1.0,_slide_weight)*_crouch_amount
 	if weight <= 0.0:
 		return
@@ -6705,35 +6681,6 @@ func _apply_step_pose() -> void:
 	var head := _bone_world(_bones.Head)
 	head.basis = Basis(Vector3.UP,-turn*0.42*weight)*head.basis
 	_set_bone_world(_bones.Head,head)
-
-func _sample_cover_lean() -> void:
-	var clip: Dictionary = _profile.clips.cover_top
-	if _cover_lean.y <= 0.0:
-		clip = _profile.clips.cover_left if _cover_lean.dot(_cover_normal.cross(Vector3.UP)) > 0.0 else _profile.clips.cover_right
-	_sample_clip(str(clip.name),clampf(_cover_lean.length(),0.0,1.0)*float(clip.duration))
-	var parent_turn := Basis.IDENTITY
-	for index in _cover_bones.size():
-		var pose := skeleton.get_bone_global_pose(_cover_bones[index])
-		var turn := pose.basis*_cover_neutral[index].basis.inverse()
-		_cover_turns[index] = turn*parent_turn.inverse()
-		parent_turn = turn
-	_cover_shift = skeleton.get_bone_global_pose(_bones.pelvis).origin-_cover_neutral[0].origin
-
-func _apply_cover_lean() -> void:
-	# Keep the authored lean in the cover frame, even when an attack turns toward the crosshair.
-	var cover_basis := Basis(Vector3.UP,atan2(-_cover_normal.x,-_cover_normal.z))
-	var inverse := cover_basis.inverse()
-	var left := _bone_world(_legs[0][2])
-	var right := _bone_world(_legs[1][2])
-	for index in _cover_bones.size():
-		var bone := _cover_bones[index]
-		var pose := _bone_world(bone)
-		pose.basis = cover_basis*_cover_turns[index]*inverse*pose.basis
-		if index == 0:
-			pose.origin += cover_basis*_cover_shift
-		_set_bone_world(bone,pose)
-	_solve_limb(_legs[0],left.origin,left.basis)
-	_solve_limb(_legs[1],right.origin,right.basis)
 
 ## Keep the authored sockets for loose tools, casting, throwing and the bow.
 ## During a blade grasp every arm solve and the visible prop use the same grip.
@@ -8012,8 +7959,6 @@ func _bow_aim(anchor: Vector3) -> Basis:
 	var offset := _aim_point-anchor
 	var elevation := clampf(atan2(offset.y,maxf(Vector2(offset.x,offset.z).length(),0.001)),-MAX_ELEVATION,MAX_ELEVATION)
 	var yaw := atan2(-offset.x,-offset.z)
-	if _cover_active:
-		yaw = lerp_angle(atan2(-_cover_normal.x,-_cover_normal.z),yaw,smoothstep(0.0,1.0,_cover_lean.length()))
 	return Basis(Vector3.UP,yaw)*Basis(Vector3.RIGHT,elevation)
 
 ## One recovery clock for the two arms and the visible shaft. The hand
@@ -8491,12 +8436,11 @@ func _pose_blade_carry(arm: int) -> void:
 	_set_bone_world(_arms[arm][2],hand)
 
 ## Where the carry should be this frame: running only. A swing, a guard, a roll,
-## a slide, a consumable, cover or being on the ground all hold the piece where the
-## pose put it.
+## a slide or a consumable holds the piece where the pose put it.
 func _carry_target(speed: float) -> float:
 	if not _grounded or phase != "READY" or weapon == "none":
 		return 0.0
-	if _blocking or _cover_active or _roll_progress >= 0.0 or slide_progress >= 0.0:
+	if _blocking or _roll_progress >= 0.0 or slide_progress >= 0.0:
 		return 0.0
 	# A piece held by two hands, or a shaft wedged under one arm, is owned by the
 	# hands: turning it in the actor's frame would pull it out of its own grip.

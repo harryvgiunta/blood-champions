@@ -269,7 +269,7 @@ func travel(thrust_target: Target, thrust_decoy: Target) -> void:
 	body.combat.set_aim(thrust_decoy.global_position + Vector3.RIGHT * 12.0)
 	var length := float(Rules.by_id("lunge_thrust").effect.dash_distance)
 	for i in 65:
-		body.step(1.0 / 60.0, [], i)
+		body.step(1.0 / 60.0, [])
 		body.rig.advance_animation(1.0 / 60.0)
 	check(-body.position.z > length * 0.85, "committed travel does not wait for continuous guest input")
 	check(target.blows.size() == 1 and rolls == 3, "swept lane pays once per body without rolling another proc")

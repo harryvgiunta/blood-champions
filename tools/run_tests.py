@@ -51,7 +51,7 @@ TESTS = [
     "rest_bows_checks",
     "arm_clearance_regression",
     "overhead_clearance_regression",
-    "cover_movement_regression",
+    "crouch_regression",
     "running_slide_regression",
     "swing_reach_regression",
     "staff_motion_regression",
@@ -220,8 +220,7 @@ SERIAL = ["warband_wan_parity_coop_regression", "warband_coop_campaign_regressio
 ## Tests that walk real game time. A fixed clock lets them run as fast as the CPU
 ## can instead of at the wall clock, which is the difference between 90 s and 40 s;
 ## their assertions are distances and states, not frame counts.
-FIXED_FPS = {"cover_movement_regression",
-             "escape_run_regression", "warband_swing_clock_regression"}
+FIXED_FPS = {"crouch_regression", "escape_run_regression", "warband_swing_clock_regression"}
 ## How many Godot processes run at once. One process per test sounds fastest and
 ## is not: on a real desktop the pool thrashes and the borderline tests - the ones
 ## that walk a thousand metres of world in real time - start missing their own
@@ -242,8 +241,7 @@ TIMEOUT = 90.0
 TOTAL_BUDGET = 240.0
 ## The top of the allowed band, for the tests that walk a fixed clock or a
 ## kilometre of world. They must still fit inside two minutes.
-TIMEOUTS = {"cover_movement_regression": 120.0,
-            "escape_run_regression": 120.0}
+TIMEOUTS = {"escape_run_regression": 120.0}
 
 
 def engine_path() -> str:
@@ -334,7 +332,7 @@ def run_one(test: str, engine: str, retry: bool = False) -> tuple:
 
 ## Submit known heavy tests first so they never create a straggler tail in the pool.
 HEAVY_FIRST = (
-    "cover_movement_regression", "overhead_clearance_regression",
+    "overhead_clearance_regression",
     "running_slide_regression", "mob_aggro_regression",
     "relief_regression", "logging_regression", "roguelite_regression",
     "attack_repeat_regression", "corpse_regression", "mobile_fire_regression",

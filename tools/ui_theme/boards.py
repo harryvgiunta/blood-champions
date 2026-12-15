@@ -147,7 +147,7 @@ STEPS = {
                  "its latch. Only Corvin kept a blade. Take his body, then walk the "
                  "cage line and cut them one at a time."),
         "keys": [("cap", "F5"), ("text", "or", "italic"), ("cap", "["), ("cap", "]"),
-                 ("text", "take Corvin", "body"), ("dot", ""), ("cap", "G"),
+                 ("text", "take Corvin", "body"), ("dot", ""), ("cap", "R"),
                  ("text", "at a cage \u2014 cut its latch", "body")],
         "footnote": "One latch per cage, four in all, and bare hands on a padlock cut nothing.",
         "caption": "02b    TUTORIAL CARD  /  STEP III",
@@ -197,7 +197,7 @@ def tutorial(step: str = "cages") -> Image.Image:
     kit.progress(canvas, cx0 + 76, footer + 22, 5, 0 if step == "cages" else 2,
                  8.0, 30.0)
     button(canvas, (cx1 - 316, footer, cx1, footer + 58), "CONTINUE", "brass",
-           "idle", 21, keycap_label="G", label_size=20)
+           "idle", 21, keycap_label="R", label_size=20)
     caption(canvas, "02" if step == "cages" else "02b",
             "TUTORIAL CARD  /  " + ("STEP I" if step == "cages" else "STEP III"))
     return finish(canvas)

@@ -376,7 +376,7 @@ func _step(send: bool) -> void:
 	else:
 		actor.input_age = 0.0
 		actor.combat.set_aim(aim)
-		actor.step(DT, [], Engine.get_physics_frames())
+		actor.step(DT, [])
 	actor.rig.advance_animation(DT)
 	var replica = actors[1]
 	if send:
@@ -464,7 +464,7 @@ func _rehearse(item: Dictionary) -> void:
 		_fail("effect not on skill cue")
 	if action == "throw":
 		var cap := int(Rack.get_weapon(row.main).throw_charges)
-		var charges := int(lanes[0].roguelite.players[1].throw_charges)
+		var charges := int(lanes[0].roguelite.players[1].skill_charges.x)
 		row.events.charges_after = charges
 		if charges != cap - 1: _fail("throw did not spend the registered charge")
 	row.end_tick = tick

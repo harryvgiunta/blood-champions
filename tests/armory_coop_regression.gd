@@ -18,6 +18,8 @@ const BLADE_STAND := "armory_item:" + BLADE
 const DUAL_PICK := "armory_starter:" + BLADE + ":three_strike"
 const LECTERN := "armory_skills"
 const SKILL_ORDER := "armory_skill:meteor"
+const SKILL_F_ORDER := "armory_skill:f:fly"
+const Campaign = preload("res://scripts/warband/warband_state.gd")
 
 func _guest_ready() -> void:
 	_submit({"kind": "gear", "tag": "gear", "player_id": _own_player()})
@@ -126,12 +128,22 @@ func _play_with_guest(peer: int, _roster: Array[int]) -> void:
 	if not await _probe_guest(peer, "armory_skill_remote"): return
 	_stage(guest, hall.service_point(LECTERN))
 	if not await _probe_guest(peer, "armory_skill_invalid"): return
-	check(guest.skill_id == "throw" and host.skill_id == "throw" and not flow.session.armory_wire.offers.has(peer),
+	check(guest.skill_id == "throw" and host.skill_id == "throw" and guest.skill_f_id == "fan_of_knives" \
+		and host.skill_f_id == "fan_of_knives" and not flow.session.armory_wire.offers.has(peer),
 		"No distant, forged, unknown or wrong-slot skill request can alter either visitor")
 	if not await _probe_guest(peer, "armory_skill_choose"): return
 	check(warband.skill_for(player_id) == "meteor" and guest.skill_id == "meteor" and host.skill_id == "throw" \
 		and Skills.primary_starter(guest.rig) == "belfry_bolt" and not flow.session.armory_wire.offers.has(peer),
 		"The authenticated choice affects only the visiting character and leaves its weapon lesson intact")
+	if not await _probe_guest(peer, "armory_skill_f_choose"): return
+	check(guest.skill_id == "meteor" and guest.skill_f_id == "fly" and host.skill_f_id == "fan_of_knives" \
+		and Skills.primary_starter(guest.rig) == "belfry_bolt" and not flow.session.armory_wire.offers.has(peer),
+		"The guest's second binding changes independently without a purchase or a weapon change")
+	var saved := Campaign.new()
+	saved.save_path = host_save
+	check(saved.load_state() and saved.skill_for(player_id) == "meteor" and saved.skill_for(player_id, true) == "fly" \
+		and saved.skill_for(saved.host_player_id, true) == "fan_of_knives", "The host saved both personal choices at the lectern")
+	saved.free()
 	_stage(guest, hall.service_point(STAFF_STAND))
 	if not await _probe_guest(peer, "armory_staff"): return
 	check(warband.roster.equipped_of(player_id).main == "staff_fire" and warband.roster.equipped_of(player_id).off.is_empty(),
@@ -141,7 +153,8 @@ func _play_with_guest(peer: int, _roster: Array[int]) -> void:
 	check(world.roguelite.start_run().ok and world.roguelite.players[peer].weapon_id == "staff_fire",
 		"floor one starts on the visiting player's raised staff")
 	if not await _probe_guest(peer, "armory_run"): return
-	check(guest.skill_id == "meteor" and host.skill_id == "throw", "Separate T skills survive a guest weapon swap and entry to the run")
+	check(guest.skill_id == "meteor" and guest.skill_f_id == "fly" and host.skill_id == "throw" and host.skill_f_id == "fan_of_knives",
+		"Separate F and G skills survive a guest weapon swap and entry to the run")
 	var carried: String = world.roguelite.players[peer].weapon_id
 	check(world.roguelite.admin_goto_level(9).ok, "guest reaches the full shop")
 	_stage(guest, world.roguelite.stage.reward_point(1, 4, 3.2))
@@ -196,7 +209,7 @@ func _store_report(payload: Dictionary) -> void:
 		world.roguelite.market_dummy.receive_training_hit(Vector3.FORWARD, 80.0)
 
 
-## Bypass the local G guard, not the host. Keep a correlated caller waiting
+## Bypass the local R guard, not the host. Keep a correlated caller waiting
 ## for the actual refusal: no offer/answer must time out, never pass as a no.
 func _refused_request(stale: bool, forged_receipt: bool, service: String = STAND, slot: String = "main", as_host: bool = false) -> bool:
 	var s = flow.session
@@ -275,23 +288,35 @@ func _on_probe(tag: String) -> void:
 			ok = await _refused_request(false, false, PICK)
 		"armory_skill_remote":
 			ok = await _refused_request(false, false, SKILL_ORDER)
+			if ok: ok = await _refused_request(false, false, SKILL_F_ORDER)
 		"armory_skill_invalid":
 			ok = await _wait_until(func(): return hall.can_use(actor, LECTERN), 3.0)
 			if ok: ok = await _refused_request(false, false, "armory_skill:meteor:extra")
 			if ok: ok = await _refused_request(false, false, "armory_skill:arrow_rain")
 			if ok: ok = await _refused_request(false, false, SKILL_ORDER, "off")
 			if ok: ok = await _refused_request(false, false, SKILL_ORDER, "main", true)
-			ok = ok and not warband.choose_skill(_own_player(), "meteor").ok and actor.skill_id == "throw"
-		"armory_skill_choose":
+			if ok: ok = await _refused_request(false, false, "armory_skill:f:arrow_rain")
+			if ok: ok = await _refused_request(false, false, "armory_skill:f:fly:extra")
+			if ok: ok = await _refused_request(false, false, SKILL_F_ORDER, "off")
+			if ok: ok = await _refused_request(false, false, SKILL_F_ORDER, "main", true)
+			ok = ok and not warband.choose_skill(_own_player(), "meteor").ok and not warband.choose_skill(_own_player(), "fly", true).ok \
+				and actor.skill_id == "throw" and actor.skill_f_id == "fan_of_knives"
+		"armory_skill_choose", "armory_skill_f_choose":
+			var secondary := tag == "armory_skill_f_choose"
+			var pick := "fly" if secondary else "meteor"
 			world._try_interact()
 			ok = hall.picking_skill() and wire.pending.is_empty()
 			if ok:
-				hall.skill_picker.find_child("meteor", true, false).pressed.emit()
-				hall.skill_picker._equip.pressed.emit()
-				ok = wire.pending.get("service") == SKILL_ORDER and actor.skill_id == "throw"
+				var picker = hall.skill_picker
+				picker.find_child(pick, true, false).pressed.emit()
+				var equip: Button = picker._equip_secondary if secondary else picker._equip
+				equip.pressed.emit()
+				ok = wire.pending.get("service") == (SKILL_F_ORDER if secondary else SKILL_ORDER) \
+					and actor.skill_for(secondary) == ("fan_of_knives" if secondary else "throw")
 			if ok:
-				ok = await _wait_until(func(): return wire.pending.is_empty() and warband.skill_for(_own_player()) == "meteor" \
-					and actor.skill_id == "meteor", 3.0)
+				ok = await _wait_until(func(): return wire.pending.is_empty() and warband.skill_for(_own_player(), secondary) == pick \
+					and actor.skill_for(secondary) == pick, 3.0)
+			ok = ok and actor.skill_id == "meteor" and actor.skill_f_id == ("fly" if secondary else "fan_of_knives")
 		"armory_free_pick", "armory_dual_pick":
 			var pick := DUAL_PICK if tag == "armory_dual_pick" else FREE_PICK
 			ok = await _wait_until(func(): return hall.can_use(actor, pick), 3.0)
@@ -343,14 +368,15 @@ func _on_probe(tag: String) -> void:
 			ok = await _wait_until(func(): return not world.roguelite.run_active and hall.can_use(actor, STAND), 3.0)
 		"armory_run":
 			ok = await _wait_until(func(): return world.roguelite.players.has(_own_peer()) and world.roguelite.players[_own_peer()].weapon_id == "staff_fire" \
-				and world.roguelite.level == 1 and actor.skill_id == "meteor" and not hall.contains(actor.global_position), 3.0)
+				and world.roguelite.level == 1 and actor.skill_id == "meteor" and actor.skill_f_id == "fly" and not hall.contains(actor.global_position), 3.0)
 		"armory_no_field":
 			ok = await _wait_until(func(): return world.roguelite.level == 9 \
 				and actor.global_position.distance_to(world.roguelite.stage.reward_point(1, 4, 3.2)) < 0.75, 3.0)
 			var keys: int = meta.keys
 			if ok: ok = await _refused_request(false, false, "field_armory_item:staff_fire")
 			if ok: ok = await _refused_request(false, false, "armory_skill:throw")
-			ok = ok and actor.skill_id == "meteor"
+			if ok: ok = await _refused_request(false, false, "armory_skill:f:throw")
+			ok = ok and actor.skill_id == "meteor" and actor.skill_f_id == "fly"
 			ok = ok and meta.keys == keys
 			if ok:
 				_submit({"tag":"strike_market"})

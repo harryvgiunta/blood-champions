@@ -1,7 +1,8 @@
 class_name RunDirector
 extends Node
 const SkillRules = preload("res://scripts/skills/skill_rules.gd")
-## The run director owns a twenty-stage Forest-to-Cave expedition, from the
+const MobSenses = preload("res://scripts/mob_senses.gd")
+## The run director owns the expedition through Forest, Cave and Sanctuary, from the
 ## Start Run Portal to victory or a party wipe, with host-authoritative rewards.
 ##
 ## What it owns: the run seed, the island being fought on, the level counter and
@@ -74,14 +75,13 @@ const CloneAi = preload("res://scripts/clone_ai.gd")
 const DamageNumbers = preload("res://scripts/damage_numbers.gd")
 const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 
-## Two ten-stage biomes: two fights between stops, then a boss on the tenth.
-## Blood Pit is a combat detour, never a change to the run's biome progression.
+## Ten stages per biome. A Blood Pit detour never advances the biome index.
 const LEVELS_PER_ISLAND := 10
-const RUN_BIOMES := ["wilderness", "caves"]
-const FINAL_LEVEL := 20
+const RUN_BIOMES := ["wilderness", "caves", "sanctuary"]
+const FINAL_LEVEL := 30
 const COMBAT_GATE_COUNT := 3
 const FLOOR_SHAPES := 5
-const BOSS_EVERY := 10
+const BOSS_EVERY := LEVELS_PER_ISLAND
 ## Local to each biome. The last stop is the full pre-boss shop.
 const SHOP_STOPS := [3, 6, 9]
 ## The market carries fewer wares than the full shop; both add `shop_offers`.
@@ -94,23 +94,18 @@ const REROLL_BASE := 20
 const MARKET_LESSONS := 2
 const SHOP_LESSONS := 3
 const COMPACTS_PER_STOP := 2
-## The two island gates that stand their whole level on the map at once: the wood
-## and the caves put every body the level is worth on the ground the frame the
-## level opens, spread over it (`_field_crowd`), and the level is cleared by
-## sweeping the map rather than by outlasting a queue. A gate not listed here
-## feeds its crowd from the queue below, one body a beat; the pit does, because a
-## clone is a duellist and a ring of them walked in together is a wall, not a
-## fight.
-const MAP_SWEEP_BIOMES := ["wilderness", "caves"]
+## Only the Hollow's initial formation is limited. Its entire rolled queue
+## arrives on the clock regardless of how many earlier enemies survived.
+const CAVE_OPENING_GROUND := 2
+const CAVE_ARRIVAL_SECONDS := 2.5
+const CAVE_HATCH_SECONDS := 1.5
 ## How far in from a wall a body of that crowd is posted, and how much ground the
 ## party's own line keeps clear of it. A crowd that stood on the party's heads
 ## would be an ambush, not a map to clear.
 const MAP_SWEEP_MARGIN := 5.0
 const MAP_SWEEP_PARTY_CLEAR := 9.0
 
-## The live cap and the spawn cadence of a queued wave: a pit's wave is a queue
-## that feeds the island, not a crowd dropped on one frame. The budget below is
-## how many bodies the level is worth; the queue fields them one at a time.
+## The Pit's queue delivers one duellist at a time.
 ## The level's opening rhythm, one wait per body, as tuned: the first waits ten
 ## seconds, the next nine, down to one. The ten entries are the low-level wave;
 ## every body past the tenth comes at the tail. The waits keep the front of the
@@ -131,8 +126,7 @@ const SPAWN_TAIL := 1.0 * LEVEL_LENGTH
 ## The most bodies a queued level keeps on the field at once: ten at the opening
 ## depth block, two more per block and per extra connected player. A field with
 ## nothing on it pulls the next body in at once (`_tick_spawn`), so this is the
-## ceiling on pressure, not a metronome. A level that stands its whole crowd
-## (`MAP_SWEEP_BIOMES`) keeps no ceiling at all: its crowd is already on the map.
+## ceiling on pressure, not a metronome. Whole-map openings need no queue cap.
 const LIVE_CAP_BASE := 10
 const LIVE_CAP_PER_ISLAND := 2
 const LIVE_CAP_PER_PLAYER := 2
@@ -147,10 +141,7 @@ const LIVE_CAP_PER_PLAYER := 2
 ## afford, a body a beat, with the depth cap as the ceiling and `BUDGET_FLOOR` as
 ## least it will ever press with. The wave is unchanged - the queued bodies
 ## still arrive, in their turn, as the ones on the floor die - so a deep level is
-## fought in waves that fit the frame rather than in a crowd that does not. This
-## is the pit's guard and nothing else: the wood and the caves stand their whole
-## crowd the frame they open and never ask a frame for leave to do it
-## (`MAP_SWEEP_BIOMES`), so what the ground holds there is the level's own.
+## fought in waves that fit the frame rather than in a crowd that does not.
 const BUDGET_SLOW_MS := 20.0
 const BUDGET_FAST_MS := 14.0
 const BUDGET_FLOOR := 6
@@ -172,7 +163,7 @@ const OPENING_SPAWN_SCALE := 0.5
 const LIGHT_FOREST_START := 5
 const LIGHT_FOREST_SCALE := 0.25
 const BOSS_COST := 10.0
-## Reserve one regular flyer per three global levels, within the encounter budget.
+## One regular flyer per three levels. The Caldera starts its own progression.
 const FLYING_LEVEL_STEP := 3
 ## The run opens under its own line. Level one is the first wave a new player
 ## swings at, so the health dial starts 30% under the curve above and is back on
@@ -190,7 +181,7 @@ const BOUNDS_SECONDS := 6.0
 const BOUNDS_COST := 0.3
 
 
-## The three factions and what every biome fields. `cost` is the budget a body
+## What every faction fields. `cost` is the budget a body
 ## spends; `kind` is which class builds it.
 const FACTIONS := {
 	"watchers": [
@@ -222,6 +213,7 @@ const FACTIONS := {
 		{"kind": "ocular", "species": "ocular_spider", "cost": 9.0,
 			"weight": 1, "min_level": 7, "egg_sac": true, "can_elite": false},
 	],
+	"caldera": Sanctuary.ESCORT,
 	# The pit fields only its own blood clones, never the open islands' flyers.
 	# A clone costs a ranger's worth and then some - fourteen, so a base budget of
 	# 26 buys two - because a real kit, a dodge and a guard are worth more than a
@@ -243,6 +235,10 @@ const BOSSES := {
 	"demons": [
 		{"kind": "devil", "species": "gargoyle", "cost": BOSS_COST, "boss": true},
 		{"kind": "flying", "species": "screech_bat", "cost": BOSS_COST, "boss": true},
+	],
+	"caldera": [
+		{"kind": "sanctuary", "species": "brimstone_ram", "cost": BOSS_COST, "boss": true},
+		{"kind": "flying", "species": "ashen_gargoyle", "cost": BOSS_COST, "boss": true},
 	],
 	"clones": [{"kind": "clone", "species": "", "cost": BOSS_COST, "boss": true}],
 }
@@ -269,9 +265,11 @@ const TRIALS := [TRIAL_OPEN, TRIAL_ELITE, TRIAL_DOUBLE]
 ## which is a wall in front of the one fight that teaches the game. `faction_scale`
 ## eases every "harsher than the yardstick" dial in over the opening island, so the
 ## three doors are one fight at level one and three characters by level ten.
+const DEMON_TUNING := {"health": 1.45, "rate": 1.05, "damage": 1.35}
 const FACTION_TUNING := {
 	"watchers": {"health": 1.0, "rate": 1.0, "damage": 1.0},
-	"demons": {"health": 1.45, "rate": 1.05, "damage": 1.35},
+	"demons": DEMON_TUNING,
+	"caldera": DEMON_TUNING,
 	# A clone is a ranger's body with a ranger's kit, so it does not need a
 	# multiplier to be dangerous: its pool is 85% of a ranger's and its blows 45%
 	# of one, and what it carries is what an early party can beat. A body left
@@ -434,10 +432,7 @@ var _opened: Dictionary = {}
 ## is stood for one soul and spends itself when that soul picks.
 var _users: Dictionary = {}
 var _queue: Array[Dictionary] = []
-## Every body this level rolled, in the order it was rolled. A queued level
-## drains it a body at a time; a level that stands its whole crowd has already
-## spent it (`_field_crowd`), and it is kept so the level's own worth - the status
-## line, the admin board, a test - is readable after the ground holds it.
+## Keep the original roll for the admin board, independent of arrival order.
 var _roster: Array[Dictionary] = []
 ## The crowd's own generator: where a whole-map level's bodies stand. It is
 ## separate from `_rng` for the reason the route board is - posting a crowd must
@@ -672,7 +667,7 @@ func _broadcast_gate_open() -> void:
 # see a half-formed wave. Its first live step is still after _field_crowd.
 func _prepare_crowd(plan: Dictionary, contract: Dictionary, job: GatePreparation) -> void:
 	var step := posmod(int(plan.level) - 1, LEVELS_PER_ISLAND) + 1
-	if plan.biome not in MAP_SWEEP_BIOMES or step in SHOP_STOPS:
+	if plan.biome not in RUN_BIOMES or step in SHOP_STOPS:
 		return
 	var dice := RandomNumberGenerator.new()
 	var rites := RandomNumberGenerator.new()
@@ -688,13 +683,14 @@ func _prepare_crowd(plan: Dictionary, contract: Dictionary, job: GatePreparation
 	var skip := job.stage.entry_posts(party.size())
 	_opening = {"dice": dice.state, "rites": rites.state, "budget": budget, "trial": params, "skip": skip}
 	var rolls := _roll_wave(plan.level, plan.biome, budget, params, dice, rites)
-	var posts := _crowd_posts(job.stage, plan.seed, plan.level, rolls, skip)
+	var opening := _opening_pack(rolls, plan.biome)
+	var posts := _crowd_posts(job.stage, plan.seed, plan.level, opening, skip)
 	_opening.merge({"rolls": rolls, "after_dice": dice.state, "after_rites": rites.state, "posts": posts})
 	var serial := 0 if plan.level == 1 else _mob_serial
 	job.phase = "Mustering"
 	await job._next_frame()
 	for i in posts.size():
-		var spec := rolls[i]
+		var spec := opening[i]
 		var label := _wave_label(_prefix_for(spec.kind), plan.index, serial + i + 1)
 		var mob = _birth_sweep(spec, label, posts[i], 1.0, job.stage)
 		if spec.kind == "watcher":
@@ -726,7 +722,7 @@ func _mount_guest_if_ready() -> void:
 		var mob = _build_replica(e, job.stage)
 		_primed[e.name] = [mob]
 		await job._draw_reserved(mob)
-	if not _primed.is_empty() and _door.biome in MAP_SWEEP_BIOMES:
+	if not _primed.is_empty() and _door.biome in RUN_BIOMES:
 		var party := _collect_party()
 		var seats := job.stage.entry_posts(party.size())
 		for i in party.size():
@@ -839,7 +835,7 @@ func _process(_delta: float) -> void:
 	if _client and _built and _held.is_empty() and Time.get_ticks_msec() >= _hint_expires:
 		_cancel_door()
 		return
-	_loading.text = "%s  ·  %s" % [floor_name(_door.biome, _door.level),
+	_loading.text = "%s  ·  %s" % [floor_name(_door.biome),
 		"Waiting for the gate" if _client and _built and not _guest_assembling else _work.phase]
 
 func _start(live: bool) -> Dictionary:
@@ -952,6 +948,9 @@ func _warm_every_crowd() -> void:
 		return
 	_crowd_asked = true
 	for faction in FACTIONS:
+		# The Caldera's native meshes live with its arena, not the generic
+		# flying collection. GatePreparation loads those three as a set.
+		if faction == "caldera": continue
 		var devils: Array[String] = []
 		for row: Dictionary in FACTIONS[faction] + BOSSES.get(faction, []):
 			var species := str(row.get("species", ""))
@@ -970,8 +969,7 @@ func _warm_every_crowd() -> void:
 
 ## Begin the level the run's counters currently name. A combat level rolls its
 ## wave; the shop level rolls nothing and stands the stalls; the boss level rolls
-## the boss and its escort. On the wood and the caves the whole wave is posted on
-## the map at once (`_field_crowd`); on the pit it is queued and fed in.
+## the boss and its escort. Only the opening group is posted immediately.
 func _begin_level() -> void:
 	_floor_serial += 1
 	level = stage_index * LEVELS_PER_ISLAND + wave
@@ -1018,18 +1016,15 @@ func _begin_level() -> void:
 		_queue = _roll_wave(level, biome_id, budget, _trial, _rng, _rite_rng)
 	_roster = _queue.duplicate()
 	_prepare_brood()
-	# The wood and the caves stand the level on the ground it is fought on: every
-	# body of the roster is posted across the map before the level's first drawn
-	# frame, and what clears it is the map, not a queue.
-	if stands_whole_map():
+	if biome_id in RUN_BIOMES:
 		_field_crowd()
-	else:
-		_spawn_clock = spawn_interval(0)
 	if field_relics != null:
 		field_relics.begin_floor()
 	# The combat plate owns the live count; a birth or rupture changes it.
 	# Don't keep a stale opening faction tally beside the actual total.
-	var order := "Sweep the ground and its nests." if stands_whole_map() else "Hold the pit against the brood."
+	var order := "Sweep the ground and its nests."
+	if biome_id == "arena": order = "Hold the pit against the brood."
+	elif not stands_whole_map(): order = "Defeat the incoming waves and clear the nests."
 	_status("Defeat the faction boss for its hoard and Key chest." if boss_level else order)
 	_broadcast_state()
 
@@ -1042,8 +1037,8 @@ func _roll_wave(at_level: int, biome: String, budget: float, params: Dictionary,
 	var extra := int(params.get("extra_elites", 0))
 	var step := posmod(at_level - 1, LEVELS_PER_ISLAND) + 1
 	var faction := str(StageScript.biome(biome).faction)
-	var sanctuary := biome == "caves" and at_level == FINAL_LEVEL
-	var escort: Array = Sanctuary.ESCORT if sanctuary else FACTIONS[faction]
+	var sanctuary := biome == "sanctuary"
+	var escort: Array = FACTIONS[faction]
 	if step == BOSS_EVERY:
 		var pool: Array = BOSSES[faction]
 		var boss: Dictionary = pool[dice.randi_range(0, pool.size() - 1)].duplicate(true)
@@ -1061,13 +1056,18 @@ func _roll_wave(at_level: int, biome: String, budget: float, params: Dictionary,
 			rolled.append(elite)
 			elite_cost += float(elite.cost)
 	# Elites can fill a flying slot; a faction boss is a separate objective.
-	var flying_left := ceili(float(at_level) / float(FLYING_LEVEL_STEP))
+	# A full global allotment would spend the Sanctuary opener on seven
+	# gargoyles before a single ram or salamander could take the field.
+	var flying_left := ceili(float(step if sanctuary else at_level) / float(FLYING_LEVEL_STEP))
+	var ground_slot := 0
 	# A full flying group would consume the entire reduced Forest wave.
 	if at_level >= LIGHT_FOREST_START and at_level <= LEVELS_PER_ISLAND:
 		flying_left = ceili(flying_left * LIGHT_FOREST_SCALE)
 	for spec in rolled:
 		if spec.kind == "flying" and not spec.get("boss", false):
 			flying_left -= 1
+		elif sanctuary and spec.species == Sanctuary.RAM.species and not spec.get("boss", false):
+			ground_slot += 1
 	# Share the allotment across eligible species instead of filling it with
 	# only the first flyer in the faction's table.
 	while flying_left > 0:
@@ -1089,7 +1089,6 @@ func _roll_wave(at_level: int, biome: String, budget: float, params: Dictionary,
 	budget -= elite_cost
 	# A ram leads each clutch. Don't let a lucky draw fill the entire
 	# pentagram with crossing lanes or remove the swarm on a solo run.
-	var ground_slot := 0
 	while budget > 0.0:
 		var spec: Dictionary
 		if sanctuary:
@@ -1132,6 +1131,9 @@ func _prepare_brood() -> void:
 	_brood = Brood.new(seed_value, level, boss_level, shop_level, _party_ground(), fixtures)
 	var population := _floor_population(level) * _party_multiplier(0.5)
 	_brood.total = roundi(_brood.total * population)
+	if biome_id == "caves" and wave_active and not boss_level:
+		_brood.interval = CAVE_HATCH_SECONDS
+		_brood.clock = _brood.interval
 	# Fewer at once in the opening; larger parties get more packs, not an
 	# unbounded number of live bodies around the shop or boss.
 	_brood.cap = mini(_brood.cap, roundi(_brood.cap * population))
@@ -1140,32 +1142,49 @@ func _prepare_brood() -> void:
 		_brood.cap += 4
 
 
-## Whether this level stands its whole crowd on the map the frame it opens.
 func stands_whole_map() -> bool:
-	return MAP_SWEEP_BIOMES.has(biome_id)
+	return biome_id == "wilderness" or biome_id == "sanctuary"
 
 
-## Stand every body the level rolled on the ground at once, spread across it, and
-## empty the queue in the same call. The level's clear condition is then the
-## map's own - the last body on it - instead of a queue that still owes bodies.
+## The roll reserves flyers first. Taking a simple prefix would still open with
+## a flock. Select one special and a few ground troops without rerolling either.
+func _opening_pack(rolls: Array[Dictionary], biome: String) -> Array[Dictionary]:
+	if biome != "caves": return rolls
+	var pack: Array[Dictionary] = []
+	var ground := CAVE_OPENING_GROUND + party_size() - 1
+	var special_available := true
+	for spec in rolls:
+		if spec.species in ["screech_bat", "ocular_spider"]:
+			if not special_available: continue
+			special_available = false
+		elif ground > 0:
+			ground -= 1
+		else:
+			continue
+		pack.append(spec)
+		if not special_available and ground == 0: break
+	return pack
+
+
 func _field_crowd() -> void:
-	var count := _queue.size()
-	if count == 0:
-		return
+	if _queue.is_empty(): return
+	var opening := _opening_pack(_queue, biome_id)
 	var skip := _party_ground()
 	var posts: Array[Vector3]
-	if not _opening.is_empty() and _opening.posts.size() == count and _opening.skip == skip:
+	if not _opening.is_empty() and _opening.posts.size() == opening.size() and _opening.skip == skip:
 		posts = _opening.posts
 	else:
-		posts = _crowd_posts(stage, run_seed, level, _queue, skip)
+		posts = _crowd_posts(stage, run_seed, level, opening, skip)
 	for index in posts.size():
-		var spec: Dictionary = _queue[index]
-		_spawn_spec(spec, posts[index])
-	# A physically full floor cannot stack the excess at an unchecked post.
-	# Keep the exact unpaid suffix on the normal queue until room opens up.
-	_queue = _queue.slice(posts.size())
+		_spawn_spec(opening[index], posts[index])
 	_spawn_done = posts.size()
-	_spawn_clock = 0.0
+	# Only paid landings leave the queue. The cave opening is not a prefix;
+	# leave its other members in rolled order, including any trial additions.
+	if stands_whole_map():
+		_queue = _queue.slice(posts.size())
+		_spawn_clock = 0.0
+	else:
+		for index in posts.size(): _queue.erase(opening[index])
 
 
 func _crowd_posts(ground, chosen_seed: int, target: int, rolls: Array[Dictionary], skip: Array[Vector3]) -> Array[Vector3]:
@@ -1235,7 +1254,7 @@ func _build_stage(prepared: RogueliteStage = null, destination: int = 0) -> void
 	# raise the new ground. Use the incoming level, just like a prepared gate.
 	var number := destination if _client else stage_index * LEVELS_PER_ISLAND + wave
 	stage_variation = stage_variation if _client else _next_variation(biome_id, number)
-	if stage_variation != ArenaLayout.SANCTUARY:
+	if biome_id != "sanctuary":
 		var visited: Array = _variations.get_or_add(biome_id, [])
 		if visited.size() == FLOOR_SHAPES: visited.clear()
 		visited.append(stage_variation)
@@ -1251,15 +1270,13 @@ func _build_stage(prepared: RogueliteStage = null, destination: int = 0) -> void
 		stage.apply_lighting(world.atmosphere)
 
 
-static func floor_name(biome: String, number: int) -> String:
-	return "BLACK SANCTUARY" if number == FINAL_LEVEL and biome == "caves" else str(StageScript.biome(biome).name)
+static func floor_name(biome: String) -> String:
+	return str(StageScript.biome(biome).name)
 
 
 ## Independent of encounter/reward RNG and stable across reserved/direct builds.
 func _next_variation(target: String, target_level: int) -> int:
-	if target_level == FINAL_LEVEL and target == "caves":
-		return ArenaLayout.SANCTUARY
-	if not _variations.has(target):
+	if target == "sanctuary" or not _variations.has(target):
 		return 0
 	var visited: Array = _variations[target]
 	var choices := range(FLOOR_SHAPES)
@@ -1462,6 +1479,7 @@ func _dress_weapon(body, player_id: int, weapon_id: String) -> bool:
 	if world != null and world.get("warband") != null and player_id > 0:
 		loadout["starter_choices"] = world.warband.starter_choices(player_id, weapon_id)
 		body.skill_id = world.warband.skill_for(player_id)
+		body.skill_f_id = world.warband.skill_for(player_id, true)
 	if is_instance_valid(body.rig):
 		body.rig.apply_loadout(loadout)
 		if is_instance_valid(run):
@@ -1710,10 +1728,7 @@ func tick(delta: float) -> void:
 		_flush_dirty_state()
 		state_changed.emit()
 		return
-	# The frame's say in the crowd is a queue's guard: a level that already stands
-	# its whole crowd asks nothing of it (`stands_whole_map`), and there is no
-	# queue left to feed. The tick below still runs, because a queue is the clear
-	# rule on every map: a level is not cleared while a body is still owed.
+	# An unpaid landing or a trial return keeps even a map sweep open.
 	if not stands_whole_map():
 		_tick_budget(delta)
 	_tick_spawn(delta)
@@ -1798,9 +1813,9 @@ func _tick_throw_regen(delta: float) -> void:
 		var run = players[peer]
 		if run == null or not is_instance_valid(run):
 			continue
-		var previous := int(run.throw_charges)
+		var previous: Vector2i = run.skill_charges
 		run.regen_throws(delta)
-		if run.throw_charges != previous:
+		if run.skill_charges != previous:
 			_publish_inventory(run)
 
 
@@ -1868,7 +1883,6 @@ func _draw_spec(force_elite: bool, at_level: int, biome: String,
 		dice: RandomNumberGenerator, rites: RandomNumberGenerator, allow_flying: bool = true) -> Dictionary:
 	var faction := str(StageScript.biome(biome).faction)
 	var pool: Array = FACTIONS.get(faction, FACTIONS["watchers"])
-	if at_level == FINAL_LEVEL and biome == "caves": pool = Sanctuary.ESCORT
 	var rows: Array[Dictionary] = []
 	var total := 0.0
 	for raw in pool:
@@ -1976,11 +1990,13 @@ func _tick_budget(delta: float) -> void:
 		_earned_cap += 1
 
 
-## The wait before the body at `index` of the queue: the opening ten follow
-## `SPAWN_STEPS` (10, 9, 8 ... 3.2, 2.2, 1) and every later body comes at the
-## tail, all of it scaled by `LEVEL_LENGTH`. The front of the queue is the slow
-## part; the tail is quick.
+## Index zero sets the initial delay. After that the Pit ramps up while a
+## Hollow floor keeps a steady reinforcement interval.
 func spawn_interval(index: int) -> float:
+	# Keep the initial five seconds even in co-op. Only subsequent arrivals
+	# speed up to account for the extra players' larger roster.
+	if index > 0 and biome_id == "caves":
+		return CAVE_ARRIVAL_SECONDS / _party_multiplier(0.5)
 	var tuned := float(SPAWN_STEPS[index]) if index >= 0 and index < SPAWN_STEPS.size() \
 		else float(SPAWN_STEPS[SPAWN_STEPS.size() - 1])
 	return tuned * LEVEL_LENGTH
@@ -1995,32 +2011,29 @@ func queue_clear() -> void:
 
 ## Feed the island one body at a time. The level's first body waits out its lead;
 ## after that, a field with nothing on it pulls the next body in at once, because
-## an empty field is no pressure at all. A field that still has bodies waits for
-## the level's own clock, and a field at the live cap waits for room.
+## an empty field is no pressure at all. In the Hollow, the clock alone
+## releases the next enemy. A slow kill must not hold up the rest of the wave.
 func _tick_spawn(delta: float) -> void:
 	if _queue.is_empty():
 		return
 	if _placement_retry > 0.0:
 		_placement_retry = maxf(0.0, _placement_retry - delta)
 		if _placement_retry > 0.0: return # Also gate the empty-field fast path.
-	var live := 0
-	for mob in _mobs:
-		if is_instance_valid(mob) and not (mob is BloodSpawn) and _flag(mob, "alive", true):
-			live += 1
-	if live == 0 and _spawn_done > 0:
-		_spawn_next()
-		return
-	# One duellist on ordinary pit floors. On its boss floor the queued
-	# escort can field one companion, not a wall of clones or a dead queue.
-	var cap := (2 if boss_level else 1) if biome_id == "arena" else _live_cap()
-	if live >= cap:
-		return
+	var empty := _mobs.is_empty()
+	if biome_id != "caves":
+		var live := 0
+		for mob in _mobs:
+			if is_instance_valid(mob) and not (mob is BloodSpawn) and _flag(mob, "alive", true):
+				live += 1
+		empty = live == 0
+		var cap := (2 if boss_level else 1) if biome_id == "arena" else _live_cap()
+		if live >= cap: return
 	_spawn_clock -= delta
-	if _spawn_clock <= 0.0:
+	if _spawn_clock <= 0.0 or (empty and _spawn_done > 0):
 		_spawn_next()
 
 
-## Field the next body of the queue and set the clock to the wait after it.
+## Field one body in rolled order. No catch-up burst after a slow frame.
 func _spawn_next() -> void:
 	if _queue.is_empty() or _placement_retry > 0.0:
 		return
@@ -2034,10 +2047,17 @@ func _spawn_next() -> void:
 	for prop in _props:
 		if is_instance_valid(prop): held.append(prop.global_position)
 	if is_instance_valid(field_relics): field_relics.reserve_live_posts(held)
-	var dice_before := _rng.state
-	var at: Vector3 = stage.random_point(_rng, 6.0, held)
+	var at := Vector3.INF
+	if biome_id == "caves":
+		# Recheck today's party and obstacles, not the gate's old entry line.
+		# The crowd stream keeps delayed landings out of loot and roster rolls.
+		var posts: Array[Vector3] = stage.spread_points(_crowd_rng, 1, held, MAP_SWEEP_MARGIN, MAP_SWEEP_PARTY_CLEAR)
+		if not posts.is_empty(): at = posts[0]
+	else:
+		var dice_before := _rng.state
+		at = stage.random_point(_rng, 6.0, held)
+		if not at.is_finite(): _rng.state = dice_before
 	if not at.is_finite():
-		_rng.state = dice_before # No arrival: don't spend a loot/equipment roll.
 		_placement_retry = PLACEMENT_RETRY_SECONDS
 		return
 	var spec: Dictionary = _queue.pop_front()
@@ -2120,6 +2140,10 @@ func _standing_bodies() -> Array:
 		if body.get("floor_pending") != true and not _flag(body, "downed", false) \
 				and not (body.has_method("is_downed") and body.is_downed()):
 			out.append(body)
+	if is_instance_valid(world) and world.is_inside_tree():
+		for boy in world.get_tree().get_nodes_in_group(&"skill_boys"):
+			if boy.alive and not boy.downed and not boy.is_queued_for_deletion() and world.is_ancestor_of(boy):
+				out.append(boy)
 	return out
 
 
@@ -2127,6 +2151,7 @@ func _nearest_body(at: Vector3):
 	var best = null
 	var best_distance := INF
 	for body in _standing_bodies():
+		if not MobSenses.can_target(body): continue
 		var distance: float = (body as Node3D).global_position.distance_to(at)
 		if distance < best_distance:
 			best_distance = distance
@@ -2778,6 +2803,9 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 					echo["returned"] = true
 					if spec.kind == "clone": echo["slot"] = enemy.clone_id
 					if spec.kind == "ocular": echo["egg_sac"] = false
+					# A return has a fresh landing, not the original lava jump.
+					echo.erase("vent")
+					echo.erase("delay")
 					_queue.append(echo)
 			"rupture":
 				_warn_blast(enemy.global_position, false)
@@ -2975,7 +3003,7 @@ func _spawn_prop(kind: String, at: Vector3, payload: Dictionary, serial: int = 0
 			var stock: Dictionary = payload.get("stock", {})
 			node = Props.shop(stage, at, stock.get(local_peer(), []), payload)
 			if shop_level:
-				# The flat reward clearing faces the entry (+Z). Stay outside G
+				# The flat reward clearing faces the entry (+Z). Stay outside R
 				# reach of the counter, with the foot flush to the actual floor.
 				market_dummy = TrainingDummy.new()
 				market_dummy.name = "MarketDummy_%d" % _floor_serial
@@ -3097,14 +3125,14 @@ func _shuffle(items: Array) -> void:
 		items[other] = held
 
 
-## Rewards vary, but the route stays in its ten-stage biome. The Forest boss
-## has one Cave transition; fixed stops and bosses never roll a Blood Pit.
+## Every new biome has one guaranteed entry gate. Fixed stops and bosses
+## never roll a Blood Pit.
 func _gate_contracts(next_level: int) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	if next_level < 1 or next_level > FINAL_LEVEL:
 		return out
 	var kind := _kind_for_level(next_level)
-	var transition := next_level == LEVELS_PER_ISLAND + 1
+	var transition := next_level > 1 and _opens_island(next_level)
 	var choices := COMBAT_GATE_COUNT if kind == "combat" and not _opens_island(next_level) else 1
 	var destination: String = RUN_BIOMES[int((next_level - 1) / LEVELS_PER_ISLAND)]
 	_route_rng.seed = (run_seed ^ (next_level * 7919) ^ (_gate_salt * 104729)) & 0x7fffffff
@@ -3117,6 +3145,10 @@ func _gate_contracts(next_level: int) -> Array[Dictionary]:
 	var luck := _party_luck()
 	var hands := _party_hands()
 	var skill_available := _ability_promise_available()
+	# A reliable chance to level up at the start of each pair of fights.
+	# Keep the seeded rolls if the board already offers an Ability route.
+	var ensure_ability := skill_available and kind == "combat" and (
+		_opens_island(next_level) or _kind_for_level(next_level - 1) == "market")
 	var promised: Array = []
 	var doubled: Dictionary = {}
 	for slot in choices:
@@ -3130,7 +3162,7 @@ func _gate_contracts(next_level: int) -> Array[Dictionary]:
 		else:
 			var promise := Mods.roll_promise(_route_rng, island, luck, hands,
 				trial == TRIAL_ELITE, promised, skill_available)
-			if _opens_island(next_level) and skill_available:
+			if ensure_ability and slot == choices - 1 and not promised.has(Mods.CHEST_ABILITY):
 				promise = _skill_promise(promise)
 			promised.append(str(promise.get("surface", "")))
 			chest = _contract_chest(trial, promise)
@@ -3138,7 +3170,8 @@ func _gate_contracts(next_level: int) -> Array[Dictionary]:
 			if kind in ["market", "shop"]:
 				label = kind.to_upper() + "  ·  " + label
 			elif transition:
-				label = "ENTER THE CAVE  ·  " + label + "  +  DAMAGE CHEST"
+				# The gate's upper plaque already names the new biome.
+				label += "  +  DAMAGE CHEST"
 		var params := {"budget_mult": 0.9, "extra_elites": 1} if trial == TRIAL_ELITE else {}
 		var contract := {"kind": kind, "biome": gate_biome,
 			"faction": str(StageScript.biome(gate_biome).faction),
@@ -3178,23 +3211,25 @@ func _opens_island(level_number: int) -> bool:
 	return (int(level_number) - 1) % LEVELS_PER_ISLAND == 0
 
 
-## Reserve a rank-up if the shuffled hand missed all known abilities. If all
-## three are rank-ups, make space for a new skill while one still fits.
+## Prefer two rank-ups and one discovery. If either pool runs short, keep
+## the remaining shuffled, eligible choices. The free starter counts as owned.
 func _ability_offers(peer_id: int) -> Array[String]:
 	var run = players.get(peer_id)
 	if not is_instance_valid(run):
 		return []
 	var fits := _ability_pool(run)
 	_fisher_yates(fits)
-	var offers := fits.slice(0, 3)
-	if fits.size() > 3:
-		var known: bool = run.ability_level(offers[0]) > 0
-		for index in range(1, fits.size()):
-			if (run.ability_level(fits[index]) > 0) != known:
-				if index >= offers.size():
-					offers[2] = fits[index]
-				break
-	return offers
+	var count := mini(3, fits.size())
+	for slot in count:
+		var want_known := slot < 2
+		for index in range(slot, fits.size()):
+			if (run.ability_level(fits[index]) > 0) != want_known: continue
+			var chosen := fits[index]
+			fits[index] = fits[slot]
+			fits[slot] = chosen
+			break
+	fits.resize(count)
+	return fits
 
 
 ## Roll once when standing the chest. IDs and full pieces belong to its host
@@ -3251,6 +3286,7 @@ func _chest_offers(surface: String, tier: String, only: Array = []) -> Dictionar
 	var table: Dictionary = {}
 	var peers: Array = only if not only.is_empty() else players.keys()
 	var skills := Mods.surface_payout(surface) == Mods.PAYOUT_SKILLS
+	var opening_damage := surface == Mods.CHEST_DAMAGE and tier == Mods.RARITY_COMMON and _opens_island(level)
 	for peer in peers:
 		var run = players.get(int(peer))
 		if run == null or not is_instance_valid(run):
@@ -3259,6 +3295,10 @@ func _chest_offers(surface: String, tier: String, only: Array = []) -> Dictionar
 			else run.chest_draft(surface, tier)
 		if offers.is_empty():
 			continue
+		# The separate opener lid is always Common Damage. Reserve one of
+		# its normal slots for the shared F/G level, never an extra payout.
+		if opening_damage and not run.mod_at_cap("level_up_skill") and not offers.has("level_up_skill"):
+			offers[0] = "level_up_skill"
 		table[int(peer)] = offers
 	return table
 
@@ -3495,7 +3535,7 @@ func _spawn_gates(next_level: int) -> int:
 		var contract: Dictionary = contracts[slot]
 		var gate_biome := str(contract.get("biome", "wilderness"))
 		var label := str(contract.get("label", ""))
-		var destination := floor_name(gate_biome, next_level)
+		var destination := floor_name(gate_biome)
 		var payload := {
 			"next_level": next_level,
 			"kind": str(contract.get("kind", "combat")),
@@ -3699,8 +3739,8 @@ func clear_item_focus() -> void:
 	_focused_detail = null
 
 
-## Both the hint and the G press resolve the same object on THIS viewport. A
-## ray on an in-reach specimen outranks proximity; with no hit, G retains its
+## Both the hint and the R press resolve the same object on THIS viewport. A
+## ray on an in-reach specimen outranks proximity; with no hit, R retains its
 ## nearest-service/box behaviour but does not light a plaque behind the player.
 func _local_prop(actor, present: bool) -> Node3D:
 	if not run_active or _props.is_empty() or not is_instance_valid(actor) or not actor.alive or actor.downed \
@@ -3728,7 +3768,7 @@ func _resolve_prop(at: Vector3, reach: float, actor, camera: Camera3D, present: 
 		if distance > reach * reach or (actor != null and prop is Fortune and not prop.owns(actor, local_peer())):
 			continue
 		# Looking directly at a neighbour's lid still explains whose it is.
-		# As a proximity fallback it must not steal G from a usable box, and
+		# As a proximity fallback it must not steal R from a usable box, and
 		# a spent shared card no longer participates in the local resolver.
 		var reserved := false
 		if peer > 0 and Props.prop_kind(prop) == "chest":
@@ -3771,7 +3811,7 @@ func _resolve_prop(at: Vector3, reach: float, actor, camera: Camera3D, present: 
 	return aimed if aimed != null else closest
 
 
-## `G` on the island. True when the press belonged to the arena; the world's own
+## `R` on the island. True when the press belonged to the arena; the world's own
 ## loot, cages and town services are then never reached.
 func interact(actor) -> bool:
 	var prop := _local_prop(actor, false)
@@ -3851,7 +3891,7 @@ func prompt_line(actor) -> String:
 		return ""
 	match Props.prop_kind(prop):
 		Fortune.KIND:
-			return "G  -  CLAIM YOUR FORTUNE CARD"
+			return "R  -  CLAIM YOUR FORTUNE CARD"
 		"chest":
 			var serial := int(prop.get_meta("serial", 0))
 			if _opened.has(serial):
@@ -3863,14 +3903,14 @@ func prompt_line(actor) -> String:
 					chest_payload.get("owner_name", "ANOTHER SOUL")).to_upper()
 			if not chest_available(prop, local_peer()):
 				return ""
-			return "G  -  OPEN THE CHEST"
+			return "R  -  OPEN THE CHEST"
 		"shop":
-			return "G  -  SPEND %d GOLD" % gold()
+			return "R  -  SPEND %d GOLD" % gold()
 		Props.GEAR_STALL:
-			return "G  -  BROWSE GEAR  ·  %d GOLD" % gold()
+			return "R  -  BROWSE GEAR  ·  %d GOLD" % gold()
 		"portal":
 			var payload := Props.payload_of(prop)
-			return "G  -  TAKE THE GATE TO %s" % str(payload.get("name", "THE NEXT LEVEL"))
+			return "R  -  TAKE THE GATE TO %s" % str(payload.get("name", "THE NEXT LEVEL"))
 	return ""
 
 
@@ -4222,7 +4262,7 @@ func _stock_serial(serial: int) -> int:
 
 
 func _open_shop(serial: int, actor) -> void:
-	# G only reads the stall. No panel (or another soul's use packet) is never
+	# R only reads the stall. No panel (or another soul's use packet) is never
 	# permission to spend the purse, let alone sign a bargain.
 	if not is_instance_valid(actor) or world.controller.active_body() != actor:
 		return
@@ -4533,7 +4573,7 @@ func _enter_level(next: int, next_island: int, target: String, contract: Diction
 
 # --- ending ----------------------------------------------------------------
 
-## Final victory settles only after the Cave boss and every owed reward.
+## Final victory settles only after the Sanctuary boss and every owed reward.
 func _finish_run(won: bool = false) -> void:
 	if _client or not run_active:
 		return
@@ -4750,9 +4790,9 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 	return true
 
 
-## Throw and every other T skill spend one charge for the entire volley.
-func spend_skill(run) -> bool:
-	if not run.spend_throw():
+## Each slot spends one of its own charges for the entire volley.
+func spend_skill(run, secondary: bool) -> bool:
+	if not run.spend_throw(secondary):
 		_notice_peer(int(run.peer_id), "Skill recharging.", 1.5)
 		return false
 	if int(run.active_profile().get("throw_charges", 0)) > 0:
@@ -4763,14 +4803,14 @@ func spend_skill(run) -> bool:
 ## Price one release, including its crit, before making any extra copies.
 ## Throwing never nocks spare arrows or emits a swing's crescent.
 func throw_weapon(actor, origin: Vector3, direction: Vector3, speed: float,
-		_charge: float, weapon: String, weapon_index: int) -> bool:
+		_charge: float, weapon: String, weapon_index: int, secondary := false) -> bool:
 	var run = player_for(actor)
 	if run == null or not is_instance_valid(run):
 		return false
 	if run.is_downed():
 		return true
 	var profile: Dictionary = run.active_profile()
-	if not spend_skill(run): return true
+	if not spend_skill(run, secondary): return true
 	var damage: float
 	var plan: Dictionary
 	if weapon == "bow":
@@ -5536,7 +5576,7 @@ func interact_gate_vote(peer_id: int, serial: int = 0) -> void:
 		var prop: Node3D = _props_by_serial.get(serial)
 		if prop != null:
 			var payload := Props.payload_of(prop)
-			label = str(payload.get("label", floor_name(str(payload.get("biome", biome_id)), level + 1)))
+			label = str(payload.get("label", floor_name(str(payload.get("biome", biome_id)))))
 	var ready := {}
 	ready[peer_id] = true
 	_gate_vote = {"serial": serial, "label": label, "left": GATE_VOTE_SECONDS,
@@ -6244,8 +6284,7 @@ func admin_spawned_count() -> int:
 
 
 ## Every hostile on the field dies at once and the inbound queue is emptied, so
-## the level clears on the next tick exactly as a finished wave does. On the wood
-## and the caves the field is the whole wave already: there is no queue to empty.
+## the level clears on the next tick exactly as a finished wave does.
 func admin_kill_all() -> Dictionary:
 	if _client:
 		return {"ok": false, "message": "The admin console is the host's."}
@@ -6505,7 +6544,7 @@ func admin_goto_level(target: int) -> Dictionary:
 	_begin_island(biome_id)
 	_begin_level()
 	_broadcast_state()
-	var line := "ADMIN  ·  LEVEL %d  ·  %s" % [level, floor_name(biome_id, level)]
+	var line := "ADMIN  ·  LEVEL %d  ·  %s" % [level, floor_name(biome_id)]
 	_status(line, 4.0)
 	return {"ok": true, "level": level, "island": stage_index + 1, "message": line}
 
@@ -6578,7 +6617,7 @@ func state() -> Dictionary:
 		"variation": stage_variation,
 		"seed": run_seed,
 		"field": _floor_serial,
-		"biome_name": floor_name(biome_id, level),
+		"biome_name": floor_name(biome_id),
 		"faction": str(StageScript.biome(biome_id).faction),
 		"stage": stage_index + 1,
 		"island": stage_index + 1,

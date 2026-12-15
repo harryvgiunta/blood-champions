@@ -1,6 +1,6 @@
 extends SceneTree
 ## Compass and personal markers. The ability-chest rehearsal owns real walking, the
-## G prompt, opening/closing a draft and the rendered view through both shoulders.
+## R prompt, opening/closing a draft and the rendered view through both shoulders.
 
 const Director = preload("res://scripts/roguelite/run_director.gd")
 const Locator = preload("res://scripts/roguelite/chest_locator.gd")

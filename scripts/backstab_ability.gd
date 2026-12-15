@@ -241,6 +241,9 @@ static func _standing_clear(space: PhysicsDirectSpaceState3D, point: Vector3,
 ## A fighter keeps its facing on the rig, not on the collision body (arena and
 ## delve actors never rotate their root). A plain mob rotates its own body and
 ## has no rig, so both duck-typed paths end at the same forward.
+static func is_behind(point: Vector3, target: Node3D) -> bool:
+	return _facing_forward(target).dot(point - target.global_position) < 0.0
+
 static func _facing_forward(target: Node3D) -> Vector3:
 	var rig: Variant = target.get("rig")
 	if rig is Node3D and is_instance_valid(rig):

@@ -109,7 +109,7 @@ func _run(scene: Node) -> void:
 					quit(1)
 					return
 				if scene.roguelite_hud.draft_open():
-					RewardAim.key(scene, KEY_G)
+					RewardAim.key(scene, KEY_R)
 				if is_instance_valid(run.prop_for_serial(serial)):
 					push_error("Gate capture did not settle chest %d" % serial)
 					quit(1)
@@ -147,7 +147,7 @@ func _run(scene: Node) -> void:
 			return
 		await RenderingServer.frame_post_draw
 		_capture("res://.runtime/capture_rogue_draft.png")
-		RewardAim.key(scene, KEY_G)
+		RewardAim.key(scene, KEY_R)
 	quit()
 
 
@@ -157,7 +157,7 @@ func _open_and_aim(scene, chest: Node3D, index: int) -> bool:
 	var serial := int(chest.get_meta("serial"))
 	body.teleport_to(chest.global_position - scene.controller.view_forward() * 2.5, rig.yaw)
 	rig.follow(body, true)
-	RewardAim.key(scene, KEY_G)
+	RewardAim.key(scene, KEY_R)
 	if scene.roguelite.prop_for_serial(serial) == null:
 		return true # Immediate payout (key, gear or hoard); no draft to aim.
 	return await RewardAim.aim(scene, index)

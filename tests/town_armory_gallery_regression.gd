@@ -60,7 +60,7 @@ func _run() -> void:
 	var foot: Vector3 = town.service_point("armory_item:bow_long")
 	check(room.contains(foot) and not room.contains(approach) and room.contains(inside), "the open threshold separates the square from the benches")
 	check(absf(entrance.y - town.global_position.y) < .15 and town.to_local(approach).length() < town.WALL_RADIUS, "the approach starts within the stockade on the hall's ground level")
-	check(town.service_at(entrance).is_empty(), "crossing the doorway has no G action")
+	check(town.service_at(entrance).is_empty(), "crossing the doorway has no R action")
 	# Stage on the square side of the stakes, then drive normal walking input.
 	# The controller still steps every body, gravity, collisions and its camera.
 	town.controller.input_enabled = false
@@ -132,7 +132,7 @@ func _run() -> void:
 		var aisle: Vector3 = room.to_global(Vector3(0, 0, local_at.z))
 		var turn: Vector3 = room.to_global(Vector3(0, 0, room.to_local(actor.global_position).z))
 		check(_walk(turn) and _walk(aisle) and _walk(at), "walk to " + id + " without colliding or crossing a floor gap")
-		check(room.can_use(actor, verb), "physical reach, possession and clear G at " + id)
+		check(room.can_use(actor, verb), "physical reach, possession and clear R at " + id)
 		check(not room.prompt_line(actor).is_empty(), "nearby selection hint: " + id)
 		check(room.service_at(at+Vector3.UP*1.15).is_empty(), "no selection over another floor: " + id)
 		var eye := actor.global_position + Vector3.UP * 1.54
@@ -154,7 +154,7 @@ func _run() -> void:
 	await physics_frame
 	await physics_frame
 	var blocked: String = room.service_at(actor.global_position)
-	check(blocked.begins_with("armory_item:") and not room.use(actor, blocked), "world obstruction defeats G despite unchanged planar reach")
+	check(blocked.begins_with("armory_item:") and not room.use(actor, blocked), "world obstruction defeats R despite unchanged planar reach")
 	blocker.queue_free()
 	await physics_frame
 	await physics_frame

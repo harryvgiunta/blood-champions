@@ -128,9 +128,6 @@ func _check_catalog() -> void:
 		"and it owns no shelf of mod cards any more")
 	check(not Mods.in_chest_surface("double_nock", Mods.CHEST_ABILITY),
 		"an ability-family row is no longer promised as an ability chest")
-	var ability_weight := float(Mods.CHEST_SURFACE_WEIGHT.get(Mods.CHEST_ABILITY, 1.0))
-	check(ability_weight < 1.0,
-		"an ability promise is rare on the board (%0.2f)" % ability_weight)
 	var promised := Mods.CHEST_SURFACES.duplicate()
 	promised.erase(Mods.CHEST_KEY)
 	var spent: Array[String] = []
@@ -210,6 +207,8 @@ func _check_first_chest() -> void:
 	var offers: Array = run._offers_for(serial, 1)
 	check(offers.size() == 3, "three skills stand on the lid (%d)" % offers.size())
 	var player = run.players.get(1)
+	check(offers.front() == AbilityRules.primary_starter(body.rig) and player.ability_level(offers.back()) == 0,
+		"the opener shows an upgrade to the starter and a discovery")
 	var seen := {}
 	for raw in offers:
 		var definition: Dictionary = AbilityRules.by_id(str(raw))
@@ -261,7 +260,7 @@ func _check_first_chest() -> void:
 	await create_timer(0.2).timeout
 	check(body.global_position.distance_to(stand) > 3.0 and run._local_prop(body, false) == chest
 		and game.hud._prompt_label.is_visible_in_tree() and "OPEN" in game.prompt_text(),
-		"walking toward the indicated chest reveals its G prompt")
+		"walking toward the indicated chest reveals its R prompt")
 	await _capture_draft("02-open-prompt")
 	var pick_index := offers.size() - 1
 	var pick := str(offers[pick_index])
@@ -273,12 +272,12 @@ func _check_first_chest() -> void:
 			# clamps to a viewport edge will never meet this shoulder's ray.
 			body.teleport_to(chest.global_position + forward.cross(Vector3.UP) * (2.7 * int(rig.side)) + forward * 0.15, yaw)
 			rig.follow(body, true)
-		_key(KEY_G)
+		_key(KEY_R)
 		check(hud.draft_count() == offers.size(), "one world specimen for each dealt skill")
 		await create_timer(0.75).timeout
 		check(not hud.open_panels() and game.controller.input_enabled, "a draft is not a pointer menu")
 		check(game.hud._reticle.is_visible_in_tree() and not locator.is_visible_in_tree(),
-			"opening G did not choose: gameplay reticle still up; locator yields to the hand")
+			"opening R did not choose: gameplay reticle still up; locator yields to the hand")
 		if captured_proof:
 			check(Input.mouse_mode == Input.MOUSE_MODE_CAPTURED, "a world choice never releases capture")
 		if not await _face_ready(0):
@@ -306,13 +305,13 @@ func _check_first_chest() -> void:
 			Aim.click(game, false)
 			Aim.click(game, true)
 			Aim.click(game, false)
-			_key(KEY_G)
+			_key(KEY_R)
 			check(hud.draft_count() == offers.size(), "neither confirmation chooses empty air")
 			if not await _face_ready(0):
 				return
 			Aim.click(game, true)
-			Aim.key_edge(game, KEY_G, false)
-			check(hud.draft_count() == offers.size(), "G release cannot finish a mouse press")
+			Aim.key_edge(game, KEY_R, false)
+			check(hud.draft_count() == offers.size(), "R release cannot finish a mouse press")
 			if not await _face_ready(1):
 				return
 			if not await _face_ready(0):
@@ -351,21 +350,25 @@ func _check_first_chest() -> void:
 	check(damage_payload.get("payout") == Mods.PAYOUT_CARDS and damage_payload.get("tier") == Mods.RARITY_COMMON,
 		"the bonus Damage chest pays common cards")
 	var cards: Array = run._offers_for(damage_serial, 1)
+	check(cards.count("level_up_skill") == 1, "the opening Damage hand includes one shared F/G level")
 	for card in cards:
 		check(Mods.in_chest_surface(card, Mods.CHEST_DAMAGE) and Mods.rarity_of(card) == Mods.RARITY_COMMON,
 			"each bonus offer is a common Damage card: %s" % card)
 	body.teleport_to(damage.global_position - forward * 1.8, yaw)
 	Aim.face(game, yaw, 0.12)
 	rig.follow(body, true)
-	_key(KEY_G)
+	_key(KEY_R)
 	check(cards.size() == 3 and hud.draft_count() == cards.size(), "the Damage lid shows its three dealt cards")
 	if not await _face_ready(0):
 		return
 	_check_reading(hud, 0, "the first Damage card lies under the aiming reticle")
-	var stacks_before := int(player.engine.stacks_of(cards[0]))
-	_key(KEY_G)
+	var level_card := cards.find("level_up_skill")
+	if level_card < 0 or not await _face_ready(level_card): return
+	await _capture_draft("03-skill-level")
+	var level_before := DirectorScript.SkillRules.level(body)
+	_key(KEY_R)
 	await create_timer(0.4).timeout
-	check(int(player.engine.stacks_of(cards[0])) == stacks_before + 1 and run.prop_for_serial(damage_serial) == null
+	check(DirectorScript.SkillRules.level(body) == level_before + 1 and run.prop_for_serial(damage_serial) == null
 		and not locator.is_visible_in_tree(), "taking the Damage card spends the final chest and clears the locator")
 	await _capture_draft("04-collected")
 	_key(KEY_ESCAPE)
@@ -439,7 +442,7 @@ func _check_cover(hud, point: Vector2) -> void:
 	await physics_frame
 	await process_frame
 	_check_reading(hud, -1, "moving cover takes the detail away from a stationary reticle")
-	_key(KEY_G)
+	_key(KEY_R)
 	check(hud.draft_count() > 0, "a covered reticle cannot confirm a stale inspection")
 	cover.queue_free()
 
@@ -478,7 +481,7 @@ func _check_mod_fan() -> void:
 	var forward: Vector3 = game.controller.view_forward()
 	body.global_position = chest.global_position - forward * 1.8
 	game.controller.camera_rig.follow(body, true)
-	_key(KEY_G)
+	_key(KEY_R)
 	var offers: Array = run._offers_for(serial, 1).duplicate()
 	check(offers.size() > 3 and hud.draft_count() == offers.size(), "Big Chests shows its whole hand")
 	if not await _face_ready(offers.size() - 1):
@@ -492,7 +495,7 @@ func _check_mod_fan() -> void:
 	_check_reading(hud, 0, "the larger mod hand exposes just one inscription")
 	await _capture_draft("mod-oversized")
 	player.engine.add_mod(stale, Mods.max_stacks(stale))
-	_key(KEY_G)
+	_key(KEY_R)
 	var legal: Array = run._offers_for(serial, 1)
 	check(run.prop_for_serial(serial) == chest and not legal.has(stale) and legal.size() > 0
 		and hud.draft_count() == legal.size(), "a stale pick re-deals the legal alternatives without paying")
@@ -500,7 +503,7 @@ func _check_mod_fan() -> void:
 		return
 	var chosen := str(legal.back())
 	var before := int(player.engine.stacks_of(chosen))
-	_key(KEY_G)
+	_key(KEY_R)
 	check(int(player.engine.stacks_of(chosen)) == before + 1 and hud.draft_count() == 0,
 		"the last real option is paid by aiming and confirming after a re-deal")
 	chest = _chest("") # The Faulty Chests leftover has no surface; Damage is still owed.
@@ -510,7 +513,7 @@ func _check_mod_fan() -> void:
 	serial = int(chest.get_meta("serial"))
 	body.global_position = chest.global_position - forward
 	game.controller.camera_rig.follow(body, true)
-	_key(KEY_G)
+	_key(KEY_R)
 	check(hud.draft_count() == 1, "a one-off is still a world specimen")
 	body.global_position -= forward * (run.INTERACT_REACH + 1.5)
 	await process_frame
@@ -518,7 +521,7 @@ func _check_mod_fan() -> void:
 	check(not hud.draft_open() and run.prop_for_serial(serial) == chest, "retreat leaves the lone reward untouched")
 	body.global_position = chest.global_position - forward
 	game.controller.camera_rig.follow(body, true)
-	_key(KEY_G)
+	_key(KEY_R)
 	if not await _face_ready(0):
 		return
 	Aim.click(game, true)
@@ -526,14 +529,14 @@ func _check_mod_fan() -> void:
 	Aim.click(game, false)
 	check(not hud.draft_open() and not game.menu.is_open() and run.prop_for_serial(serial) == chest,
 		"Escape during a press leaves the box without opening a second menu")
-	_key(KEY_G)
+	_key(KEY_R)
 	if not await _face_ready(0):
 		return
 	Aim.click(game, true)
 	root.focus_exited.emit() # The window signal the draft actually subscribes to.
 	Aim.click(game, false)
 	check(not hud.draft_open() and run.prop_for_serial(serial) == chest, "losing focus cancels a held pick")
-	_key(KEY_G)
+	_key(KEY_R)
 	if not await _face_ready(0):
 		return
 	var pad := InputEventJoypadButton.new()
@@ -657,13 +660,20 @@ func _check_gate_promise() -> void:
 		if int(chest.get("mult", 1)) > 1:
 			doubled += 1
 	check(doubled == 0, "the Cave transition does not double the primary promise")
-	# A floor inside the block is not the island's first: it rolls a real surface.
-	var inner: Array = run._gate_contracts(4)
-	var inner_surfaces: Dictionary = {}
-	for contract in inner:
-		inner_surfaces[str((contract as Dictionary).get("chest", {}).get("surface", ""))] = true
-	check(not (inner_surfaces.size() == 1 and inner_surfaces.has(Mods.CHEST_ABILITY)),
-		"a mid-island door rolls the ordinary board (%s)" % str(inner_surfaces.keys()))
+	var saved_seed: int = run.run_seed
+	for sample in 12:
+		run.run_seed = 417 + sample
+		for floor_number in [4, 7, 14, 17, 24, 27]:
+			var board: Array = run._gate_contracts(floor_number)
+			var ability := board.filter(func(gate): return gate.chest.surface == Mods.CHEST_ABILITY)
+			check(board.size() == 3 and ability.size() == 1 and Mods.keeps_promise(ability.front().chest),
+				"one payable Ability route alongside two alternatives after a market: %d" % floor_number)
+	run.run_seed = saved_seed
+	var player = run.players[1]
+	var hand: Array = run._ability_offers(1)
+	check(hand.size() == 3 and player.ability_level(hand[0]) > 0 and player.ability_level(hand[1]) > 0
+		and hand[0] != hand[1] and player.ability_level(hand[2]) == 0,
+		"after learning a second technique the next Ability chest offers both rank-ups and a new technique")
 
 
 ## Leave one eligible owned skill; a real re-deal must upgrade it instead of
@@ -720,6 +730,11 @@ func _check_exhausted() -> void:
 			still_ability += 1
 	check(still_ability == 0,
 		"and no door into a new island promises one (%d)" % still_ability)
+	check(not run._gate_contracts(4).any(func(gate): return gate.chest.surface == Mods.CHEST_ABILITY),
+		"after a market the board also skips abilities at cap")
+	player.engine.add_mod("level_up_skill", Mods.max_stacks("level_up_skill"))
+	var hand: Array = run._chest_offers(Mods.CHEST_DAMAGE, Mods.RARITY_COMMON)[1]
+	check(not hand.has("level_up_skill") and not hand.is_empty(), "capped F/G skills leave room for other damage cards")
 	run._close_run()
 	check(body.roguelite == null and run.players.is_empty(), "the completed run relinquishes all ranks")
 	check(run.start_run().ok and run.players[1].ability_levels.is_empty(), "a fresh run has no inherited ranks")

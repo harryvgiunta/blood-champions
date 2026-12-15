@@ -128,12 +128,14 @@ func refresh() -> void:
 	var in_town: bool = _warband.is_in_town(selected_player)
 	var key := [selected_player, name_of_owner, in_town, gear, pack, armor, spares, _warband.worn_copies]
 	var skill_id: String = body.skill_id if is_instance_valid(body) else _warband.skill_for(selected_player)
-	var skill_level := Skills.level(body) if is_instance_valid(body) else 1
+	var skill_f_id: String = body.skill_f_id if is_instance_valid(body) else _warband.skill_for(selected_player, true)
+	var skill_level := Skills.level(body)
 	var interval: float = body.combat.skill_interval() if is_instance_valid(body) else Skills.cooldown(skill_id)
+	var interval_f: float = body.combat.skill_interval(true) if is_instance_valid(body) else Skills.cooldown(skill_f_id)
 	var price := ""
 	if is_instance_valid(body) and body.rig.weapon != "none":
 		price = "  ·  Stamina: " + String.num(Combat.skill_stamina(body), 2)
-	key.append_array([skill_id, skill_level, interval, price])
+	key.append_array([skill_id, skill_f_id, skill_level, interval, interval_f, price])
 	if is_instance_valid(body) and is_instance_valid(body.rig):
 		key.append(Ability.primary_starter(body.rig))
 	if is_instance_valid(run):
@@ -146,12 +148,9 @@ func refresh() -> void:
 	title_label.text = "Inventory"
 	_identity.text = "%s  ·  %s" % [name_of_owner, "Town" if in_town else "Field"]
 	var groups := {"damage":[], "ability":[], "upgrade":[], "worn":[], "pack":[]}
-	# A bound tile, not a passive rank: never feed it to the drop/sale path.
-	groups.ability.append({"source":"skill", "token":"skill:equipped", "id":skill_id,
-		"name":Skills.title(skill_id), "icon":SkillIcons.icon(skill_id), "badge":"T", "rarity":"legendary",
-		"kind":"[T] Equipped skill", "level":skill_level, "detail":Skills.description(skill_id),
-		"stats":"Cooldown: %ss%s\n%s" % [String.num(interval, 2), price, Skills.growth(skill_id)],
-		"restriction":"Choose a skill in the Armory. It stays equipped across weapon changes."})
+	# Selection follows the binding, even when both slots hold the same skill.
+	groups.ability.append(_skill_entry("F", skill_id, skill_level, interval, price))
+	groups.ability.append(_skill_entry("G", skill_f_id, skill_level, interval_f, price))
 	for data: Dictionary in Passive.carried(body):
 		var source := str(data.source)
 		data.key = data.id
@@ -192,6 +191,13 @@ func refresh() -> void:
 	_prefer = ""
 	_shelves.display(groups, false, prefer)
 	_index_tiles()
+
+func _skill_entry(binding: String, id: String, level: int, interval: float, price: String) -> Dictionary:
+	return {"source":"skill", "token":"skill:" + binding, "id":id,
+		"name":Skills.title(id), "icon":SkillIcons.icon(id), "badge":binding, "rarity":"legendary",
+		"kind":"[%s] Equipped skill" % binding, "level":level, "detail":Skills.description(id),
+		"stats":"Cooldown: %ss%s\n%s" % [String.num(interval, 2), price, Skills.growth(id)],
+		"restriction":"Choose skills at the Armory lectern. Both stay equipped across weapon changes."}
 
 func _offer_equip(data: Dictionary, gear: Dictionary, armor: Dictionary) -> void:
 	data.can_drop = true
@@ -276,7 +282,9 @@ func _inspect(data: Dictionary) -> void:
 	action_buttons.equip.visible = data.get("can_equip", false)
 	action_buttons.unequip.visible = data.get("can_unequip", false)
 	action_buttons.drop.visible = data.get("can_drop", false)
-	_hint.text = "Press T to use your equipped skill." if data.get("source") == "skill" else DROP_HINT
+	_hint.text = DROP_HINT
+	if data.get("source") == "skill":
+		_hint.text = "Press %s to use %s." % [data.badge, data.name]
 	if action_buttons.drop.visible and is_instance_valid(_director):
 		_hint.text = "Right-click to drop. Hold X near the drop to sell for %d gold (%s)." % [
 			_director.sale_price(data.sale_tier), str(data.sale_tier).capitalize()]

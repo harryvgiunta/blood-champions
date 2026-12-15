@@ -418,7 +418,7 @@ func _build_switches() -> void:
 			go.disabled = _read_only()
 			floor_box.editable = not _read_only()
 			row.add_child(go)
-			_note(_left, "Jump to a Forest or Cave stage. Floor 20 leads to Black Sanctuary.")
+			_note(_left, "Forest 1–10  ·  Cave 11–20  ·  Black Sanctuary 21–30")
 		"upgrades":
 			_head(_left, "EVERY UPGRADE")
 			var run = _local_run()

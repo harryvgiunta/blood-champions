@@ -2,13 +2,14 @@ extends Node
 ## Manual bow and sword combat shared by the frontier and authoritative arena actors.
 
 signal shot(origin: Vector3, direction: Vector3, speed: float, charge: float)
-signal thrown(origin: Vector3, direction: Vector3, speed: float, charge: float, weapon: String, weapon_index: int)
-signal skill_requested(point: Vector3)
+signal thrown(origin: Vector3, direction: Vector3, speed: float, charge: float, weapon: String, weapon_index: int, secondary: bool)
+signal skill_requested(point: Vector3, secondary: bool)
 signal clash(position: Vector3)
 signal defense_resolved(defender_slot: int, position: Vector3, parried: bool)
 
 const Archer = preload("res://scripts/archer.gd")
 const SkillRules = preload("res://scripts/skills/skill_rules.gd")
+const SkillEffects = preload("res://scripts/skills/skill_effects.gd")
 const Traits = preload("res://scripts/attack_traits.gd")
 const Elements = preload("res://scripts/elements.gd")
 const AirJump = preload("res://scripts/warband/air_jump_state.gd")
@@ -40,7 +41,6 @@ const BASE_DAMAGE := [35.0, 38.0, 60.0, 90.0, 16.0]
 ## sanity bound with room to spare, not a reach.
 const AIM_REACH := 400.0
 const PARRY_WINDOW := 0.25
-const SHAFT_SETTLE_GRACE := 0.15
 const PARRY_STAGGER := 0.8
 # Attack interruption is a roll against the share of max health a hit removed.
 # A chip under the floor never breaks a swing; a hit at the certain fraction
@@ -94,16 +94,12 @@ var melee_progress := 1.0:
 var movement_mode := "STANDING"
 var grounded := false
 var actor: CharacterBody3D
-var cover
-var cover_side: int = 1
-var cover_aim_ready := true
-var _cover_attack := false
-var _auto_exposure := false
-var _release_pending := false
-var _shaft_grace := 0.0
-var _pending_throw := false
-## Per body, not per weapon. Neither haste nor changing gear resets this clock.
+# The rig's weapon_thrown signal carries no slot. Only a physical throw sets it.
+var _throw_secondary := false
+## Per body, not per weapon. Neither haste nor changing gear resets these clocks.
 var throw_cooldown := 0.0
+var skill_f_cooldown := 0.0
+var release_strike: SkillEffects.Strike
 var target_mask := 2
 var source_id := -1
 var damage_enabled := true
@@ -190,8 +186,6 @@ var _blast_shape := SphereShape3D.new()
 var _sight_query := PhysicsRayQueryParameters3D.new()
 # Camera projectile lanes include fighters; melee occlusion is scenery-only.
 var _melee_sight_query := PhysicsRayQueryParameters3D.new()
-var _shaft_query := PhysicsShapeQueryParameters3D.new()
-var _shaft_shape := SphereShape3D.new()
 var _launch_query := PhysicsShapeQueryParameters3D.new()
 var _launch_shape := SphereShape3D.new()
 var left_melee_progress := 1.0
@@ -301,10 +295,6 @@ func setup(archer: Node3D, initial_aim: Vector3) -> void:
 	_blast_query.margin = 0.0
 	_melee_sight_query.collision_mask = 1
 	_melee_sight_query.hit_from_inside = true
-	_shaft_shape.radius = 0.01
-	_shaft_query.shape = _shaft_shape
-	_shaft_query.collision_mask = 1
-	_shaft_query.margin = 0.001
 	_launch_shape.radius = 0.02
 	_launch_query.shape = _launch_shape
 	_launch_query.collision_mask = 1
@@ -322,9 +312,8 @@ func clear_camera_ray() -> void:
 func set_camera_ray(ray_origin: Vector3, ray_direction: Vector3) -> void:
 	# Physics arrows follow the exact center crosshair, not a converging line
 	# from the animated bow. The muzzle is relocated onto that camera ray only
-	# when the point and its link to the rendered tip are clear; cover shots
-	# whose visible shaft is exposed but whose camera ray is buried keep the
-	# rendered tip instead of shooting through geometry.
+	# when the point and its link to the rendered tip are clear. Otherwise
+	# keep the rendered tip instead of shooting through geometry.
 	clear_camera_ray()
 	if not is_instance_valid(actor) or not is_instance_valid(rig):
 		return
@@ -334,7 +323,8 @@ func set_camera_ray(ray_origin: Vector3, ray_direction: Vector3) -> void:
 	if direction.length_squared() < 0.5:
 		return
 	var anchor: Vector3 = actor.global_position
-	anchor.y += cover.camera_height() if is_instance_valid(cover) else 1.2
+	var crouch = actor.get("crouch")
+	anchor.y += crouch.camera_height() if is_instance_valid(crouch) else 1.2
 	if ray_origin.distance_squared_to(anchor) > 256.0:
 		return
 	var anchor_offset := anchor - ray_origin
@@ -409,48 +399,52 @@ func begin_draw(arrows: int = 1, basic_only: bool = false) -> bool:
 		return false
 	if weapon_attack.is_valid() and not Stamina.can_pay(actor, BOW_STAMINA * arrows):
 		return false
-	if not _accept_cover_draw():
-		return false
 	stop_block()
 	rig.begin_draw()
 	_basic_bow_draw = basic_only
 	if arrows > 1: rig.stack_nock(arrows - 1)
 	if rig.is_crossbow():
 		# Commit through the ordinary release gate now, not on button-up.
-		# Only a blocked cover shot can be deferred until exposure.
 		release_draw()
 	else:
 		update_aim()
 	return true
 
-static func throw_interval(reduction: float, skill_id: String = "throw") -> float:
-	var base := THROW_COOLDOWN if skill_id == "throw" else SkillRules.cooldown(skill_id)
+static func throw_interval(reduction: float, skill_id: String = "throw", rank := 1) -> float:
+	var base := THROW_COOLDOWN if skill_id == "throw" else SkillRules.cooldown(skill_id, rank)
 	return maxf(MIN_THROW_COOLDOWN, base * (1.0 - reduction))
 
-func _has_skill() -> bool:
-	return is_instance_valid(actor) and "skill_id" in actor and actor.skill_id != "throw"
+func _skill(secondary: bool) -> String:
+	return actor.skill_for(secondary) if is_instance_valid(actor) and actor.has_method("skill_for") else "throw"
 
-func skill_interval() -> float:
+func skill_interval(secondary := false) -> float:
 	var run = actor.get("roguelite") if is_instance_valid(actor) else null
 	var reduction: float = run.engine.stat("throw_cooldown_reduction") if is_instance_valid(run) else 0.0
-	return throw_interval(reduction, actor.skill_id if _has_skill() else "throw")
+	return throw_interval(reduction, _skill(secondary), SkillRules.level(actor))
 
-## A separate T skill does not steal the weapon's action. In particular the
-## player may keep a spell or bow button held. Cover still needs exposure.
-func _instant_skill(predicted: bool) -> bool:
+func skill_cooldown(secondary := false) -> float:
+	return skill_f_cooldown if secondary else throw_cooldown
+
+func set_skill_cooldown(secondary: bool, seconds: float) -> void:
+	if secondary: skill_f_cooldown = maxf(0.0, seconds)
+	else: throw_cooldown = maxf(0.0, seconds)
+
+## An instant skill does not steal the weapon's action. In particular the
+## player may keep a spell or bow button held.
+func _instant_skill(predicted: bool, secondary: bool) -> bool:
 	if not actor.alive or actor.downed or actor.floor_pending or rig.weapon == "none" \
-			or stagger_time > 0.0 or rig.is_consuming() or not _throw_available():
+			or stagger_time > 0.0 or rig.is_consuming() or not _throw_available(secondary):
 		return false
 	if predicted:
 		if damage_enabled or not actor.predicting: return false
 	elif not actor.authoritative or not damage_enabled:
 		return false
 	if not Stamina.spend_price(actor, skill_stamina(actor)): return false
-	_start_throw_cooldown()
-	if not predicted: skill_requested.emit(aim_point)
+	set_skill_cooldown(secondary, skill_interval(secondary))
+	if not predicted: skill_requested.emit(aim_point, secondary)
 	return true
 
-## T shares the basic attack discount. Its own saving is a flat amount off
+## Both slots share the basic attack discount. Their saving is a flat amount off
 ## that price, once per activation regardless of the number of echoes.
 static func skill_stamina(body) -> float:
 	var base := BOW_STAMINA if body.rig.weapon == "bow" else _melee_stamina(body.rig)
@@ -458,68 +452,54 @@ static func skill_stamina(body) -> float:
 	if not is_instance_valid(run): return base
 	return maxf(0.0, Stamina.cost(body, base) - run.engine.stat("skill_stamina_flat"))
 
-func _throw_available() -> bool:
-	if throw_cooldown > 0.000001: return false
+func _throw_available(secondary: bool) -> bool:
+	if skill_cooldown(secondary) > 0.000001: return false
 	var run = actor.get("roguelite") if is_instance_valid(actor) else null
-	return not is_instance_valid(run) or run.has_throw()
+	return not is_instance_valid(run) or run.has_throw(secondary)
 
-func can_throw() -> bool:
+func can_throw(secondary := false) -> bool:
 	return rig.can_prepare_throw() and stagger_time <= 0.0 \
-		and melee_progress >= 1.0-0.000001 and _throw_available()
+		and melee_progress >= 1.0-0.000001 and _throw_available(secondary)
 
-## The press commits the throw. Only physical exposure and aim confirmation
-## can defer payment and release; there is no second input or draw timer.
-func begin_throw() -> bool:
-	if _has_skill() and not _cover_attached():
-		return _instant_skill(false)
-	if not _human_ready() or not can_throw() or (_cover_attached() and not grounded):
+## The press commits the selected skill, with no second input or draw timer.
+func begin_throw(secondary := false) -> bool:
+	if _skill(secondary) != "throw":
+		return _instant_skill(false, secondary)
+	return _human_ready() and _throw_weapon(secondary, weapon_attack.is_valid())
+
+func _throw_weapon(secondary: bool, pay_stamina: bool) -> bool:
+	if not can_throw(secondary):
 		return false
-	if weapon_attack.is_valid() and actor.stamina < skill_stamina(actor):
-		return false
-	if not _accept_cover_draw():
+	var price := skill_stamina(actor) if pay_stamina else 0.0
+	if pay_stamina and actor.stamina < price:
 		return false
 	stop_block()
 	if not rig.begin_throw():
 		return false
+	if pay_stamina and not Stamina.spend_price(actor, price):
+		rig.cancel_draw()
+		return false
+	_throw_secondary = secondary
 	update_aim()
-	if _cover_attack:
-		_release_pending = true
-		_pending_throw = true
-		rig.charge_frozen = true
-		_try_cover_release(0.0)
-	else:
-		_release_thrown()
-	return _pending_throw or throw_cooldown > 0.0
-
-func _release_thrown() -> void:
-	if rig.weapon == "none" or not _human_ready() or stagger_time > 0.0 or not _throw_available():
-		rig.cancel_draw()
-		return
-	if _has_skill():
-		rig.cancel_draw()
-		_instant_skill(false)
-		return
-	if weapon_attack.is_valid() and not Stamina.spend_price(actor, skill_stamina(actor)):
-		rig.cancel_draw()
-		return
 	rig.release_throw()
+	return true
 
 ## A melee proc launches a copy without interrupting the swing, redirecting
 ## the player's aim, or resetting the hand's independent recovery clock.
-func can_trigger_throw() -> bool:
-	return rig.weapon != "none" and stagger_time <= 0.0 and _throw_available() \
+func can_trigger_throw(secondary := false) -> bool:
+	return rig.weapon != "none" and stagger_time <= 0.0 and _throw_available(secondary) \
 		and actor.stamina >= skill_stamina(actor)
 
-func trigger_throw(at: Vector3) -> void:
+func trigger_throw(at: Vector3, secondary := false) -> void:
 	var origin: Vector3 = rig.get_throw_origin()
 	var direction := origin.direction_to(at)
-	if direction.is_zero_approx() or not _throw_available() or not Stamina.spend_price(actor, skill_stamina(actor)):
+	if direction.is_zero_approx() or not _throw_available(secondary) or not Stamina.spend_price(actor, skill_stamina(actor)):
 		return
-	_start_throw_cooldown()
-	if _has_skill():
-		skill_requested.emit(at)
+	set_skill_cooldown(secondary, skill_interval(secondary))
+	if _skill(secondary) != "throw":
+		skill_requested.emit(at, secondary)
 	else:
-		thrown.emit(origin, direction, rig.throw_speed(), 1.0, rig.throw_weapon_name(), rig.throw_weapon_index())
+		_emit_throw(origin, direction, rig.throw_speed(), 1.0, rig.throw_weapon_name(), rig.throw_weapon_index(), secondary)
 
 ## A guard is a stance of the arm, not of the feet: it goes up standing, walking,
 ## running, sliding or in the air, and a leap carries the one already raised. What
@@ -713,28 +693,9 @@ func stagger(seconds: float) -> void:
 		rig.cancel_ability()
 
 func release_draw() -> void:
-	if rig.phase not in ["DRAWING", "HOLDING"] or _release_pending:
-		return
-	if _cover_attack and not _cover_attached():
-		stop_for_action()
-		return
-	if _cover_attack and _cover_attached():
-		if not grounded or rig._roll_progress >= 0.0 or not cover.can_peek(cover_side):
-			stop_for_action()
-			return
-		_cover_attack = true
-		if not _can_release_from_cover():
-			_auto_exposure = true
-		_release_pending = true
-		_shaft_grace = 0.0
-		_pending_throw = false
-		rig.charge_frozen = true
-		_try_cover_release(0.0)
+	if rig.phase not in ["DRAWING", "HOLDING"]:
 		return
 	update_aim()
-	_release_archer()
-
-func _release_archer() -> void:
 	if weapon_attack.is_valid():
 		if not _human_ready() or quiver_empty() or stagger_time > 0.0 \
 				or not _pay_attack(BOW_STAMINA * rig.nock_arrows()):
@@ -742,6 +703,9 @@ func _release_archer() -> void:
 			return
 		if not _basic_bow_draw and weapon_attack.call(get_attack_interval(), clampf(rig.draw_amount, 0.0, 1.0)):
 			return
+	_release_string()
+
+func _release_string() -> void:
 	if launch_origin.is_finite() and launch_direction.length_squared() > 0.5:
 		rig.release_string(launch_origin,launch_direction)
 	else:
@@ -752,8 +716,6 @@ func _on_loadout_changed() -> void:
 	_basic_bow_draw = false
 	_clear_shortsword_guide()
 	stop_block()
-	if _cover_attack:
-		stop_for_action()
 
 ## An explicit interrupt applies even if another pose has taken the hands.
 func stop() -> void:
@@ -772,11 +734,6 @@ func _interrupt_performance() -> void:
 ## Release the current hands/pose without cancelling detached spell gameplay.
 func stop_for_action(keep_swings: bool = false) -> void:
 	clear_camera_ray()
-	_cover_attack = false
-	_auto_exposure = false
-	_release_pending = false
-	_shaft_grace = 0.0
-	_pending_throw = false
 	_basic_bow_draw = false
 	# `keep_swings` is for the cancellations the feet cause: a jump that turns
 	# into a roll, or a roll committed mid-cut, takes the body's footing and
@@ -800,117 +757,13 @@ func stop_for_action(keep_swings: bool = false) -> void:
 		rig.cancel_ability()
 	_sync_display_progress()
 
-## A leap takes the feet, not the hands. A body that jumps with a bow drawn, a
-## blade raised to throw, a cut already in the air, a skill under way or its guard
-## up keeps it: the draw, its charge, the shafts it has pinched on the string, the
-## swing's own clock, the authored skill and the raised blade all survive the
-## take-off. Only the cover latch ends with the leap - the lean belonged to a wall
-## that is no longer there. A release that was waiting on a cover exposure is
-## loosed on the plain line instead of being swallowed by the jump, so jumping
-## never costs a shot.
+## Take-off interrupts consumables and clears idle bow state, not a held draw,
+## skill, guard or swing. Keep the per-hand recovery clocks running.
 func stop_for_airborne() -> void:
-	var held: bool = rig.phase in ["DRAWING","HOLDING","T_DRAW","T_HOLD"]
-	var pending_throw := _pending_throw
-	var pending := _release_pending
-	_cover_attack = false
-	_auto_exposure = false
-	_release_pending = false
-	_pending_throw = false
-	_shaft_grace = 0.0
-	# A skill rides the hands as well: a body that leaps mid-skill keeps
-	# performing it, exactly as a drawn bow keeps its string.
-	if rig.is_ability():
+	if rig.is_ability() or rig.phase in ["DRAWING", "HOLDING", "T_DRAW", "T_HOLD"]:
 		return
-	if not held:
-		rig.cancel_draw()
-		_sync_display_progress()
-		return
-	# The frozen charge belonged to the cover release that is no longer pending.
-	rig.charge_frozen = false
-	if not pending:
-		return
-	update_aim()
-	if pending_throw:
-		_release_thrown()
-	else:
-		_release_archer()
-
-func wants_cover_exposure() -> bool:
-	return _auto_exposure and _cover_attached() \
-		and rig.phase in ["DRAWING","HOLDING","RELEASE","T_DRAW","T_HOLD","T_RELEASE"]
-
-func _cover_attached() -> bool:
-	return is_instance_valid(cover) and cover.active
-
-func _accept_cover_draw() -> bool:
-	if _cover_attached() and not cover.can_peek(cover_side):
-		return false
-	_cover_attack = _cover_attached()
-	_auto_exposure = _cover_attack and not _can_release_from_cover()
-	return true
-
-func _try_cover_release(delta: float) -> void:
-	if not _release_pending or not _can_release_from_cover():
-		return
-	if rig.phase == "DRAWING" and rig._phase_time < Archer.RAISE_SECONDS:
-		return
-	# A remote camera must have observed this physical exposure before its
-	# near-cover aim can authorize release. Charge stays frozen while it catches up.
-	if not cover_aim_ready:
-		return
-	update_aim()
-	if _pending_throw:
-		if not _cover_throw_clear():
-			stop_for_action()
-			return
-		_release_pending = false
-		_pending_throw = false
-		_release_thrown()
-		return
-	if not _cover_shaft_clear():
-		# A fresh exposure still has its lean/bow pose blending. Give the
-		# settled pose a bounded chance to clear before calling it an obstruction.
-		_shaft_grace += maxf(delta,0.0)
-		if _shaft_grace < SHAFT_SETTLE_GRACE:
-			return
-		stop_for_action()
-		return
-	_shaft_grace = 0.0
-	_release_pending = false
-	_release_archer()
-
-func _cover_shaft_clear() -> bool:
-	if not is_instance_valid(actor):
-		return false
-	var nock: Vector3 = rig.active_bow.get_nock_position()
-	var tip: Vector3 = rig.get_arrow_origin()
-	var space := actor.get_world_3d().direct_space_state
-	_shaft_query.transform = Transform3D(Basis.IDENTITY,nock)
-	_shaft_query.motion = Vector3.ZERO
-	# Sweeps ignore initial overlaps, including a nock buried inside cover.
-	if not space.intersect_shape(_shaft_query,1).is_empty():
-		return false
-	_shaft_query.motion = tip-nock
-	return space.cast_motion(_shaft_query)[0] >= 1.0
-
-func _cover_throw_clear() -> bool:
-	if not is_instance_valid(actor):
-		return false
-	var origin: Vector3 = rig.get_throw_origin()
-	var direction: Vector3 = (aim_point-origin).normalized()
-	if direction.length_squared() < 0.5:
-		return false
-	# The weapon leaves the exposed hand along the aim line. A wall between the
-	# hand and the first metre of flight cancels the throw instead of passing
-	# the weapon through cover.
-	_sight_query.from = origin
-	_sight_query.to = origin + direction*1.2
-	_sight_query.collision_mask = 1
-	var excluded: Array[RID] = []
-	if is_instance_valid(actor):
-		excluded.append(actor.get_rid())
-	_sight_query.exclude = excluded
-	return actor.get_world_3d().direct_space_state.intersect_ray(_sight_query).is_empty()
+	rig.cancel_draw()
+	_sync_display_progress()
 
 func begin_melee(hand: String = "right", variant: String = "overhead") -> bool:
 	var key := "left" if hand == "left" else "right"
@@ -937,15 +790,8 @@ func begin_melee(hand: String = "right", variant: String = "overhead") -> bool:
 	if other_active:
 		# Overlapping dual swing: the other hand keeps its clock and contacts.
 		stop_block()
-		if _cover_attached():
-			cover.exit()
-			rig.set_cover(false,Vector3.ZERO,cover.crouch_amount,false,Vector3.ZERO)
 	else:
 		stop_for_action()
-		if _cover_attached():
-			cover.exit()
-			# Clear the visual constraint before the first swing pose, without moving or standing the body.
-			rig.set_cover(false,Vector3.ZERO,cover.crouch_amount,false,Vector3.ZERO)
 	update_aim()
 	staff_melee = bool(rig.staff_active)
 	# Weapon techniques perform with the main hand. An offhand press always
@@ -1026,6 +872,7 @@ func _on_melee_started(hand: String) -> void:
 	state.blocked = false
 	state.weapon = rig.weapon
 	state.damage = rig.swing_damage(hand)
+	state.strike = SkillEffects.commit(actor)
 	# The arena's swing layer: damage mods, the crit roll and the knockback share
 	# of the blow are decided here, once per cut, on the authority. A campaign
 	# body answers the plain number and this block changes nothing.
@@ -1574,6 +1421,7 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 	state.victims[unit.get_instance_id()] = true
 	var element: String = state.get("element", Elements.PHYSICAL)
 	var damage: float = state.damage * Elements.multiplier(unit, element, actor)
+	var strike: SkillEffects.Strike = state.get("strike")
 	var event := int(state.get("event", Traits.Hit.MELEE if state.get("melee_foley", true) else Traits.Hit.AREA))
 	var contact_bonus := 0.0
 	var fire_share := 0.0
@@ -1585,6 +1433,10 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 			var fire := contact_bonus * Elements.multiplier(unit, Elements.FIRE, actor)
 			damage += fire
 			fire_share = fire / damage
+	if strike != null:
+		var factor := strike.factor(unit)
+		damage *= factor
+		contact_bonus *= factor
 	# Danger Close and Eagle Eye: the two rows that read the range to the body a
 	# blow is landing on, asked here because this is where the range is known.
 	if is_instance_valid(actor) and actor.has_method("roguelite_proximity"):
@@ -1593,12 +1445,14 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 		contact_bonus *= proximity
 	if unit.has_method("receive_training_hit"):
 		unit.call("receive_training_hit", _impact_force(state, at, unit), damage)
+		if strike != null: strike.landed(unit, damage, at)
 		CombatReceipts.record_target_ping(source_id, at)
 		if damage > 0.0 and actor.has_method("note_attack_landed"):
 			actor.note_attack_landed(unit, hand, damage, bool(state.get("crit", false)), event, at, contact_bonus)
 		return DEFENSE_NONE
 	if unit.has_method("receive_relic_hit"):
 		unit.call("receive_relic_hit", damage, source_id)
+		if strike != null: strike.landed(unit, damage, at)
 		CombatReceipts.record_target_ping(source_id, at, unit.get("alive") == false)
 		return DEFENSE_NONE
 	var outcome := DEFENSE_NONE
@@ -1654,6 +1508,7 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 		var melee_foley := bool(state.get("melee_foley", true))
 		if melee_foley:
 			SfxScript.landed(rig, at, hand)
+		if strike != null: strike.landed(unit, paid, at)
 		if actor.has_method("note_weapon_blood"):
 			actor.note_weapon_blood(damage)
 		# The one edge the receiver cannot see: the bearer's own blow landed.
@@ -1682,16 +1537,16 @@ func ability_strike(radius: float, arc_degrees: float, damage: float,
 		require_sight: bool = true, victims: Dictionary = {},
 		max_victims: int = ABILITY_MAX_VICTIMS, extra_victims: int = 0,
 		on_contact: Callable = Callable(), heading: Vector3 = Vector3.ZERO,
-		element := Elements.PHYSICAL) -> int:
+		element := Elements.PHYSICAL, strike: SkillEffects.Strike = null) -> int:
 	if not is_instance_valid(actor):
 		return 0
 	var cap := clampi(max_victims + maxi(0, extra_victims), 1,
 		ABILITY_MAX_VICTIMS + 6)
 	var frame: Dictionary = lag_rewind.frame_for(lag_tick - lag_ticks) if lag_ticks > 0 and is_instance_valid(lag_rewind) else {}
 	var struck := _ability_area(actor.global_position+Vector3.UP*0.95,radius,damage,
-		stagger_seconds,arc_degrees,ring,require_sight,victims,cap,true,on_contact,heading,element,frame)
+		stagger_seconds,arc_degrees,ring,require_sight,victims,cap,true,on_contact,heading,element,frame,strike)
 	struck += _lag_area_strike(actor.global_position+Vector3.UP*0.95,radius,damage,
-		stagger_seconds,arc_degrees,ring,require_sight,victims,cap,true,on_contact,heading,element,frame)
+		stagger_seconds,arc_degrees,ring,require_sight,victims,cap,true,on_contact,heading,element,frame,strike)
 	return struck
 
 
@@ -1700,35 +1555,37 @@ func ability_strike(radius: float, arc_degrees: float, damage: float,
 func ability_strike_cleave(radius: float, arc_degrees: float, damage: float,
 		stagger_seconds: float, ring: bool, require_sight: bool,
 		victims: Dictionary, extra_victims: int, on_contact: Callable = Callable(),
-		heading: Vector3 = Vector3.ZERO, element := Elements.PHYSICAL) -> int:
+		heading: Vector3 = Vector3.ZERO, element := Elements.PHYSICAL, strike: SkillEffects.Strike = null) -> int:
 	return ability_strike(radius, arc_degrees, damage, stagger_seconds, ring,
-		require_sight, victims, ABILITY_MAX_VICTIMS, extra_victims, on_contact, heading, element)
+		require_sight, victims, ABILITY_MAX_VICTIMS, extra_victims, on_contact, heading, element, strike)
 
 ## Sample the actual travelled segment; lag-compensated and present contacts
 ## share the activation's victim set and cap with its closing beat.
 func sweep_ability_lane(start: Vector3, end: Vector3, heading: Vector3, radius: float,
-		arc: float, damage: float, stagger_seconds: float, victims: Dictionary, extra: int, element: String) -> void:
+		arc: float, damage: float, stagger_seconds: float, victims: Dictionary, extra: int, element: String,
+		strike: SkillEffects.Strike = null) -> void:
 	var count := maxi(1, ceili(start.distance_to(end) / maxf(radius * 0.6, 0.1)))
 	var cap := ABILITY_MAX_VICTIMS + mini(6, extra)
 	var frame: Dictionary = lag_rewind.frame_for(lag_tick - lag_ticks) if lag_ticks > 0 and is_instance_valid(lag_rewind) else {}
 	for i in count:
 		if victims.size() >= cap: break
 		var centre := start.lerp(end, float(i) / count) + Vector3.UP * 0.95
-		_ability_area(centre, radius, damage, stagger_seconds, arc, false, false, victims, cap, true, Callable(), heading, element, frame)
-		_lag_area_strike(centre, radius, damage, stagger_seconds, arc, false, false, victims, cap, true, Callable(), heading, element, frame)
+		_ability_area(centre, radius, damage, stagger_seconds, arc, false, false, victims, cap, true, Callable(), heading, element, frame, strike)
+		_lag_area_strike(centre, radius, damage, stagger_seconds, arc, false, false, victims, cap, true, Callable(), heading, element, frame, strike)
 
 ## A blast centred away from the caster (a fireball burst). Sight is ignored:
 ## the explosion owns the space it fills. Recorded bodies are evaluated at the
 ## guest's single historical pose (never the union of live + rewound volumes).
 func ability_blast(centre: Vector3, radius: float, damage: float,
-		stagger_seconds: float = 0.0, already_contacted: Dictionary = {}, element := Elements.FIRE) -> int:
+		stagger_seconds: float = 0.0, already_contacted: Dictionary = {}, element := Elements.FIRE,
+		strike: SkillEffects.Strike = null) -> int:
 	var victims := already_contacted.duplicate()
 	var cap := victims.size() + ABILITY_MAX_VICTIMS
 	var frame: Dictionary = lag_rewind.frame_for(lag_tick - lag_ticks) if lag_ticks > 0 and is_instance_valid(lag_rewind) else {}
 	var struck := _ability_area(centre,radius,damage,stagger_seconds,360.0,true,false,victims,
-		cap, false, Callable(), Vector3.ZERO, element, frame)
+		cap, false, Callable(), Vector3.ZERO, element, frame, strike)
 	struck += _lag_area_strike(centre,radius,damage,stagger_seconds,360.0,true,false,victims,
-		cap, false, Callable(), Vector3.ZERO, element, frame)
+		cap, false, Callable(), Vector3.ZERO, element, frame, strike)
 	return struck
 
 
@@ -1737,7 +1594,7 @@ func ability_blast(centre: Vector3, radius: float, damage: float,
 ## tick's share of the damage. Recorded bodies evaluate against the single
 ## historical frame rather than the union of live + rewound capsules.
 func ability_beam(origin: Vector3, direction: Vector3, length: float,
-		radius: float, damage: float, stagger_seconds: float = 0.0) -> int:
+		radius: float, damage: float, stagger_seconds: float = 0.0, strike: SkillEffects.Strike = null) -> int:
 	if not damage_enabled or not is_instance_valid(actor) \
 			or not is_instance_valid(rig) or actor.get("alive") == false:
 		return 0
@@ -1769,6 +1626,7 @@ func ability_beam(origin: Vector3, direction: Vector3, length: float,
 	var state := {
 		"active": true, "blocked": false, "weapon": rig.weapon,
 		"damage": damage, "diagonal": false, "reach": length,
+		"strike": strike,
 		"victims": victims, "exclude": excluded, "variant": "ability",
 		"force_origin": origin,
 		"melee_foley": false,
@@ -1856,7 +1714,7 @@ func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 		require_sight: bool, victims: Dictionary = {},
 		max_victims: int = ABILITY_MAX_VICTIMS, melee_foley: bool = true,
 		on_contact: Callable = Callable(), heading: Vector3 = Vector3.ZERO,
-		element := Elements.PHYSICAL, preselected_frame: Variant = null) -> int:
+		element := Elements.PHYSICAL, preselected_frame: Variant = null, strike: SkillEffects.Strike = null) -> int:
 	if lag_ticks <= 0 or not is_instance_valid(lag_rewind) or not damage_enabled:
 		return 0
 	if not is_instance_valid(actor) or actor.get("alive") == false or radius <= 0.0:
@@ -1916,7 +1774,7 @@ func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 		victims[candidate.get_instance_id()] = true
 		var state := {
 			"active": true, "blocked": false, "weapon": rig.weapon,
-			"damage": damage, "diagonal": false, "reach": radius,
+			"damage": damage, "diagonal": false, "reach": radius, "strike": strike,
 			"victims": victims, "exclude": [actor.get_rid()],
 			"variant": "ability", "force_origin": centre,
 			"melee_foley": melee_foley,
@@ -1939,14 +1797,14 @@ func _ability_area(centre: Vector3, radius: float, damage: float,
 		require_sight: bool, victims: Dictionary = {},
 		max_victims: int = ABILITY_MAX_VICTIMS, melee_foley: bool = true,
 		on_contact: Callable = Callable(), heading: Vector3 = Vector3.ZERO,
-		element := Elements.PHYSICAL, lag_frame: Variant = null) -> int:
+		element := Elements.PHYSICAL, lag_frame: Variant = null, strike: SkillEffects.Strike = null) -> int:
 	if not damage_enabled or not is_instance_valid(actor) or not is_instance_valid(rig):
 		return 0
 	if actor.get("alive") == false or radius <= 0.0:
 		return 0
 	var state := {
 		"active": true, "blocked": false, "weapon": rig.weapon,
-		"damage": damage, "diagonal": false, "reach": radius,
+		"damage": damage, "diagonal": false, "reach": radius, "strike": strike,
 		"victims": victims, "exclude": [actor.get_rid()],
 		"variant": "ability", "force_origin": centre,
 		"melee_foley": melee_foley, "element": element,
@@ -2160,12 +2018,6 @@ func set_motion(actual_velocity: Vector3, running: bool, on_ground: bool) -> voi
 		movement_mode = "STANDING"
 	else:
 		movement_mode = "RUNNING" if running else "WALKING"
-	if is_instance_valid(cover) and cover.active:
-		movement_mode = "PEEKING" if cover.peeking else "COVER"
-
-func _can_release_from_cover() -> bool:
-	return not _cover_attached() or (cover.peeking and (cover.low \
-		or cover.lean.dot(cover.normal.cross(Vector3.UP))*float(cover_side) > 0.0))
 
 func get_attack_interval(hand: String = "") -> float:
 	if rig.weapon in ["sword","dagger","dual"] and rig.phase not in ["RELEASE", "RECOVER", "T_RELEASE", "T_RECOVER"]:
@@ -2177,6 +2029,8 @@ func get_attack_interval(hand: String = "") -> float:
 func advance(delta: float) -> void:
 	if throw_cooldown > 0.0:
 		throw_cooldown = maxf(0.0, throw_cooldown - delta)
+	if skill_f_cooldown > 0.0:
+		skill_f_cooldown = maxf(0.0, skill_f_cooldown - delta)
 	if stagger_time > 0.0:
 		stagger_time = maxf(0.0,stagger_time-delta)
 	if clash_cooldown > 0.0:
@@ -2189,22 +2043,6 @@ func advance(delta: float) -> void:
 			block_time += delta
 			if rig.weapon == "dual" and block_time >= DUAL_BLOCK_SECONDS - 0.000001:
 				stop_block()
-	if _cover_attack:
-		if is_instance_valid(actor) and actor.get("alive") == false:
-			stop()
-		elif not _cover_attached() or not grounded or rig._roll_progress >= 0.0:
-			stop_for_action()
-		elif rig.phase in ["RECOVER","READY","T_RECOVER"]:
-			_cover_attack = false
-			_auto_exposure = false
-			_release_pending = false
-			_pending_throw = false
-		elif (_auto_exposure or _release_pending) and not cover.can_peek(cover_side):
-			stop_for_action()
-		elif _release_pending:
-			if not _can_release_from_cover():
-				_auto_exposure = true
-			_try_cover_release(delta)
 	# Melee recovery is per hand and never gates a bow draw.
 	if left_melee_progress < 1.0 or (is_instance_valid(rig) and rig.has_melee("left")):
 		_set_melee_progress("left",_recovered("left",delta))
@@ -2337,8 +2175,6 @@ func predict_melee(hand: String = "right", variant: String = "overhead") -> bool
 func predict_draw(arrows: int = 1, basic_only: bool = false) -> bool:
 	if not _predict_ready() or not can_draw():
 		return false
-	if is_instance_valid(cover) and cover.active and not cover.can_peek(cover_side):
-		return false
 	if not Stamina.can_pay(actor, BOW_STAMINA * arrows):
 		return false
 	stop_block()
@@ -2362,39 +2198,30 @@ func predict_release_draw() -> bool:
 		rig.cancel_draw()
 		return false
 	update_aim()
-	if launch_origin.is_finite() and launch_direction.length_squared() > 0.5:
-		rig.release_string(launch_origin, launch_direction)
-	else:
-		rig.release_string()
+	_release_string()
 	return true
 
 
 ## Predict the aimed projectile on the same press that goes to the host.
-func predict_throw() -> bool:
-	if _has_skill(): return _instant_skill(true)
-	if not _predict_ready() or not can_throw(): return false
-	var price := skill_stamina(actor)
-	if actor.stamina < price:
-		return false
-	stop_block()
-	if not rig.begin_throw():
-		return false
-	Stamina.spend_price(actor, price)
-	update_aim()
-	rig.release_throw()
-	return true
+func predict_throw(secondary := false) -> bool:
+	if _skill(secondary) != "throw": return _instant_skill(true, secondary)
+	return _predict_ready() and _throw_weapon(secondary, true)
 
 
 func _on_rig_shot(origin: Vector3, direction: Vector3, speed: float, charge: float) -> void:
 	attack_progress = 0.0
-	# The checked visible shaft owns the muzzle; never relocate it to the chest.
+	if rig.release_index == 0: release_strike = SkillEffects.commit(actor)
 	shot.emit(origin, direction, speed, clampf(charge, 0.0, 1.0))
-
-func _start_throw_cooldown() -> void:
-	throw_cooldown = skill_interval()
+	if rig.release_index + 1 == rig.release_count: release_strike = null
 
 func _on_rig_throw(origin: Vector3, direction: Vector3, speed: float, charge: float,
 		weapon_name: String, weapon_index: int) -> void:
-	_start_throw_cooldown()
+	set_skill_cooldown(_throw_secondary, skill_interval(_throw_secondary))
 	attack_progress = 0.0
-	thrown.emit(origin, direction, speed, clampf(charge, 0.0, 1.0), weapon_name, weapon_index)
+	_emit_throw(origin, direction, speed, clampf(charge, 0.0, 1.0), weapon_name, weapon_index, _throw_secondary)
+
+func _emit_throw(origin: Vector3, direction: Vector3, speed: float, charge: float,
+		weapon_name: String, weapon_index: int, secondary: bool) -> void:
+	release_strike = SkillEffects.commit(actor)
+	thrown.emit(origin, direction, speed, charge, weapon_name, weapon_index, secondary)
+	release_strike = null

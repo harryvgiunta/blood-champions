@@ -25,6 +25,12 @@ const int SPIRIT = 15;
 const int PLUME = 16;
 const int ASH = 17;
 const int TUMBLE = 18;
+const int CHAIN = 19;
+const int REEL = 20;
+const int LATCH = 21;
+const int COMET = 22;
+const int CINDER = 23;
+const int PINION = 24;
 
 vec2 turn(vec2 p, float angle) {
 	float s = sin(angle);
@@ -53,6 +59,54 @@ void vertex() {
 		}
 		fade = 1.0;
 		heat += 0.09 * sin(41.0 * age + p.z * 7.0);
+	} else if (mode == CHAIN || mode == REEL) {
+		// Same hook and pitch in flight (0.18 m) and latched (0.045 m).
+		float radius = mode == REEL ? size_m * 0.25 : size_m;
+		float reach = mode == REEL ? span * t : span;
+		p.z += seed;
+		p *= radius;
+		if ((seed - 4.0) * radius >= reach) {
+			p = vec3(0.0);
+		} else {
+			p.z = clamp(p.z, 0.0, reach);
+			if (mode == CHAIN) p.z -= span;
+		}
+		fade = mode == REEL ? 1.0 : fade;
+	} else if (mode == LATCH) {
+		p *= size_m * 4.0;
+		p.z -= span;
+	} else if (mode == COMET) {
+		p *= size_m;
+		fade = 1.0;
+		if (COLOR.g > 0.15) {
+			// Here INSTANCE_CUSTOM.y is chord lift. Subtract the head's
+			// altitude from that at t-lag, in world up even on steep shots.
+			float lag = min(t, COLOR.g > 0.75 ? 0.24 : 0.43) * UV.x;
+			vec3 up = vec3(MODEL_MATRIX[0].y, MODEL_MATRIX[1].y, MODEL_MATRIX[2].y);
+			p.xy = turn(p.xy, 0.26 * sin(seed + 12.0 * UV.x - 6.0 * TIME));
+			p.z += span * lag;
+			p += up * (4.0 * INSTANCE_CUSTOM.y * lag * (2.0 * t - lag - 1.0));
+			fade = smoothstep(0.0, 0.08, t);
+		} else {
+			p.xy = turn(p.xy, 8.0 * t);
+			heat += 0.08 * sin(31.0 * t + p.z * 7.0);
+		}
+	} else if (mode == CINDER) {
+		p.xz *= size_m;
+		if (COLOR.g > 0.75) {
+			p.x += 0.17 * UV.x * sin(seed + 7.0 * age - 5.0 * UV.x);
+			p.y *= (1.0 + 0.28 * sin(seed + 11.0 * age)) * fade;
+		} else {
+			float rise = fract(0.94 * age + seed);
+			p.x += 0.25 * rise * sin(seed + age * 4.0);
+			p.y += 1.54 * rise;
+			fade *= sin(rise * PI);
+		}
+	} else if (mode == PINION) {
+		float spread = smoothstep(0.0, 0.28, t);
+		p.y += 0.69 * t + abs(p.x) * 0.83 * sin(t * TAU - seed * 0.59);
+		p.xz *= size_m * (0.51 + spread * 0.49);
+		fade = 1.0 - smoothstep(0.56, 1.0, t);
 	} else if (mode == WAKE) {
 		p.xy = turn(p.xy, age * 8.0) * size_m;
 		p.z *= min(span * t, min(5.0, 1.15 + size_m * 6.0));

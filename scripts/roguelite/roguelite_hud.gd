@@ -342,7 +342,7 @@ func _refresh_level() -> void:
 	var biome: String = director.biome_id
 	if biome != _last_biome or director.level != _last_level:
 		_last_biome = biome
-		_island_label.text = RunDirector.floor_name(biome, director.level).capitalize()
+		_island_label.text = RunDirector.floor_name(biome).capitalize()
 	var stop := ""
 	if director.market_level:
 		stop = "Market"
@@ -366,7 +366,8 @@ func _refresh_level() -> void:
 		_last_stop = stop
 		_last_trial = trial
 		_last_double = doubled
-		_wave_label.text = "%s   /   FLOOR %02d / 20" % ["FOREST" if island == 1 else "CAVE", level]
+		var region: String = RogueliteStage.biome(director.run_biome_id).region
+		_wave_label.text = "%s   /   FLOOR %02d / %d" % [region, level, RunDirector.FINAL_LEVEL]
 		var tags := PackedStringArray()
 		if not stop.is_empty():
 			tags.append(stop)
@@ -452,9 +453,9 @@ func _show_recap(receipt: Dictionary, previous_best: int, banked_keys: int) -> v
 	if director.is_running():
 		return
 	_refresh() # Retire the combat plate even on a guest between physics ticks.
-	_recap_title.text = "Victory — the Cave is conquered" if receipt.get("reason") == "victory" else "The band has fallen"
+	_recap_title.text = "Victory — Black Sanctuary conquered" if receipt.get("reason") == "victory" else "The band has fallen"
 	var reached := int(receipt.level)
-	_recap_floor.text = "Floor %d   ·   %s" % [reached, RunDirector.floor_name(str(receipt.biome), reached).capitalize()]
+	_recap_floor.text = "Floor %d   ·   %s" % [reached, RunDirector.floor_name(str(receipt.biome)).capitalize()]
 	_recap_record.visible = previous_best >= 0
 	if previous_best >= 0:
 		var record := "Best remains floor %d" % previous_best
@@ -470,7 +471,7 @@ func _show_recap(receipt: Dictionary, previous_best: int, banked_keys: int) -> v
 	_recap_bank.visible = banked_keys >= 0
 	_recap_bank.text = str(banked_keys)
 	_recap_gold.text = str(int(receipt.gold))
-	_recap_guide.text = "Ready to go again? Press G at the blue waygate."
+	_recap_guide.text = "Ready to go again? Press R at the blue waygate."
 	_recap.reset_size()
 	_recap.show()
 	# Offer a cursor once, not every frame. Clicking anywhere else still plays
@@ -511,7 +512,7 @@ func _dismiss_recap() -> void:
 @warning_ignore("unused_parameter")
 func open_draft(serial: int, offers: Array, title: String = "CHOOSE AN UPGRADE",
 		hint: String = "The chest offers one upgrade for this run. " +
-		"Aim and press G to choose, or Escape to step away.", kind: String = "mod", tier: String = "") -> void:
+		"Aim and press R to choose, or Escape to step away.", kind: String = "mod", tier: String = "") -> void:
 	if offers.is_empty() or not is_instance_valid(director) or not is_instance_valid(world):
 		return
 	var chest: Node3D = director.prop_for_serial(serial)
@@ -526,14 +527,13 @@ func open_draft(serial: int, offers: Array, title: String = "CHOOSE AN UPGRADE",
 			or actor.global_position.distance_to(chest.global_position) > director.INTERACT_REACH + 1.0:
 		return
 	if is_instance_valid(_draft) and _draft.serial == serial:
-		return # Duplicate G / duplicate delivery must not restart a deal.
+		return # Duplicate R / duplicate delivery must not restart a deal.
 	close_all()
-	# Retire intentions already held when G was pressed. Merely swallowing
+	# Retire intentions already held when R was pressed. Merely swallowing
 	# their release would leave an automatic bow firing or a shield raised.
 	var driver = world.controller
 	driver.cancel_attack()
-	if actor.combat.blocking or actor.peek_requested:
-		actor.peek_requested = false
+	if actor.combat.blocking:
 		driver.act("block", {"pressed": false, "forward": Vector3.ZERO})
 	_draft = Draft.new()
 	chest.get_parent().add_child(_draft)

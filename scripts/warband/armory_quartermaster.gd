@@ -16,8 +16,8 @@ static func caption(town, actor, item_id: String) -> String:
 	var name := str(item.get("name", item_id))
 	if slot == "main" and is_instance_valid(actor) and is_instance_valid(actor.rig) \
 			and hand_error(item_id, "off", actor.rig.held_main_id).is_empty():
-		return "G - %s (main hand) · Shift+G - Off hand · %s" % [name, plan.message]
-	return "G - %s · %s" % [name, plan.message]
+		return "R - %s (main hand) · Shift+R - Off hand · %s" % [name, plan.message]
+	return "R - %s · %s" % [name, plan.message]
 
 ## A guest chooses a hand, never the actor, price or entitlement.
 static func remote_check(town, actor, item_id: String, peer_id: int, slot: String) -> Dictionary:

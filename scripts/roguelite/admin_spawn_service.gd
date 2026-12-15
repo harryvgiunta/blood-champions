@@ -177,7 +177,7 @@ func _owns(mob) -> bool:
 # A committed practice swing still belongs to this session at contact, and a
 # wall entering the lane after the windup must turn a hit into a miss.
 func _attack(mob, damage: float, victim) -> void:
-	if not _owns(mob) or not mob.alive or not Blood.Blast.living(victim) or not director.world.bodies.has(victim): return
+	if not _owns(mob) or not mob.alive or not Blood.Blast.living(victim) or not mob.targets.has(victim): return
 	if Blood.Blast.clear_line(stage.get_world_3d().direct_space_state, Blood.Blast.aim_of(mob), Blood.Blast.aim_of(victim)):
 		director.world._on_enemy_attack(mob, damage, victim)
 

@@ -1,5 +1,5 @@
 extends SceneTree
-## The real host receipts, the world's G route, a distant guest with a high ENet ID, and
+## The real host receipts, the world's R route, a distant guest with a high ENet ID, and
 ## a guest receiving duplicate/old reliable prop receipts. No simulated payout.
 
 const Card = preload("res://scripts/roguelite/fortune_pickup.gd")
@@ -144,7 +144,7 @@ func check_projectile() -> void:
 	game._update_prompt()
 	var detail := card.get_node("FocusDetail") as Node3D
 	check(detail.is_visible_in_tree() and game.prompt_text().contains("FORTUNE"),
-		"the local focus shows the same sealed reward G can open")
+		"the local focus shows the same sealed reward R can open")
 	hero.body.global_position += Vector3.RIGHT * 8.0
 	game._update_prompt()
 	check(not detail.is_visible_in_tree(), "leaving reach clears the seal's detail")
@@ -161,7 +161,7 @@ func check_projectile() -> void:
 	check(hero.engine.total_stacks() == before + 1 and ally.engine.total_stacks() == other
 		and d.prop_for_serial(serial) == null and d._owed_chests.is_empty() and cards().is_empty()
 		and d.gold() == gold + d.field_relics.Effects.CACHE_GOLD,
-		"G assigns exactly one upgrade without extra money beyond the broken coffer, debt, leftovers or replay")
+		"R assigns exactly one upgrade without extra money beyond the broken coffer, debt, leftovers or replay")
 
 
 func mirror_collection(card: Card) -> void:

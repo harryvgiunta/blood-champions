@@ -432,12 +432,12 @@ func check_keepers() -> void:
 
 # --- the keepers' business -------------------------------------------------
 
-## Every counter is a `G`: no keeper has an order to hand over, so a press opens
+## Every counter is a `R`: no keeper has an order to hand over, so a press opens
 ## the panel and nothing else. The square's gold arrow is gone with the ledger.
 func check_talk() -> void:
 	var quartermaster: Vector3 = town.service_point("quartermaster")
 	check(town.interact_at(1, quartermaster) == "quartermaster",
-		"G at the desk names the quartermaster")
+		"R at the desk names the quartermaster")
 	check(town.quartermaster.is_open(), "his counter opens on the press")
 	town.quartermaster.close()
 
@@ -464,7 +464,7 @@ func check_services() -> void:
 	for index in TownScript.VENDOR_SERVICES.size():
 		var service := str(TownScript.VENDOR_SERVICES[index])
 		check(town.interact_at(1, town.service_point(service)) == service,
-			"G at %s opens that stall" % service)
+			"R at %s opens that stall" % service)
 		check(town.vendor_menu.is_open() and town.vendor_menu.vendor_index() == index,
 			"%s opens the %d. keeper's stock" % [service, index])
 		check(town.vendor_menu.keeper_name() == str(State.VENDORS[index].get("name", "")),

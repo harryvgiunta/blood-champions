@@ -40,7 +40,6 @@ const CAPTION_H := 20.0
 ## touching a keycap. The plate's own margins are bands too (TOP_BAND, FOOT_BAND).
 const TOP_BAND := 7.0
 const BAND_1 := 63.0
-const BAND_2 := 115.0
 const BAND_3 := 167.0
 const BAND_4 := 219.0
 const BAND_5 := 271.0
@@ -68,7 +67,7 @@ const DEAD := Color(1, 1, 1, 0.55)
 const LINE_W := 1.6
 const HEAD_LEN := 7.0
 const HEAD_W := 6.0
-## Q and E enter the shared STRAFE label on separate threads.
+## Each pair (Q/E and F/G) enters its shared label on separate threads.
 const TWIN_OFFSET := 2.5
 const MOVEMENT := """Hold Q to strafe left.    Hold E to strafe right.
 On the ground, hold Q or E and press Shift + Space to dive that way."""
@@ -77,7 +76,7 @@ Shift + LMB: weapon-specific cuts.    Ctrl + Wheel: zoom.    Hold X: sell ground
 Wheel: up to stab, down for overhead. Two-handed melee: 2x overhead either way.
 Dual: wheel guards for 1s. Main-hand dagger: wheel up for a fast stab instead.
 Bow: hold RMB for 3 arrows (3x stamina). Wheel: +/- nocks (-10% each, reset on shot).
-Staff: LMB swings, RMB casts, wheel overheads.    T: use your Armory skill (stamina)."""
+Staff: LMB swings, RMB casts, wheel overheads.    F / G: Armory skills (stamina)."""
 
 # --- the action table --------------------------------------------------------
 ## Warband keys as the scenes implement them. `[label, key, band]`; every key is
@@ -85,7 +84,6 @@ Staff: LMB swings, RMB casts, wheel overheads.    T: use your Armory skill (stam
 ## Keep each gutter in band order so neighbouring labels can make room below.
 const LEFT_ACTIONS := [
 	["SHOULDER", "X", BAND_1],
-	["COVER", "F", BAND_2],
 	["MOVE", "W", BAND_3],
 	["SPRINT", "SHIFT", BAND_4],
 	["CROUCH", "C", BAND_5],
@@ -99,11 +97,11 @@ const RIGHT_ACTIONS := [
 	["STAB", ["WHEEL"], 89.0, "right"],
 	["OVERHEAD", ["WHEEL"], CLUSTER_BAND, "bottom"],
 	["STRAFE", ["Q", "E"], BAND_3, "right"],
-	["SKILL", ["T"], BAND_4, "right"],
+	["SKILLS", ["F", "G"], BAND_4, "right"],
 ]
 ## The world row under the board, one label per key.
 const BOTTOM_ACTIONS := [
-	["USE · LATCH", "G"],
+	["USE · LATCH", "R"],
 	["TAKE", "K"],
 	["GEAR", "I"],
 	["BANDAGE", "Z"],
@@ -166,7 +164,7 @@ func lit_keys() -> Array[String]:
 
 
 ## How many blood arrowheads the sheet actually draws: one per key of every
-## action. STRAFE has two keys; the wheel has two actions (STAB and OVERHEAD).
+## action. STRAFE and SKILLS each have two keys; the wheel has two actions.
 func arrow_count() -> int:
 	return _runs.size()
 

@@ -1,6 +1,7 @@
 extends SceneTree
 ## Real interaction/roster/rig/runner regression. Isolated campaign, purse and
 ## personal files; neither this nor `--script` may write the player's ledger.
+## With a renderer, -- --capture-picker saves .runtime/armory-picker.png.
 const Rules = preload("res://scripts/ability_rules.gd")
 const State = preload("res://scripts/player_state.gd")
 const Skills = preload("res://scripts/skills/skill_rules.gd")
@@ -44,7 +45,7 @@ func point(id: String) -> void:
 func press(id: String, off_hand: bool = false) -> void:
 	point(id)
 	var event := InputEventKey.new()
-	event.keycode = KEY_G
+	event.keycode = KEY_R
 	event.pressed = true
 	event.shift_pressed = off_hand
 	world._unhandled_input(event)
@@ -78,11 +79,20 @@ func _old_books() -> void:
 		{"player_id": 4, "skill_id":"not_a_skill"},
 		{"player_id": 5, "skill_id":["meteor"]},
 		{"player_id": 6, "skill_id":"arrow_rain"},
+		{"player_id": 7, "skill_id":"fan_of_knives"},
+		{"player_id": 8, "skill_id":"meteor", "skill_f_id":["fly"]},
+		{"player_id": 9, "skill_id":"ambush", "skill_f_id":"unknown"},
+		{"player_id": 10, "skill_id":"the_boys", "skill_f_id":"avatar"},
 	]})
 	roster.from_dict(roster.to_dict())
 	check(roster.find(1).skill_id == "ember_edge" and roster.starter_picks_of(1) == {"staff_bone":"splinter_bolt"},
 		"An old Ember lesson migrates exactly once and preserves the other staff's starter")
 	check(roster.find(6).skill_id == "arrow_rain", "Closing a lectern offer does not overwrite a saved binding")
+	check(roster.find(7).skill_id == "fan_of_knives", "An existing primary pick is not displaced by the secondary default")
+	for id in [1, 6, 7, 8, 9]:
+		check(roster.find(id).skill_f_id == Skills.DEFAULT_F, "Missing or malformed second skill uses its own default: %d" % id)
+	check(roster.find(10).skill_id == "the_boys" and roster.find(10).skill_f_id == "avatar",
+		"Each character keeps its two saved choices")
 	for id in [2, 3, 4, 5]:
 		check(roster.find(id).skill_id == "throw" and roster.starter_picks_of(id).is_empty(),
 			"Explicit Throw wins; malformed skills and never-legal Ember picks grant nothing: %d" % id)
@@ -95,49 +105,91 @@ func _key(picker, key: Key) -> void:
 
 func _skills() -> void:
 	var hall = world.town.armory
-	check(body.skill_id == "throw" and band.skill_for(player_id) == "throw", "A new character begins with Throw")
-	check(not hall.use(body, "armory_skill:meteor") and not hall.choose_skill(body, "armory_skill:meteor").ok,
+	check(body.skill_id == "throw" and band.skill_for(player_id) == "throw" and body.skill_f_id == "fan_of_knives" \
+		and band.skill_for(player_id, true) == "fan_of_knives", "A new character begins with Throw and Fan of Knives")
+	check(not hall.use(body, "armory_skill:meteor") and not hall.choose_skill(body, "armory_skill:meteor").ok \
+		and not hall.use(body, "armory_skill:f:meteor") and not hall.choose_skill(body, "armory_skill:f:meteor").ok,
 		"A weapon pedestal is not a skill lectern")
 	var at: Vector3 = world.town.service_point(LECTERN)
 	check(at.is_finite() and world.town.service_at(at, body) == LECTERN, "The lectern has a real walk-up interaction")
 	if not at.is_finite(): return
 	body.global_position = at
-	check(hall.prompt_line(body).contains("G") and hall.prompt_line(body).contains("Throw"), "A new reader sees the control and binding")
-	check(not hall.use(body, "armory_skill:meteor:extra") and not band.choose_skill(player_id, "fireball").ok \
+	check(hall.prompt_line(body).begins_with("R - ") and hall.prompt_line(body).contains("F: Throw") \
+		and hall.prompt_line(body).contains("G: Fan of Knives"), "A new reader sees the control and both bindings")
+	check(not hall.use(body, "armory_skill:meteor:extra") and not hall.use(body, "armory_skill:f:f:meteor") \
+		and not band.choose_skill(player_id, "fireball").ok and not band.choose_skill(player_id, "fireball", true).ok \
 		and not band.choose_skill(-1, "meteor").ok, "Reject a malformed ID, a weapon starter and a missing character")
 	world._try_interact()
-	check(hall.picking_skill() and world.town.panels_open() and not world.controller.input_enabled, "G opens a modal picker and gates gameplay immediately")
+	check(hall.picking_skill() and world.town.panels_open() and not world.controller.input_enabled, "R opens a modal picker and gates gameplay immediately")
 	if not hall.picking_skill(): return
 	var picker = hall.skill_picker
-	for id in ["shield_ricochet", "arrow_rain", "barrage"]:
-		check(picker.find_child(id, true, false) == null and not hall.can_use(body, "armory_skill:" + id) \
-			and not band.choose_skill(player_id, id).ok, "Retired lectern choice cannot be selected: " + id)
-	for id: String in Skills.lectern_ids:
+	await process_frame
+	await process_frame
+	for id: String in Skills.IDS:
 		var row: Button = picker.find_child(id, true, false)
-		check(row != null and row.icon != null and hall.can_use(body, "armory_skill:" + id), "A staff can choose " + id)
+		if id in ["shield_ricochet", "arrow_rain", "barrage"]:
+			check(row == null and not hall.can_use(body, "armory_skill:" + id) and not hall.can_use(body, "armory_skill:f:" + id) \
+				and not band.choose_skill(player_id, id).ok and not band.choose_skill(player_id, id, true).ok,
+				"Retired lectern choice cannot be selected: " + id)
+			continue
+		check(row != null and row.icon != null and hall.can_use(body, "armory_skill:" + id) \
+			and hall.can_use(body, "armory_skill:f:" + id), "A staff can choose either binding for " + id)
 		if row == null: continue
 		row.pressed.emit()
 		check(picker._description.text == Skills.description(id) and picker._growth.text == Skills.growth(id) \
-			and picker._equip.disabled == (id == "throw") and body.skill_id == "throw", "Preview without committing " + id)
-	picker.find_child("bladestorm", true, false).pressed.emit()
+			and picker._equip.disabled == (id == "throw") and picker._equip_secondary.disabled == (id == Skills.DEFAULT_F) \
+			and body.skill_id == "throw" and body.skill_f_id == Skills.DEFAULT_F, "Preview without committing " + id)
+	_key(picker, KEY_HOME)
 	_key(picker, KEY_RIGHT)
-	check(picker._description.text == Skills.description("meteor"), "Keyboard navigation moves directly from Bladestorm to Meteor")
+	check(picker._description.text == Skills.description(Skills.lectern_ids[1]), "Right moves to the next offer")
+	_key(picker, KEY_END)
+	await process_frame
+	var last: Button = picker.find_child(Skills.lectern_ids.back(), true, false)
+	check(last != null and last.has_focus() and picker._list.get_global_rect().grow(1).encloses(last.get_global_rect()),
+		"End brings the last skill fully into view")
+	if OS.get_cmdline_user_args().has("--capture-picker"):
+		if DisplayServer.get_name() == "headless":
+			check(false, "--capture-picker requires a rendered window")
+		else:
+			await create_timer(.2).timeout # Let the selected icon finish fading in.
+			await RenderingServer.frame_post_draw
+			var dir := ProjectSettings.globalize_path("res://.runtime")
+			var image := root.get_texture().get_image()
+			check(DirAccess.make_dir_recursive_absolute(dir) == OK and image.save_png(dir.path_join("armory-picker.png")) == OK,
+				"Save the rendered picker")
 	_key(picker, KEY_ESCAPE)
 	world._tick_frame(0.0)
 	check(not world.town.panels_open() and world.controller.input_enabled and band.skill_for(player_id) == "throw", "Escape cancels and releases input")
 	world._try_interact()
-	_key(picker, KEY_RIGHT)
+	picker.find_child("meteor", true, false).pressed.emit()
 	point("staff_fire")
-	_key(picker, KEY_ENTER)
-	check(body.skill_id == "throw" and not hall.picking_skill(), "A stale panel cannot equip after leaving the lectern")
+	_key(picker, KEY_G)
+	check(body.skill_f_id == Skills.DEFAULT_F and not hall.picking_skill(), "A stale panel cannot equip after leaving the lectern")
 	body.global_position = at
 	world._try_interact()
-	for step in Skills.lectern_ids.find("ember_edge"):
-		_key(picker, KEY_RIGHT)
+	picker.find_child("pyromancer", true, false).pressed.emit()
+	_key(picker, KEY_F)
+	world._tick_frame(0.0)
+	check(body.skill_id == "pyromancer" and body.skill_f_id == Skills.DEFAULT_F, "F equips only the primary skill")
+	world._try_interact()
+	picker.find_child("ember_edge", true, false).pressed.emit()
 	_key(picker, KEY_ENTER)
 	world._tick_frame(0.0)
-	check(not hall.picking_skill() and body.skill_id == "ember_edge" and band.skill_for(player_id) == "ember_edge",
-		"Enter equips the previewed skill on this character")
+	check(not hall.picking_skill() and body.skill_id == "ember_edge" and band.skill_for(player_id) == "ember_edge" \
+		and body.skill_f_id == Skills.DEFAULT_F, "Enter equips the previewed skill on F only")
+	world._try_interact()
+	picker._equip_secondary.pressed.emit()
+	world._tick_frame(0.0)
+	world._try_interact()
+	check(body.skill_id == "ember_edge" and body.skill_f_id == "ember_edge" and picker._equip.disabled and picker._equip_secondary.disabled,
+		"Clicking G can bind the same skill on both keys; both buttons then disable")
+	_key(picker, KEY_G)
+	check(hall.picking_skill(), "The keyboard cannot reapply a disabled binding")
+	picker.find_child("grapple_hook", true, false).pressed.emit()
+	_key(picker, KEY_G)
+	world._tick_frame(0.0)
+	check(not hall.picking_skill() and body.skill_id == "ember_edge" and body.skill_f_id == "grapple_hook" \
+		and band.skill_for(player_id, true) == "grapple_hook", "G equips the preview separately from F")
 
 func run() -> void:
 	clean()
@@ -170,7 +222,7 @@ func run() -> void:
 	press("staff_fire")
 	check(main_hand() == "staff_fire" and body.rig.staff_active, "the staff replaces the starting weapon")
 	_old_books()
-	_skills()
+	await _skills()
 	check(Rules.staff_cast(body.rig) == "fireball" and ledger.keys == 0,
 		"the free Ember skill keeps Fireball as the right-click base cast")
 	check(not band.choose_starter(player_id, "staff_fire", "ember_edge").ok \
@@ -186,7 +238,8 @@ func run() -> void:
 	learn("staff_bone", "splinter_bolt")
 	check(Rules.staff_cast(body.rig) == "splinter_bolt", "Bone Staff retains its chosen spell starter")
 	press("bow_long")
-	check(main_hand() == "bow_long" and body.rig.weapon == "bow" and body.skill_id == "ember_edge", "the bow replaces the staff without replacing T")
+	check(main_hand() == "bow_long" and body.rig.weapon == "bow" and body.skill_id == "ember_edge" and body.skill_f_id == "grapple_hook",
+		"the bow replaces the staff without replacing F or G")
 	body.pending_shot_seq = 71
 	world.controller.apply_action(player_id, "throw", {"aim": "invalid", "shot_seq": 72})
 	check(body.pending_shot_seq == 71, "A non-Throw skill cannot steal or retire a pending bow sequence")
@@ -196,8 +249,10 @@ func run() -> void:
 	band.save_state()
 	band.from_dict(fresh)
 	world.controller.refresh_gear(player_id)
-	check(body.skill_id == "throw" and band.load_state() and band.skill_for(player_id) == "ember_edge" and body.skill_id == "ember_edge",
-		"campaign restore redresses the live body with its saved skill")
+	check(body.skill_id == "throw" and body.skill_f_id == Skills.DEFAULT_F and band.load_state() \
+		and band.skill_for(player_id) == "ember_edge" and body.skill_id == "ember_edge" \
+		and band.skill_for(player_id, true) == "grapple_hook" and body.skill_f_id == "grapple_hook",
+		"campaign restore redresses the live body with both saved skills")
 	check(band.roster.starter_picks_of(player_id).get("staff_bone") == "splinter_bolt",
 		"saving the Ember Staff choice preserves the Bone Staff's independent lesson")
 	press("staff_fire")
@@ -217,7 +272,7 @@ func run() -> void:
 	point("bow_long")
 	check(not QM.use(world.town, body, "sword_arming", "main").ok, "wrong pedestal refused")
 	press("sword_arming")
-	check(main_hand() == "sword_arming" and body.rig.weapon == "sword" and ledger.keys == 0, "G immediately fits the unlocked sword without keys")
+	check(main_hand() == "sword_arming" and body.rig.weapon == "sword" and ledger.keys == 0, "R immediately fits the unlocked sword without keys")
 	learn("sword_arming", "crosscut")
 	check(Rules.primary_starter(body.rig) == "crosscut" and ledger.keys == 0,
 		"a free lesson replaces the primary starter")
@@ -229,14 +284,14 @@ func run() -> void:
 	press("sword_arming")
 	check(ledger.keys == 0 and ledger.is_unlocked("sword_arming"), "repeated selection never spends a key")
 	point("sword_arming")
-	check(world.town.armory.prompt_line(body).contains("Shift+G"), "a one-handed main reveals the second hand choice at the stand")
+	check(world.town.armory.prompt_line(body).contains("Shift+R"), "a one-handed main reveals the second hand choice at the stand")
 	press("sword_arming", true)
 	check(main_hand() == "sword_arming" and body.rig.held_off_id == "sword_arming" and band.is_armory_issue(player_id, "off") and ledger.keys == 0 and not band.pack_of(player_id).owns("sword_arming"),
 		"both practice hands are available without minting a tradable copy")
 	check(Rules.primary_starter(body.rig) == "quick_cut" and not band.choose_starter(player_id, "sword_arming", "crosscut").ok,
 		"a matching pair neither auto-selects Three Strike nor accepts the displaced alternate")
 	press("dagger_ironwood")
-	check(main_hand() == "dagger_ironwood" and body.rig.weapon == "dual" and body.rig.main_hand_kind == "dagger", "G fits the dagger in the main hand beside the selected sword")
+	check(main_hand() == "dagger_ironwood" and body.rig.weapon == "dual" and body.rig.main_hand_kind == "dagger", "R fits the dagger in the main hand beside the selected sword")
 	check(Rules.primary_starter(body.rig) == "quick_stab", "the dagger does not inherit a sword lesson")
 	check(body.rig.held_off_id == "sword_arming" and not world.town.armory.starter_rows(body).any(func(row): return row.weapon == "sword_arming"),
 		"a different main preserves the offhand sword without teaching its lesson")
@@ -276,7 +331,7 @@ func run() -> void:
 	press("sword_arming", true)
 	check(Rules.primary_starter(body.rig) == "three_strike", "the saved dual lesson returns with the offhand weapon")
 	press("sword_arming")
-	check(ledger.keys == 0 and main_hand() == "sword_arming" and body.rig.held_off_id == "sword_arming", "G selects the same weapon for the main hand")
+	check(ledger.keys == 0 and main_hand() == "sword_arming" and body.rig.held_off_id == "sword_arming", "R selects the same weapon for the main hand")
 	ledger.save_meta()
 	var other := Meta.new()
 	other.save_path = B
@@ -320,11 +375,12 @@ func run() -> void:
 	learn("sword_arming", "quick_cut")
 	check(not band.roster.starter_picks_of(player_id).has("sword_arming"), "choosing the stock lesson removes the override")
 	learn("sword_arming", "silk_reprise")
-	# The fresh band loaded above has its own default T binding. Select the
+	# The fresh band loaded above has its own default primary binding. Select the
 	# imbue again, this time with a sword and shield, before saving its kit.
 	body.global_position = world.town.service_point(LECTERN)
-	check(gallery.use(body, "armory_skill:ember_edge") and band.skill_for(player_id) == "ember_edge",
-		"A sword and shield can bind Ember Edge alongside Silk Reprise")
+	check(gallery.use(body, "armory_skill:ember_edge") and band.skill_for(player_id) == "ember_edge" \
+		and gallery.use(body, "armory_skill:f:big_arrow") and band.skill_for(player_id, true) == "big_arrow",
+		"A sword and shield can bind Ember Edge and Big Arrow alongside Silk Reprise")
 	# The campaign saves practice access and the chosen lesson, not saleable kit.
 	band.save_state()
 	band.from_dict(fresh)
@@ -342,8 +398,9 @@ func run() -> void:
 		check(not director.start_run().ok and director.gold() == State.STARTING_CREDITS + 37,
 			"a rejected second start cannot erase a live run's earnings")
 		var runner = director.player_for(body)
-		check(body.skill_id == "ember_edge" and not band.choose_skill(player_id, "throw").ok and body.skill_id == "ember_edge",
-			"The chosen skill reaches the run and cannot be changed in the field")
+		check(not band.choose_skill(player_id, "throw").ok and not band.choose_skill(player_id, "throw", true).ok \
+			and body.skill_id == "ember_edge" and body.skill_f_id == "big_arrow",
+			"The chosen skills reach the run and neither can be changed in the field")
 		check(runner.weapon_id == "sword_arming" and body.rig.held_off_id == "shield_buckler" and runner.armor.is_empty() and not world.inventory_action("drop", "worn", "off", "shield_buckler").ok,
 			"stage one fields the practice pair but cannot drop an issued shield")
 		check(runner.ability_level("silk_reprise") == 1 and runner.ability_level("shield_shove") == 0,

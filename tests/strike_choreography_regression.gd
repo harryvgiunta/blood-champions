@@ -49,7 +49,7 @@ func _start(id: String, item: String, choices: Dictionary, recruit: int, walking
 		actor.set_physics_process(false)
 		actor.set_ground_sampler(func(_p: Vector3) -> float: return START.y)
 		actor.apply_loadout(kit)
-		actor.set_cover(false, Vector3.ZERO, 1.0 if walking else 0.0, false, Vector3.ZERO)
+		actor.set_crouch(1.0 if walking else 0.0)
 		actor.set_locomotion(Vector3.FORWARD * (1.7 if walking else 0.0), true, Vector3.FORWARD)
 		actor.advance_animation(0.35)
 	peer.apply_animation_state(rig.pack_animation_state(rig.get_animation_state()))
@@ -171,7 +171,7 @@ func _snapshot(label: String) -> void:
 	# The body packet supplies stance, motion and placement before its anim.
 	peer.global_position = rig.global_position
 	peer.receive_locomotion(rig._velocity, rig._grounded)
-	peer.set_cover(false, Vector3.ZERO, rig._crouch_amount, false, Vector3.ZERO)
+	peer.set_crouch(rig._crouch_amount)
 	peer.apply_animation_state(rig.pack_animation_state(rig.get_animation_state()))
 	var a := rig.get_joint_positions()
 	var b := peer.get_joint_positions()

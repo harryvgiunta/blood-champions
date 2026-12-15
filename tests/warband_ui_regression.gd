@@ -4,6 +4,7 @@ const Rules = preload("res://scripts/ability_rules.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const State = preload("res://scripts/player_state.gd")
 const Art = preload("res://scripts/ui/inventory_art.gd")
+const Skills = preload("res://scripts/skills/skill_rules.gd")
 const Equipment = preload("res://scripts/equipment_rules.gd")
 const GROUPS := ["DAMAGE MODS", "ABILITIES", "UPGRADES", "GEAR"]
 var game
@@ -130,11 +131,28 @@ func _personal_gear() -> void:
 	for slot: String in Equipment.SLOTS:
 		check(_words(sheet.slot_rows[slot].button.get_parent()).contains(Equipment.slot_label(slot)), "the worn slot has its plain label: " + slot)
 	check(_words(sheet._column).contains("Right-click an owned item to drop it."), "the inventory explains its right-click drop gesture")
-	var special: Button = sheet._shelves.cells.get("skill:equipped")
-	if not check(special != null and special.icon != null, "the inventory separates the equipped skill from the starter"): return
-	special.grab_focus()
-	check(sheet._detail._type.text.contains("[T]") and not sheet.action_buttons.drop.visible
-		and sheet._detail._numbers.text.contains("Cooldown"), "the bound action explains its key and cooldown without offering a sale")
+	var body = game.controller.active_body()
+	for binding: String in ["F", "G"]:
+		var special: Button = sheet._shelves.cells.get("skill:" + binding)
+		if not check(special != null and special.icon != null, "the inventory separates %s from the starter" % binding): return
+		special.grab_focus()
+		var id: String = body.skill_for(binding == "G")
+		var interval: float = body.combat.skill_interval(binding == "G")
+		check(sheet._detail._type.text.contains("[%s]" % binding) and not sheet._detail.actions.visible
+			and sheet._detail._title.text == Skills.title(id) and sheet._hint.text.contains("Press " + binding)
+			and sheet._detail._numbers.text.contains("Cooldown: %ss" % String.num(interval, 2))
+			and sheet._detail._numbers.text.contains(Skills.growth(id)),
+			"%s shows its own key, name, cooldown and growth without offering a sale" % binding)
+	await _capture("equipped-skills")
+	# Rebinding G alone must repaint its focused inspector, not merge with F.
+	var previous: String = body.skill_f_id
+	body.skill_f_id = body.skill_id
+	sheet.refresh()
+	check(sheet._shelves.cells["skill:G"].has_focus() and sheet._detail._title.text == Skills.title(body.skill_id)
+		and sheet._detail._type.text.contains("[G]") and sheet._shelves.cells["skill:F"] != sheet._shelves.cells["skill:G"],
+		"identical skills remain separately selectable and preserve G focus")
+	body.skill_f_id = previous
+	sheet.refresh()
 	var town_drops := _ground_count()
 	var town_gear: Dictionary = game.warband.roster.equipped_of(who).duplicate()
 	await _right_click(sheet.slot_rows.main.button)

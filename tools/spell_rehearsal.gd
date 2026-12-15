@@ -42,9 +42,9 @@ class Take extends Node3D:
 		orbit.begin_physics_step()
 		caster.combat.set_aim(aim)
 		if soul != null: caster.accept_network_input(Vector2.ZERO, false)
-		caster.step(delta, NO_NEIGHBOURS, Engine.get_physics_frames())
+		caster.step(delta, NO_NEIGHBOURS)
 		if other != null:
-			other.step(delta, NO_NEIGHBOURS, Engine.get_physics_frames())
+			other.step(delta, NO_NEIGHBOURS)
 
 var world := Node3D.new()
 var stage := Stage.new()

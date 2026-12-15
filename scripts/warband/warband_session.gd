@@ -87,7 +87,7 @@ const FIELD_READY_RETRY_MS := 1500
 const FIELD_READY_MAX_RETRIES := 5
 ## Wire protocol version verified on `announce`. Bump whenever an RPC signature
 ## or wire layout changes so mismatched clients receive a clear error message.
-const PROTOCOL_VERSION := 4
+const PROTOCOL_VERSION := 5
 ## The guest renders host rolls locally. A matching body field count alone
 ## says nothing about which bonuses it can describe or apply.
 static var _wire_schema := hash([Body.BODY_WIRE_KEYS, GearStats.STATS])
@@ -403,7 +403,7 @@ func join(address: String, port: int, guest_name: String, password: String = "")
 	role_changed.emit(_role)
 	return true
 
-## Same G handler for both roles. The room owns the offline path.
+## Same R handler for both roles. The room owns the offline path.
 func armory_use(actor, service: String, slot: String) -> bool:
 	return armory_wire.use(self, actor, service, slot)
 
@@ -2440,7 +2440,7 @@ func _push_warband(force: bool = false) -> void:
 	_mirror_gold = gold_amount
 	_send_warband(text, gold_amount)
 
-## Redress only for changed equipment, starter choices or the universal T skill.
+## Redress only for changed equipment, starter choices or either skill binding.
 func _worn_signatures(target: WarbandState) -> Dictionary:
 	var out := {}
 	if controller == null:
@@ -2452,7 +2452,8 @@ func _worn_signatures(target: WarbandState) -> Dictionary:
 	return out
 
 func _dressing_signature(target: WarbandState, player_id: int) -> String:
-	return "%s|%s|%s" % [str(target.roster.equipped_of(player_id)), str(target.roster.starter_picks_of(player_id)), target.skill_for(player_id)]
+	return "%s|%s|%s|%s" % [str(target.roster.equipped_of(player_id)), str(target.roster.starter_picks_of(player_id)),
+		target.skill_for(player_id), target.skill_for(player_id, true)]
 
 func _redress(target: WarbandState, before: Dictionary, gear_tick: int = -1) -> void:
 	if controller == null:

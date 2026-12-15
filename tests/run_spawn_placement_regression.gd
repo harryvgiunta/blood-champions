@@ -36,10 +36,16 @@ func _run() -> void:
 			run.run_seed = SEED
 			run._rng.seed = SEED
 			run._rite_rng.seed = SEED ^ run.RITE_SALT
+			run.stage_index = 1 if biome == "caves" else 0
 			run.wave = run.BOSS_EVERY
 			run._begin_island(biome)
 			run._begin_level()
 			if biome == "arena": run._spawn_next()
+			if biome == "caves":
+				check(run.live_mobs().size() <= 3 and not run._queue.is_empty(), "caves: hold back the boss escort")
+				# Issue the entire escort on its timer before pursuit moves any
+				# capsule. Check its landings as well as the initial formation.
+				for arrival in run._queue.size(): run._tick_spawn(run._spawn_clock)
 			await check_floor(run)
 		run._close_run()
 	game.queue_free()

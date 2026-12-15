@@ -2,6 +2,7 @@ extends RefCounted
 ## One authoritative cast. Only the travelling legs are replicated as FX;
 ## neither a predicted endpoint nor the set of enemies at launch awards a hit.
 
+const Grapple = preload("res://scripts/skills/grapple.gd")
 const SCENERY := 1
 const BODIES := 2
 const CONTACT_EPSILON := 0.001
@@ -27,6 +28,8 @@ var _reach: float
 var _damage: float
 var _piercing := false
 var _refunds := {}
+var _hook: Grapple
+var _chain_at := 0.0
 # Only single-projectile skills (axe, javelin, shield) retain exclusions.
 var _spent: Array[RID] = []
 var _skipped: Array[RID] = []
@@ -40,6 +43,18 @@ func begin(c) -> void:
 	var rank: int = c.bonus
 	_offset = c.origin - c.actor.global_position
 	match c.id:
+		"big_arrow":
+			_radius = 0.38
+			_speed = 17.0
+			_reach = 90.0
+			_damage = c.weapon_damage * (2.5 + 0.2 * rank)
+		"grapple_hook":
+			_hook = c.actor.skill_effects.grapple
+			_hook.claim(c)
+			_radius = 0.18
+			_speed = 46.0
+			_reach = 36.0
+			_damage = c.weapon_damage * (3.0 + 0.25 * rank)
 		"fan_of_knives":
 			_radius = 0.08
 			_speed = 1.75 * c.actor.rig.throw_speed()
@@ -88,6 +103,11 @@ func begin(c) -> void:
 
 
 func step(c, dt: float) -> bool:
+	if _hook != null:
+		if not _hook.owns(c): return true
+		if _hook.attached:
+			_chain(c, _hook.anchor)
+			return false
 	_space = c.get_world_3d().direct_space_state
 	for i in range(_flying.size() - 1, -1, -1):
 		if not _advance(c, _flying[i], _speed * dt):
@@ -96,7 +116,18 @@ func step(c, dt: float) -> bool:
 	while _released < _bursts and c.elapsed >= _released * _interval:
 		_release(c, _released, _speed * (c.elapsed - _released * _interval))
 		_released += 1
+	if _hook != null and _flying.is_empty() and _hook.owns(c):
+		if _hook.attached:
+			_chain(c, _hook.anchor)
+			return false
+		_hook.clear() # Range exhausted without a latch.
 	return _flying.is_empty() and _released == _bursts
+
+
+func _chain(c, tip: Vector3) -> void:
+	if c.elapsed < _chain_at: return
+	_chain_at = c.elapsed + 0.08
+	c.fx("chain", c.actor.global_position + _offset, tip, 0.045, 0.10)
 
 
 func _release(c, index: int, travel: float) -> void:
@@ -155,7 +186,14 @@ func _contact(bolt: Bolt, distance: float) -> Dictionary:
 	if not is_equal_approx(height, _capsule.height):
 		_capsule.height = height
 	_sweep.transform = Transform3D(bolt.basis, bolt.at + bolt.heading * (0.5 * distance))
-	return _space.get_rest_info(_sweep)
+	# A sweep spanning the centre of a body can have no usable rest normal.
+	# Test overlap for bodies; only a surface attachment or bounce needs a normal.
+	var overlaps := _space.intersect_shape(_sweep, 1)
+	if overlaps.is_empty(): return {}
+	var hit: Dictionary = overlaps[0]
+	if PhysicsServer3D.body_get_collision_layer(hit.rid) & SCENERY or (_hook != null and hit.collider is StaticBody3D):
+		return _space.get_rest_info(_sweep)
+	return hit
 
 
 func _first(bolt: Bolt, distance: float) -> Dictionary:
@@ -199,6 +237,10 @@ func _advance(c, bolt: Bolt, travel: float) -> bool:
 			if not _turn(c, bolt):
 				return false
 		elif PhysicsServer3D.body_get_collision_layer(hit.rid) & SCENERY:
+			if _hook != null:
+				var surface := instance_from_id(hit.collider_id) as Node3D
+				_hook.latch(c, hit.point, _offset, surface, hit.normal)
+				return false
 			if not _wall(c, bolt, hit.normal):
 				return false
 		else:
@@ -208,6 +250,10 @@ func _advance(c, bolt: Bolt, travel: float) -> bool:
 					_skipped.assign(_spent)
 				_skipped.append(hit.rid)
 				continue
+			if _hook != null and unit is StaticBody3D:
+				_hook.latch(c, hit.point, _offset, unit, hit.normal)
+				c.hit(unit, _damage)
+				return false
 			if not _strike(c, bolt, unit, hit.rid):
 				return false
 			_skipped.clear()
@@ -219,6 +265,17 @@ func _eligible(c, unit: Node3D, at: Vector3) -> bool:
 
 
 func _strike(c, bolt: Bolt, unit: Node3D, rid: RID) -> bool:
+	if c.id == "big_arrow":
+		# Scale from actual travel to first contact, not aim distance or
+		# where the shooter happens to be standing when the shot lands.
+		var paid: float = c.hit(unit, _damage * (1.0 + (_reach - bolt.left) / 20.0))
+		if paid > 0.0 and c.can_hit(unit) and unit.has_method("stagger"):
+			unit.stagger(2.0)
+		return false
+	if _hook != null:
+		_hook.latch(c, c.center(unit), _offset, unit)
+		c.hit(unit, _damage)
+		return false
 	if c.id == "fan_of_knives":
 		var key := unit.get_instance_id()
 		var paid: float = c.hit(unit, _damage, "physical", 0.40, 0.25 * c.bonus)
@@ -226,7 +283,7 @@ func _strike(c, bolt: Bolt, unit: Node3D, rid: RID) -> bool:
 				and _refunds.size() < MAX_REFUNDS and not _refunds.has(key):
 			_refunds[key] = true
 			var combat = c.actor.combat
-			combat.throw_cooldown = maxf(0.0, combat.throw_cooldown - 0.2)
+			combat.set_skill_cooldown(c.secondary, combat.skill_cooldown(c.secondary) - 0.2)
 		return false
 	c.hit(unit, _damage)
 	if not _piercing and c.id != "shield_ricochet":

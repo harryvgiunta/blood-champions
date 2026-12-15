@@ -16,7 +16,10 @@ static func play(parent: Node3D, at: Vector3, id: String, kind: String, to: Vect
 	if kind == "release":
 		Sounds.play(Rules.SKILLS[id].sound, at)
 		return
-	if kind == "impact" and id in ["meteor", "corpse_explosion"]:
-		Sounds.play("cinder_land" if id == "meteor" else "burst", at)
+	if kind == "impact":
+		match id:
+			"ambush": Sounds.play("ambush_hit", at)
+			"meteor": Sounds.play("cinder_land", at)
+			"corpse_explosion": Sounds.play("burst", at)
 	if DisplayServer.get_name() != "headless":
 		Fx.play(parent, id, kind, at, to, size, seconds)

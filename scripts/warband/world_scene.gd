@@ -5,6 +5,7 @@ extends Node3D
 
 const ControllerScript = preload("res://scripts/warband/possession_controller.gd")
 const SkillRunner = preload("res://scripts/skills/skill_runner.gd")
+const MobSenses = preload("res://scripts/mob_senses.gd")
 const PointerGate = preload("res://scripts/pointer_gate.gd")
 const HudScript = preload("res://scripts/warband/warband_hud.gd")
 ## The `I` panel is the corpse screen, which extends the paperdoll: a living body's
@@ -111,7 +112,7 @@ const GUEST_HANDS_TEXT := "No loot or counter within reach. The host opens the w
 ## the first time the fact it names is true: a teammate down, the player's own
 ## body down, and a wound with nobody near enough to punish a bandage. They are
 ## the same channel the opening teaches with - nothing pauses, nothing is read.
-const REVIVE_LESSON := {"keys": "HOLD G", "text": "REVIVE A FALLEN TEAMMATE"}
+const REVIVE_LESSON := {"keys": "HOLD R", "text": "REVIVE A FALLEN TEAMMATE"}
 const BANDAGE_LESSON := {"keys": "Z", "text": "BANDAGE · +35 · HOLD STILL"}
 const DOWNED_LESSON := {"keys": "WASD", "text": "CRAWL TO A TEAMMATE FOR REVIVE"}
 
@@ -165,7 +166,7 @@ var start_area := "town"
 
 ## Every arrow and thrown blade in flight. Nothing else in this mode owns them.
 var projectiles: Array = []
-## A local G press stays live through the round trip, including while awaiting
+## A local R press stays live through the round trip, including while awaiting
 ## approval and at 99%. Only its matching host result or a release ends it.
 var _revive_hold := {}
 var _reviving: bool:
@@ -457,7 +458,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_B:
 			if _try_world_ping():
 				get_viewport().set_input_as_handled()
-		KEY_G:
+		KEY_R:
 			if roguelite != null and roguelite.has_gate_vote() and not _reviving:
 				roguelite.ready_gate_vote(controller.local_peer_id)
 			else:
@@ -465,10 +466,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 
-## `G` held is the revive channel: hold it for `REVIVE_CHANNEL_SECONDS` (five) on a
+## `R` held is the revive channel: hold it for `REVIVE_CHANNEL_SECONDS` (five) on a
 ## downed teammate and they stand up with `REVIVE_HEALTH_FRACTION` of their health.
 ## The key is consumed on press only when a downed body is actually in reach, so a
-## tap of `G` still cuts a latch, opens a counter or searches a corpse when nobody
+## tap of `R` still cuts a latch, opens a counter or searches a corpse when nobody
 ## is on the floor beside you; releasing early drops the work and spends nothing.
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed \
@@ -483,7 +484,7 @@ func _input(event: InputEvent) -> void:
 	if event.keycode == KEY_X and _sale_input(event.pressed):
 		get_viewport().set_input_as_handled()
 		return
-	if event.keycode != KEY_G: return
+	if event.keycode != KEY_R: return
 	if event.pressed:
 		if _reviving or _begin_revive():
 			get_viewport().set_input_as_handled()
@@ -959,14 +960,14 @@ func _claim_thrown_piece(target, shooter: Node3D, peer: int, player_id: int, cla
 	return bool(warband.take_player_drop(player_id, "worn", "main", claim.item).ok)
 
 
-func _on_body_skill(point: Vector3, actor) -> void:
+func _on_body_skill(point: Vector3, secondary: bool, actor) -> void:
 	if _projectile_authority(actor) and not actor.downed:
-		SkillRunner.launch(self, actor, point)
+		SkillRunner.launch(self, actor, point, secondary)
 
 
 ## The Throw skill releases the main weapon, never its ammunition or a spell.
 func _on_body_thrown(origin: Vector3, direction: Vector3, speed: float, charge: float,
-		weapon: String, weapon_index: int, actor) -> void:
+		weapon: String, weapon_index: int, secondary: bool, actor) -> void:
 	if not _projectile_authority(actor):
 		if is_instance_valid(actor) and bool(actor.get("predicting")) and bool(actor.get("is_local")) \
 				and bool(actor.get("alive")) and not bool(actor.get("downed")):
@@ -974,7 +975,7 @@ func _on_body_thrown(origin: Vector3, direction: Vector3, speed: float, charge: 
 		return
 	if roguelite != null and roguelite.is_running() \
 			and roguelite.throw_weapon(actor, origin, direction, speed, charge,
-				weapon, weapon_index):
+				weapon, weapon_index, secondary):
 		return
 	var damage := CombatScript.throw_damage(actor.rig)
 	var thrown := ThrownScript.new()
@@ -991,7 +992,7 @@ func _on_body_thrown(origin: Vector3, direction: Vector3, speed: float, charge: 
 	add_child(thrown)
 	var peer := int(actor.peer_id)
 	var player_id := _loot_owner(peer)
-	if player_id > 0 and not warband.is_armory_issue(player_id, "main"):
+	if not actor.is_boy and player_id > 0 and not warband.is_armory_issue(player_id, "main"):
 		var claim: Dictionary = warband.worn_copies.get("%d:main" % player_id, {})
 		if not claim.is_empty():
 			thrown.piece_id = claim.item
@@ -1022,6 +1023,8 @@ func _spawn_predicted_throw(actor, origin: Vector3, direction: Vector3, speed: f
 ## Guarded on the controller's callable: a scene with no `PossessionController`
 ## (a test, a fixture) simply has no history to rewind.
 func _arm_projectile(missile, actor) -> void:
+	if is_instance_valid(actor) and actor.combat.release_strike != null:
+		missile.strike = actor.combat.release_strike
 	if controller == null or not is_instance_valid(actor):
 		return
 	missile.lag_comp = controller.lag_history
@@ -1361,7 +1364,7 @@ func nearest_standing_body(point: Vector3):
 	var best_distance := INF
 	for body in bodies:
 		if not is_instance_valid(body) or not bool(body.get("alive")) or bool(body.get("downed")) \
-				or body.get("floor_pending") == true:
+				or body.get("floor_pending") == true or not MobSenses.can_target(body):
 			continue
 		var distance: float = body.global_position.distance_to(point)
 		if distance < best_distance:
@@ -1743,7 +1746,7 @@ func _check_checkpoints() -> void:
 	if town != null and town.in_square(actor) and _checkpoint_ahead("town"):
 		_save_checkpoint("town", "town", actor.global_position, "HEARTHSTEAD")
 		if tips != null:
-			tips.tip("first_waygate", "G", "Open the blue waygate to begin a run.", 6.0)
+			tips.tip("first_waygate", "R", "Open the blue waygate to begin a run.", 6.0)
 
 
 ## Whether writing `id` moves the bookmark forward. An id the order does not
@@ -1770,7 +1773,7 @@ func _reload_checkpoint() -> bool:
 
 # --- interaction -----------------------------------------------------------
 
-## The one `G`: a cage latch in the camp, a counter in the town, a corpse at your
+## The one `R`: a cage latch in the camp, a counter in the town, a corpse at your
 ## feet, or a piece of steel lying loose. The camp is asked first, because its
 ## latches stand in the ground a body walks on - and a camp that refused the press
 ## (nothing in reach) hands it on rather than eating it.
@@ -1801,7 +1804,7 @@ func _try_interact(off_hand: bool = false) -> void:
 			return
 	if not _loot_input_ready(actor) or not is_field_point(actor.global_position):
 		return
-	# A fallen body at your feet is a container: `G` opens its character screen. A
+	# A fallen body at your feet is a container: `R` opens its character screen. A
 	# body that has already given everything answers false, and the press falls
 	# through to the ordinary line.
 	if loot != null and loot.has_method("corpse_at"):
@@ -1899,7 +1902,7 @@ func request_corpse_take(corpse_id: int, item_id: String, all: bool) -> Dictiona
 	return {"ok":loot_for_peer(controller.local_peer_id, "corpse", corpse_id, item)}
 
 
-## What `G` says when it found nothing to use.
+## What `R` says when it found nothing to use.
 func _interaction_status() -> void:
 	if hud == null:
 		return
@@ -2209,7 +2212,7 @@ func _update_prompt() -> void:
 	if fallen != null:
 		if roguelite != null:
 			roguelite.clear_item_focus()
-		_write_prompt("HOLD G  ·  PICK UP %s" % warband.roster.name_of(
+		_write_prompt("HOLD R  ·  PICK UP %s" % warband.roster.name_of(
 			int(controller.player_of(fallen))).to_upper())
 		return
 	if roguelite != null and roguelite.is_running():
@@ -2220,14 +2223,14 @@ func _update_prompt() -> void:
 	elif town != null and town.in_square(actor):
 		var service: String = town.service_at(actor.global_position, actor)
 		if _client and service == "roguelite_portal":
-			text = "G  ·  Open Waygate (Ready Check)"
+			text = "R  ·  Open Waygate (Ready Check)"
 		elif _client and not service.is_empty() and not service.begins_with("armory_") and not _guest_counter(service):
 			text = "The host tends the town's business."
 		elif not service.is_empty():
 			text = town.prompt_line(actor, service)
 	if text.is_empty() or not pickups.is_empty():
 		var ground := _ground_prompt(actor)
-		# Props still own G, but a replaced piece can land right at a counter.
+		# Props still own R, but a replaced piece can land right at a counter.
 		if text.is_empty() and not ground.is_empty() and not (roguelite != null and roguelite.is_running() \
 				and roguelite.nearest_prop(actor.global_position, roguelite.INTERACT_REACH, actor) != null):
 			text = ground
@@ -2245,7 +2248,7 @@ func _update_prompt() -> void:
 	_write_prompt(text)
 
 
-## RMB resolves at the reticle. G searches at the feet (corpse first); K takes
+## RMB resolves at the reticle. R searches at the feet (corpse first); K takes
 ## just the nearest loose piece. Offer a verb only for the object it would act on.
 func _ground_prompt(actor) -> String:
 	if loot_hand == null or not is_field_point(actor.global_position):
@@ -2262,11 +2265,11 @@ func _ground_prompt(actor) -> String:
 	if corpse_id != 0:
 		_focus_corpse = corpse_id
 		if corpse_id == near_corpse:
-			actions.append("G · Search")
+			actions.append("R · Search")
 		return "Remains of %s\n%s" % [loot.corpse_label(corpse_id), "   ".join(actions)]
 	_focus_pickup = target.get("pickup", near_drop)
 	if _focus_pickup == near_drop:
-		actions.append("G / K · Take" if near_corpse == 0 else "K · Take")
+		actions.append("R / K · Take" if near_corpse == 0 else "K · Take")
 	if not target.get("sighted", false):
 		return "   ".join(actions) # Still in reach, but no item detail behind the player's back.
 	var detail := str(State.ITEMS.get(_focus_pickup.item_id, {}).get("summary", ""))

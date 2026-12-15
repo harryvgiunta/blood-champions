@@ -48,12 +48,16 @@ const FLOOR_SPOKES := 96
 
 const BIOMES := [
 	{
-		"id": "wilderness", "name": "THE BRIARWOOD", "subtitle": "WILDERNESS  ·  WATCHERS",
+		"id": "wilderness", "name": "THE BRIARWOOD", "region": "FOREST", "subtitle": "WILDERNESS  ·  WATCHERS",
 		"faction": "watchers",
 	},
 	{
-		"id": "caves", "name": "THE HOLLOW BENEATH", "subtitle": "CAVES  ·  DEMONS",
+		"id": "caves", "name": "THE HOLLOW BENEATH", "region": "CAVE", "subtitle": "CAVES  ·  DEMONS",
 		"faction": "demons",
+	},
+	{
+		"id": "sanctuary", "name": "BLACK SANCTUARY", "region": "SANCTUARY", "subtitle": "SANCTUARY  ·  CALDERA BROOD",
+		"faction": "caldera",
 	},
 	{
 		"id": "arena", "name": "THE BLOOD PIT", "subtitle": "ARENA  ·  BLOOD CLONES",
@@ -122,7 +126,7 @@ func _set_weather(data: Dictionary) -> void:
 
 
 func is_sanctuary() -> bool:
-	return biome_id == "caves" and _variation == Arena.SANCTUARY
+	return biome_id == "sanctuary"
 
 
 ## The shape shown on the floor's title plate.
@@ -462,7 +466,7 @@ func room_label() -> String:
 
 
 func is_chamber() -> bool:
-	return biome_id == "caves" and arena_layout != null and not is_sanctuary()
+	return biome_id == "caves" and arena_layout != null
 
 
 ## Used by relic surveys to distinguish walkable ground from cover and rim hits.

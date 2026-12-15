@@ -214,7 +214,7 @@ func check_ranged_hands(holder: Node3D) -> void:
 				var travel := Vector3(2.5,0.0,-3.0) if posture == 1 else Vector3.ZERO
 				for subject: Archer in [rig,replica]:
 					subject.set_locomotion(travel,true,aim-subject.global_position)
-					subject.set_cover(false,Vector3.FORWARD,1.0 if posture == 2 else 0.0,false,Vector3.ZERO)
+					subject.set_crouch(1.0 if posture == 2 else 0.0)
 					subject.aim_at(aim)
 					subject.advance_animation(0.25)
 				var label := "%s shoulder %d posture %d" % [id,eye.side,posture]

@@ -32,6 +32,8 @@ const DRESS_DISTANCE := 22.0 # metres from the nearest face, not the centre
 const ITEM := "armory_item:"
 const STARTER := "armory_starter:"
 const SKILL := "armory_skill:"
+# Both orders use the same free lectern service, never an offhand request.
+const SKILL_F := SKILL + "f:"
 const SKILL_STATION := "armory_skills"
 # A small shared ward palette, rather than one shader material per exhibit.
 const WARD_TINTS := [Color("699ff0"), Color("c484eb"), Color("49d3be"), Color("f29b72")]
@@ -463,14 +465,18 @@ func choose_starter(actor, service: String) -> Dictionary:
 	return result
 
 
+static func _skill_id(service: String) -> String:
+	return service.trim_prefix(SKILL_F if service.begins_with(SKILL_F) else SKILL)
+
+
 static func _skill_order(service: String) -> bool:
-	return service.begins_with(SKILL) and Skills.lectern_ids.has(service.trim_prefix(SKILL))
+	return service.begins_with(SKILL) and Skills.lectern_ids.has(_skill_id(service))
 
 
 func choose_skill(actor, service: String) -> Dictionary:
 	if not _skill_order(service) or not can_use(actor, service) or not actor.authoritative:
 		return {"ok": false, "message": "Approach the Skill Lectern in your living body."}
-	return town.warband.choose_skill(town.controller.player_of(actor), service.trim_prefix(SKILL))
+	return town.warband.choose_skill(town.controller.player_of(actor), _skill_id(service), service.begins_with(SKILL_F))
 
 
 func picking_skill() -> bool:
@@ -496,8 +502,9 @@ func _open_picker(actor: WarbandBody) -> bool:
 		skill_picker.dismissed.connect(close_picker)
 		skill_picker.equipped.connect(_submit_skill)
 	_reader = actor
-	skill_picker.open(town.warband.skill_for(town.controller.player_of(actor)))
-	# Apply the existing scene gate now, not one frame after the opening G.
+	var player_id: int = town.controller.player_of(actor)
+	skill_picker.open(town.warband.skill_for(player_id), town.warband.skill_for(player_id, true))
+	# Apply the existing scene gate now, not one frame after the opening R.
 	if town.host != null:
 		town.host._tick_frame(0.0)
 	else:
@@ -506,14 +513,14 @@ func _open_picker(actor: WarbandBody) -> bool:
 	return true
 
 
-func _submit_skill(id: String) -> void:
+func _submit_skill(id: String, secondary: bool) -> void:
 	var actor := _reader
 	close_picker()
 	if not _controlled(actor) or not _local(actor) or service_at(actor.global_position, actor) != SKILL_STATION:
 		if town.hud != null:
 			town.hud.set_status("Return to the Skill Lectern to equip a skill.", 2.8)
 		return
-	use(actor, SKILL + id)
+	use(actor, (SKILL_F if secondary else SKILL) + id)
 
 
 ## Use re-reads the actual body's feet; never trust a point or item in a packet.
@@ -545,12 +552,11 @@ func prompt_line(actor) -> String:
 	var service := service_at(actor.global_position, actor)
 	_focus_on(service)
 	if service == SKILL_STATION:
-		if not Skills.lectern_ids.has(actor.skill_id): return "G - Choose a new T skill for any weapon"
-		return "G - Choose a T skill for any weapon  ·  Equipped: %s" % Skills.title(actor.skill_id)
+		return "R - Skill Lectern   ·   " + Picker.binding_text(actor.skill_id, actor.skill_f_id)
 	if service.begins_with(STARTER):
 		var words := service.split(":")
 		var item: Dictionary = State.ITEMS[words[1]]
-		return "G - Primary starter: %s for %s" % [Rules.by_id(words[2]).name, item.name]
+		return "R - Primary starter: %s for %s" % [Rules.by_id(words[2]).name, item.name]
 	if not service.begins_with(ITEM):
 		return ""
 	var now := Time.get_ticks_msec()
@@ -590,7 +596,7 @@ func use(actor, service: String, off_hand: bool = false) -> bool:
 		return false
 	if service == SKILL_STATION:
 		return _open_picker(actor)
-	# A swap between reading a prompt and pressing G must not silently take
+	# A swap between reading a prompt and pressing R must not silently take
 	# a different weapon's lesson from under the same pair of feet.
 	if service.begins_with(STARTER) and _focused.begins_with(STARTER) and _focused != service \
 			and _near(to_local(actor.global_position), _focused_rite_foot, FOOT_REACH):
@@ -625,7 +631,7 @@ func _process(_delta: float) -> void:
 		close_picker()
 	elif picking_skill():
 		# The reader may reopen before the guest's last receipt arrives.
-		skill_picker.sync_binding(_reader.skill_id)
+		skill_picker.sync_binding(_reader.skill_id, _reader.skill_f_id)
 	if _stock == null or not is_visible_in_tree():
 		return
 	var camera := get_viewport().get_camera_3d()

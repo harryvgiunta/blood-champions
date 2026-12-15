@@ -70,18 +70,10 @@ var _portrait_pending := false
 var _portrait_state := -2
 var _identity: GridContainer
 var _emblems: GridContainer
-var _skill_panel: PanelContainer
-var _skill_icon: TextureRect
-var _skill_sweep: SkillSweep
-var _skill_name: Label
-var _skill_level: Label
-var _skill_timer: Label
-var _skill_active: Label
-var _skill_id := ""
-var _display_level := 0
-var _skill_tenths := -1
-var _skill_charged := true
-var _active_tenths := 0
+var _skill_panel: VBoxContainer
+var _skill_slots: Array[SkillIndicator] = []
+var _passive_skill := ""
+var _passive_skill_f := ""
 var _detail: Label
 var _overflow: Label
 var _starter := ""
@@ -141,7 +133,7 @@ func set_gate_vote(state: Dictionary) -> void:
 	var left := ceili(maxf(0.0, float(state.get("left", 0.0))))
 	var ready_n := int(state.get("ready_count", 0))
 	var total_n := int(state.get("total", 1))
-	var line := "%s IN %ds  ·  READY %d/%d  ·  G READY  /  X CANCEL" % [dest, left, ready_n, total_n]
+	var line := "%s IN %ds  ·  READY %d/%d  ·  R READY  /  X CANCEL" % [dest, left, ready_n, total_n]
 	_vote_label.text = line
 	_vote_panel.visible = true
 
@@ -597,11 +589,11 @@ func _build_soul_plate(parent: Control) -> void:
 	_detail.hide()
 
 
-## Independent of passive rows and hover text. Stay inside the 168px reserved
-## to the right of the session badge, even for a two-digit skill level.
+## Stack both plates within the 168px strip to the right of the session badge.
 func _build_skill(parent: Control) -> void:
-	_skill_panel = PanelContainer.new()
-	_skill_panel.name = "EquippedSkill"
+	_skill_panel = VBoxContainer.new()
+	_skill_panel.name = "EquippedSkills"
+	_skill_panel.add_theme_constant_override("separation", 5)
 	_skill_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_skill_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	_skill_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
@@ -610,90 +602,121 @@ func _build_skill(parent: Control) -> void:
 	_skill_panel.offset_right = -MARGIN
 	_skill_panel.offset_top = -MARGIN
 	_skill_panel.offset_bottom = -MARGIN
+	parent.add_child(_skill_panel)
+	_build_indicator("F", false)
+	_build_indicator("G", true)
+
+
+func _build_indicator(binding: String, secondary: bool) -> void:
+	var slot := SkillIndicator.new()
+	slot.name = "Skill" + binding
+	slot.secondary = secondary
+	slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var panel := _plate_style()
 	panel.content_margin_left = 7
 	panel.content_margin_right = 7
-	_skill_panel.add_theme_stylebox_override("panel", panel)
-	parent.add_child(_skill_panel)
+	slot.add_theme_stylebox_override("panel", panel)
+	_skill_panel.add_child(slot)
+	_skill_slots.append(slot)
 	var column := VBoxContainer.new()
 	column.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	column.add_theme_constant_override("separation", 2)
-	_skill_panel.add_child(column)
-	_skill_name = _text(column, "", 19, BONE)
-	_skill_name.add_theme_font_override("font", Ledger.FONT_DISPLAY)
-	_skill_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_skill_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	slot.add_child(column)
+	slot.title = _text(column, "", 18, BONE)
+	slot.title.add_theme_font_override("font", Ledger.FONT_DISPLAY)
+	slot.title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	slot.title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 6)
 	column.add_child(row)
-	_skill_icon = TextureRect.new()
-	_skill_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_skill_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_skill_icon.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	_skill_icon.custom_minimum_size = Vector2(56, 56)
-	_skill_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_skill_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_child(_skill_icon)
-	_skill_sweep = SkillSweep.new()
-	_skill_sweep.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_skill_icon.add_child(_skill_sweep)
-	_skill_sweep.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_skill_active = _text(_skill_icon, "", 15, Color("ffdf85"))
-	_skill_active.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_skill_active.add_theme_constant_override("outline_size", 5)
-	_skill_active.add_theme_color_override("font_outline_color", Color("32130c"))
-	_skill_active.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-	_skill_active.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_skill_active.hide()
+	slot.art = TextureRect.new()
+	slot.art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	slot.art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	slot.art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	slot.art.custom_minimum_size = Vector2(56, 56)
+	slot.art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slot.art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(slot.art)
+	slot.sweep = SkillSweep.new()
+	slot.sweep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slot.art.add_child(slot.sweep)
+	slot.sweep.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# The gold sash measures the live effect, separately from the recharge dial.
+	slot.active = _text(slot.art, "", 14, METER_BACK)
+	slot.active.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	slot.active.add_theme_stylebox_override("normal", _meter_fill(PARRY_INK))
+	slot.active.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	slot.active.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	slot.active.hide()
 	var caption := VBoxContainer.new()
 	caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	caption.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(caption)
-	var binding := HBoxContainer.new()
-	binding.alignment = BoxContainer.ALIGNMENT_CENTER
-	binding.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	caption.add_child(binding)
-	var key := _text(binding, "T", 16, METER_BACK)
+	var keys := HBoxContainer.new()
+	keys.alignment = BoxContainer.ALIGNMENT_CENTER
+	keys.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	caption.add_child(keys)
+	var key := _text(keys, binding, 16, METER_BACK)
 	key.name = "Key"
 	key.custom_minimum_size.x = 22
 	key.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	key.add_theme_stylebox_override("normal", _meter_fill(BRASS))
-	_skill_level = _text(binding, "", 15, BRASS)
-	_skill_timer = _text(caption, "", 17, BONE)
-	_skill_timer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	slot.level = _text(keys, "", 15, BRASS)
+	slot.timer = _text(caption, "", 17, BONE)
+	slot.timer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 
 func _refresh_skill() -> void:
 	_skill_panel.visible = _painted_state == Contracts.HealthState.ALIVE and _body.rig.weapon != "none"
 	if not _skill_panel.visible: return
-	var id: String = _body.skill_id
-	if id != _skill_id:
-		_skill_id = id
-		_skill_icon.texture = SkillIcons.icon(id)
-		_skill_name.text = Skills.title(id)
-	var level := Skills.level(_body)
-	if level != _display_level:
-		_display_level = level
-		_skill_level.text = "Lv %d" % level
-	# Read the replicated clocks, not a tween: pauses, cooldown refunds, joining
-	# mid-cast and swapping weapons all retain the authoritative remaining time.
-	var left := float(_body.combat.throw_cooldown)
-	_skill_sweep.remaining = minf(1.0, left / _body.combat.skill_interval()) if left > 0.0 else 0.0
-	var tenths := maxi(1, ceili((left - 0.000001) * 10.0)) if left > 0.0 else 0
-	var run = _body.get("roguelite")
-	var charged: bool = not is_instance_valid(run) or run.has_throw()
-	if tenths != _skill_tenths or charged != _skill_charged:
-		_skill_tenths = tenths
-		_skill_charged = charged
-		_skill_timer.text = "%.1fs" % (tenths * 0.1) if tenths > 0 else ("READY" if charged else "Refilling")
-		_skill_timer.add_theme_color_override("font_color", ALIVE_INK if tenths == 0 and charged else BONE)
-	var active := ceili(float(_body.ember_edge.left) * 10.0) if id == "ember_edge" else 0
-	if active != _active_tenths:
-		_active_tenths = active
-		_skill_active.visible = active > 0
-		_skill_active.text = "%.1fs" % (active * 0.1)
+	var rank := Skills.level(_body)
+	var run = _body.roguelite
+	for slot in _skill_slots:
+		slot.refresh(_body, rank, not is_instance_valid(run) or run.has_throw(slot.secondary))
+
+
+class SkillIndicator extends PanelContainer:
+	var secondary: bool
+	var title: Label
+	var art: TextureRect
+	var sweep: SkillSweep
+	var level: Label
+	var timer: Label
+	var active: Label
+	var _id := ""
+	var _rank := 0
+	var _tenths := -1
+	var _charged := true
+	var _active_tenths := 0
+
+	func refresh(body, rank: int, charged: bool) -> void:
+		var id: String = body.skill_for(secondary)
+		if id != _id:
+			_id = id
+			art.texture = SkillIcons.icon(id)
+			title.text = Skills.title(id)
+			title.add_theme_color_override("font_color", Skills.color(id))
+		if rank != _rank:
+			_rank = rank
+			level.text = "Lv %d" % rank
+		# Read the replicated clocks, not tweens: refunds, pauses and late joins
+		# can change either slot independently, even with the same skill in both.
+		var left: float = body.combat.skill_cooldown(secondary)
+		sweep.remaining = minf(1.0, left / body.combat.skill_interval(secondary)) if left > 0.0 else 0.0
+		var tenths := maxi(1, ceili((left - 0.000001) * 10.0)) if left > 0.0 else 0
+		if tenths != _tenths or charged != _charged:
+			_tenths = tenths
+			_charged = charged
+			timer.text = "%.1fs" % (tenths * 0.1) if tenths > 0 else ("READY" if charged else "Refilling")
+			timer.add_theme_color_override("font_color", ALIVE_INK if tenths == 0 and charged else BONE)
+		var duration: float = body.active_skill_time(id)
+		var effect := -1 if duration < 0.0 else ceili(duration * 10.0)
+		if effect != _active_tenths:
+			_active_tenths = effect
+			active.visible = effect != 0
+			active.text = "HIDDEN" if effect < 0 else "On %.1fs" % (effect * 0.1)
 
 
 ## A translucent shutter clears clockwise from twelve. Its leading glint and
@@ -957,7 +980,11 @@ func _refresh_passives(force: bool = false) -> void:
 	var run = _body.get("roguelite")
 	var levels: Dictionary = run.ability_levels if is_instance_valid(run) else {}
 	var stats: Variant = run.engine.stats() if is_instance_valid(run) else null
-	if not force and starter == _starter and shield_equipped == _shield_equipped and levels == _levels and is_same(stats, _stats): return
+	# Skill upgrades quote both equipped names and their individual growth.
+	if not force and starter == _starter and shield_equipped == _shield_equipped and levels == _levels \
+			and is_same(stats, _stats) and _body.skill_id == _passive_skill and _body.skill_f_id == _passive_skill_f: return
+	_passive_skill = _body.skill_id
+	_passive_skill_f = _body.skill_f_id
 	_shield_equipped = shield_equipped
 	_starter = starter
 	_levels = levels.duplicate()

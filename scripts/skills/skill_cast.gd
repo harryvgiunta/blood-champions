@@ -15,10 +15,14 @@ var level: int
 var bonus: int
 var copy_index: int
 var copies: int
+var secondary: bool
+var grapple_serial: int
+var strike
 var origin: Vector3
 var direction: Vector3
 var forward: Vector3
 var target: Vector3
+var aim_point: Vector3
 var weapon_damage: float
 var elapsed: float
 var _field := 0
@@ -30,7 +34,7 @@ var _sphere := SphereShape3D.new()
 var _overlap := PhysicsShapeQueryParameters3D.new()
 
 func setup(scene: Node3D, caster, skill: String, handler, at: Vector3, point: Vector3,
-		rank: int, index: int, count: int) -> void:
+		rank: int, index: int, count: int, on_f: bool, opening) -> void:
 	world = scene
 	actor = caster
 	run = caster.roguelite
@@ -40,12 +44,16 @@ func setup(scene: Node3D, caster, skill: String, handler, at: Vector3, point: Ve
 	bonus = rank - 1
 	copy_index = index
 	copies = count
+	secondary = on_f
+	strike = opening
+	if id == "grapple_hook": grapple_serial = actor.skill_effects.grapple.serial
 	elapsed = -index * ECHO_INTERVAL
 	origin = at
 	direction = at.direction_to(point)
 	if direction.is_zero_approx(): direction = -actor.rig.global_basis.z
 	forward = Vector3(direction.x, 0.0, direction.z).normalized()
 	if forward.is_zero_approx(): forward = -actor.global_basis.z
+	aim_point = point
 	target = at.move_toward(point, MAX_TARGET_DISTANCE)
 	weapon_damage = Combat.throw_damage(actor.rig) / Combat.THROW_DAMAGE
 	if is_instance_valid(run):
@@ -97,6 +105,8 @@ func center(unit: Node3D) -> Vector3:
 func can_hit(unit: Node3D) -> bool:
 	if not is_instance_valid(unit) or unit == actor or unit.is_queued_for_deletion(): return false
 	if unit.has_method("receive_training_hit"): return true
+	if id in ["big_arrow", "grapple_hook"] and unit.has_method("receive_relic_hit"):
+		return unit.get("alive") == true and unit.get("replica") != true
 	if unit.get("alive") != true or unit.get("replica") == true or not unit.has_method("take_damage"): return false
 	return run == null or unit.has_meta(&"admin_practice") or run.director.fortune_field(run, unit) == _field
 
@@ -118,6 +128,7 @@ func enemies(at: Vector3, radius: float) -> Array[Node3D]:
 func hit(unit: Node3D, base: float, element := Elements.PHYSICAL, crit_bonus := 0.0, crit_damage_bonus := 0.0) -> float:
 	if not can_hit(unit): return 0.0
 	var amount := base * _power
+	if strike != null: amount *= strike.factor(unit)
 	var crit := false
 	if run != null:
 		var roll: Dictionary = run.engine.roll_crit(crit_bonus)
@@ -129,6 +140,11 @@ func hit(unit: Node3D, base: float, element := Elements.PHYSICAL, crit_bonus := 
 		if crit: amount *= 2.0 + crit_damage_bonus
 	if unit.has_method("receive_training_hit"):
 		unit.receive_training_hit(origin.direction_to(center(unit)), amount)
+		if strike != null: strike.landed(unit, amount)
+		return amount
+	if unit.has_method("receive_relic_hit"):
+		unit.receive_relic_hit(amount, actor.combat.source_id)
+		if strike != null: strike.landed(unit, amount)
 		return amount
 	amount *= Elements.multiplier(unit, element, actor)
 	if unit.has_method("note_attacker"): unit.note_attacker(actor)
@@ -137,6 +153,7 @@ func hit(unit: Node3D, base: float, element := Elements.PHYSICAL, crit_bonus := 
 	if not is_instance_valid(unit): return 0.0
 	var paid := clampf(before - float(unit.get("health")), 0.0, before)
 	if paid <= 0.0: return 0.0
+	if strike != null: strike.landed(unit, paid)
 	var serrated := id == "fan_of_knives" and level >= 3 and crit
 	if run != null:
 		run.skill_hit(unit, paid, element, crit, serrated)

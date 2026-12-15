@@ -115,9 +115,8 @@ const CHEST_SURFACE_PAYOUT := {
 	CHEST_CRITICAL: PAYOUT_CARDS, CHEST_ABILITY: PAYOUT_SKILLS,
 	CHEST_ATTACK: PAYOUT_CARDS, CHEST_KEY: PAYOUT_KEYS, CHEST_GEAR: PAYOUT_GEAR,
 }
-## Route weights default to one. Ability is the rarest random promise; a biome
-## opener guarantees it whenever the party can still gain a skill.
-const CHEST_SURFACE_WEIGHT := {CHEST_ABILITY: 0.5, CHEST_GEAR: 0.8}
+## Ability has the same weight as other categories on ordinary rolls.
+const CHEST_SURFACE_WEIGHT := {CHEST_GEAR: 0.8}
 
 ## Keys paid by tier; Gear uses this rank for quality, never grant count.
 const PAYOUT_BY_TIER := {
@@ -2059,7 +2058,7 @@ const MODS := [
 		"weapon_classes": Kit.MELEE, "inventory": INVENTORY_ABILITY,
 		"id": "melee_throw", "name": "Melee Reflex", "family": FAMILY_ABILITY,
 		"rarity": RARITY_UNCOMMON, "max_stacks": MAX_STACKS,
-		"description": "Melee hits have a 5% chance per rank to fire your equipped skill at the farthest other enemy within 12 m, or the victim if alone. Normal cost and cooldown.",
+		"description": "Melee hits have a 5% chance per rank to use F (or G if F isn't ready) on the farthest other enemy within 12 m, or the victim if alone. Normal cost and cooldown.",
 		"stats": {"melee_throw_chance": 0.05}, "flags": {},
 	},
 	{
@@ -2094,7 +2093,7 @@ const MODS := [
 		"weapon_classes": Kit.ALL, "inventory": INVENTORY_DAMAGE,
 		"id": "level_up_skill", "name": "Level Up Skill", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "+1 level per rank to your equipped skill. Each skill grows differently, gaining damage, extra hits or a wider reach. Levels carry over when you switch skills.",
+		"description": "+1 level to both F and G skills, up to level 11. Each skill gains its own bonus. Levels carry over when you switch skills.",
 		"stats": {"skill_level": 1.0}, "flags": {},
 	},
 
@@ -2207,7 +2206,7 @@ const MODS := [
 		"weapon_classes": Kit.ALL, "inventory": INVENTORY_UPGRADE,
 		"id": "efficient_skill", "name": "Efficient Skill", "family": FAMILY_ABILITY,
 		"rarity": RARITY_COMMON, "max_stacks": MAX_STACKS,
-		"description": "Your T skill costs 8 less stamina per rank after other discounts, down to zero.",
+		"description": "Both skills cost 8 less stamina per rank after other discounts, down to zero.",
 		"stats": {"skill_stamina_flat": 8.0}, "flags": {},
 	},
 ]

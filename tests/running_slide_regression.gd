@@ -59,10 +59,10 @@ func begin_slide() -> void:
 
 func capsule_clear() -> bool:
 	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = actor.cover._capsule
+	query.shape = actor.crouch._capsule
 	query.collision_mask = 1
 	query.exclude = [actor.get_rid(),floor_body.get_rid()]
-	query.transform = actor.cover._collider.global_transform
+	query.transform = actor.crouch._collider.global_transform
 	return scene.get_world_3d().direct_space_state.intersect_shape(query,1).is_empty()
 
 func limb_error(rig: Node3D, joints: Dictionary) -> float:
@@ -145,7 +145,7 @@ func deceleration_and_pose() -> void:
 	check(decelerates and progresses and previous_speed<first_speed*0.65,"Actual planar slide speed meaningfully decays monotonically while progress advances")
 	check(drains,"Sliding without held Shift still spends the ordinary 19 stamina per second")
 	check(start.z-actor.position.z>2.0 and absf(actor.position.x-start.x)<0.05,"Released WASD retains substantial forward slide momentum without lateral drift")
-	check(actor.cover.crouch_requested and actor.cover.crouched and actor.cover._capsule.height<1.2,"Natural completion retains physical crouch instead of standing")
+	check(actor.crouch.crouch_requested and actor.crouch.crouched and actor.crouch._capsule.height<1.2,"Natural completion retains physical crouch instead of standing")
 	check(max_limb_error<0.003,"Sliding never stretches imported arms or legs (error %.4f m)" % max_limb_error)
 	check(replicated and feet.size()==2 and max_foot_drift<0.10,"Mid-slide feet stay body-relative rather than cycling a running gait (drift %.4f m)" % max_foot_drift)
 	var rest: Vector3 = actor.position
@@ -155,10 +155,10 @@ func deceleration_and_pose() -> void:
 	for frame in 65:
 		await drive(1,FORWARD,true,true)
 		restarted = restarted or actor.slide.active
-	check(not restarted and actor.cover.crouched and Vector2(actor.velocity.x,actor.velocity.z).length()<2.3,"Held crouch intent and Shift never retrigger or sprint out of the ending crouch")
+	check(not restarted and actor.crouch.crouched and Vector2(actor.velocity.x,actor.velocity.z).length()<2.3,"Held crouch intent and Shift never retrigger or sprint out of the ending crouch")
 	actor.set_crouch(false)
 	await drive(20)
-	check(not actor.cover.crouched and actor.cover._capsule.height>1.79,"A new uncrouch request restores standing when headroom is clear")
+	check(not actor.crouch.crouched and actor.crouch._capsule.height>1.79,"A new uncrouch request restores standing when headroom is clear")
 
 func steering() -> void:
 	await begin_slide()
@@ -184,11 +184,11 @@ func eligibility() -> void:
 	actor.run_requested = true
 	actor.set_crouch(true)
 	await drive(2,Vector2.ZERO,true)
-	check(not actor.slide.active and actor.cover.crouch_requested,"Stationary Shift+C is an ordinary crouch, not a slide")
+	check(not actor.slide.active and actor.crouch.crouch_requested,"Stationary Shift+C is an ordinary crouch, not a slide")
 	await relocate()
 	await drive(20,FORWARD)
 	actor.set_crouch(true)
-	check(not actor.slide.active and actor.cover.crouch_requested,"Walking into crouch does not slide")
+	check(not actor.slide.active and actor.crouch.crouch_requested,"Walking into crouch does not slide")
 	await relocate()
 	await drive(20,FORWARD)
 	actor.run_requested = true
@@ -213,16 +213,6 @@ func eligibility() -> void:
 	check(actor.roll.active,"Rolling eligibility fixture starts a real roll")
 	actor.set_crouch(true)
 	check(actor.roll.active and not actor.slide.active,"Crouch cannot replace an active roll with a running slide")
-	await relocate()
-	var wall := box(Vector3(8,3,0.4),Vector3(0,1.5,4.9))
-	await drive(3)
-	actor.toggle_cover(Vector3.FORWARD)
-	await drive(20)
-	check(actor.cover.active,"Cover eligibility fixture attaches to real wall geometry")
-	await drive(12,Vector2.RIGHT,true)
-	actor.set_crouch(true)
-	check(actor.cover.active and not actor.slide.active and actor.cover.crouch_requested,"Fast attached movement still crouches in cover rather than becoming a running slide")
-	wall.free()
 
 func wall_stop() -> void:
 	await begin_slide()
@@ -238,7 +228,7 @@ func wall_stop() -> void:
 			stopped_at = frame
 	check(stopped_at>=0 and stopped_at<20,"Blocked forward travel terminates the slide before its normal timeout")
 	check(stayed_in_front,"A fast slide stops at a thin wall within the solver's contact tolerance, without tunneling")
-	check(actor.cover.crouched and not actor.slide.active,"A wall-stopped slide remains crouched")
+	check(actor.crouch.crouched and not actor.slide.active,"A wall-stopped slide remains crouched")
 	wall.free()
 
 # All four lanes start on the *same level runway*. Starting an actor sprinting
@@ -332,20 +322,20 @@ func headroom_and_cancellation() -> void:
 	check(actor.slide.active and actor.is_on_floor() and capsule_clear(),"A headroom-blocked jump leaves the ongoing slide intact instead of forcing an unsafe stand")
 	actor.set_crouch(false)
 	await drive(5)
-	check(not actor.slide.active and actor.cover.crouched and capsule_clear(),"Uncrouching cancels slide but preserves a safe crouched capsule beneath a ceiling")
+	check(not actor.slide.active and actor.crouch.crouched and capsule_clear(),"Uncrouching cancels slide but preserves a safe crouched capsule beneath a ceiling")
 	var before: Vector3 = actor.position
 	actor.press_jump(false)
 	await drive(4)
 	check(actor.is_on_floor() and actor.position.y-before.y<0.03 and actor.velocity.y<=0 and capsule_clear(),"A blocked crouched jump cannot expand or take off through overhead geometry")
 	roof.free()
 	await drive(20)
-	check(not actor.cover.crouched and actor.cover._capsule.height>1.79,"The pending stand completes after overhead clearance returns")
+	check(not actor.crouch.crouched and actor.crouch._capsule.height>1.79,"The pending stand completes after overhead clearance returns")
 	for roll_requested in [false,true]:
 		await begin_slide()
 		await drive(8)
 		actor.press_jump(roll_requested)
 		await drive(2)
-		check(not actor.slide.active and not actor.cover.crouch_requested and not actor.is_on_floor(),"Successful %s cancels the slide and releases crouch" % ("roll" if roll_requested else "jump"))
+		check(not actor.slide.active and not actor.crouch.crouch_requested and not actor.is_on_floor(),"Successful %s cancels the slide and releases crouch" % ("roll" if roll_requested else "jump"))
 		check(actor.roll.active==roll_requested,"Slide cancellation preserves the requested jump versus modifier-roll action")
 
 func combat_and_lifecycle() -> void:
@@ -370,11 +360,11 @@ func combat_and_lifecycle() -> void:
 	actor.set_crouch(true)
 	check(not actor.slide.active,"Dead crouch intent cannot restart sliding")
 	actor.revive()
-	check(actor.alive and not actor.slide.active and not actor.cover.crouch_requested and actor.rig.slide_progress<0.0,"Revive removes stale slide and crouch intent")
+	check(actor.alive and not actor.slide.active and not actor.crouch.crouch_requested and actor.rig.slide_progress<0.0,"Revive removes stale slide and crouch intent")
 	await drive(25)
 	var before: Vector3 = actor.position
 	await drive(10)
-	check(actor.position.distance_to(before)<0.02 and actor.cover._capsule.height>1.79,"Revived actors stand still without residual slide displacement")
+	check(actor.position.distance_to(before)<0.02 and actor.crouch._capsule.height>1.79,"Revived actors stand still without residual slide displacement")
 	actor.rig.set_weapon("bow")
 	await begin_slide()
 	actor.revive()

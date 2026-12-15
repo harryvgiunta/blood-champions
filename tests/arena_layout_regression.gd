@@ -531,9 +531,9 @@ func _tunnels(stage: RogueliteStage, tag: String) -> void:
 func _run() -> void:
 	var forest_bounds := {}
 	var forest_dressing := {}
-	for biome: String in ["wilderness", "caves"]:
+	for biome: String in RunDirector.RUN_BIOMES:
 		var signatures := {}
-		var shapes := ArenaLayout.IDS.size() + (1 if biome == "caves" else 0)
+		var shapes := 1 if biome == "sanctuary" else ArenaLayout.IDS.size()
 		for variation in shapes:
 			var tag := "%s/%d" % [biome, variation]
 			var viewport := SubViewport.new()

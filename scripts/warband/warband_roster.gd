@@ -282,6 +282,7 @@ static func _saved_skill(source: Dictionary) -> String:
 func _restore(id: int, source: Dictionary) -> void:
 	var max_hp := maxf(1.0, float(source.get("max_health", Contracts.BASE_MAX_HEALTH)))
 	var state := clampi(int(source.get("state", Contracts.HealthState.ALIVE)), Contracts.HealthState.ALIVE, Contracts.HealthState.DEAD)
+	var skill_f: Variant = source.get("skill_f_id")
 	_players[id] = {
 		"player_id":id, "name":str(source.get("name", "Player")),
 		"health":clampf(float(source.get("health", max_hp)), 0.0, max_hp) if state == Contracts.HealthState.ALIVE else 0.0,
@@ -291,5 +292,6 @@ func _restore(id: int, source: Dictionary) -> void:
 		"gear_area":"town", "practice_weapon":"", "practice_offhand":"",
 		"starter_picks":sanitise_starter_picks(source.get(KEY_STARTER_PICKS)),
 		"skill_id":_saved_skill(source),
+		"skill_f_id":skill_f if skill_f is String and Skills.valid(skill_f) else Skills.DEFAULT_F,
 	}
 	_next_id = maxi(_next_id, id + 1)

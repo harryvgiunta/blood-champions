@@ -13,7 +13,7 @@ const AbilityRules = preload("res://scripts/ability_rules.gd")
 const EquipmentRules = preload("res://scripts/equipment_rules.gd")
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
 const Skills = preload("res://scripts/skills/skill_rules.gd")
-const SAVE_VERSION := 27
+const SAVE_VERSION := 28
 const DEFAULT_SAVE_PATH := "user://warband_state.json"
 const CHECKPOINT_AREAS := ["trail", "town"]
 const WAKE_HEALTH_FRACTION := 0.5
@@ -334,25 +334,27 @@ func take_player_drop(player_id: int, kind: String, key: String, expected: Strin
 	changed.emit()
 	return {"ok":true, "item_id":item_id, "count":1, "message":"Dropped."}
 
-## A character's T binding is separate from the item-specific starter map.
-func skill_for(player_id: int) -> String:
-	return roster.find(player_id).get("skill_id", "throw")
+## Both bindings belong to the character, independent of the weapon starter.
+func skill_for(player_id: int, secondary: bool = false) -> String:
+	var player := roster.find(player_id)
+	return player.get("skill_f_id", Skills.DEFAULT_F) if secondary else player.get("skill_id", "throw")
 
-func choose_skill(player_id: int, id: String) -> Dictionary:
+func choose_skill(player_id: int, id: String, secondary: bool = false) -> Dictionary:
 	if lent or not is_in_town(player_id) or not roster.is_alive(player_id) or roster.health_of(player_id) <= 0:
 		return _refuse("Choose a skill on your living character in town.")
 	if not Skills.lectern_ids.has(id):
 		return _refuse("That skill is not offered at the lectern.")
-	var previous := skill_for(player_id)
+	var previous := skill_for(player_id, secondary)
 	if id != previous:
 		var player := roster.find(player_id)
-		player.skill_id = id
+		var key := "skill_f_id" if secondary else "skill_id"
+		player[key] = id
 		if not save_state():
-			player.skill_id = previous
+			player[key] = previous
 			return _refuse("Could not save your skill. Your previous choice is still equipped.")
 		armed.emit([player_id])
 		changed.emit()
-	return {"ok":true, "skill_id":id, "message":"Equipped on T: %s." % Skills.title(id)}
+	return {"ok":true, "skill_id":id, "message":"Equipped on %s: %s." % ["G" if secondary else "F", Skills.title(id)]}
 
 func starter_choices(player_id: int, main_id: String) -> Dictionary:
 	var picks := roster.starter_picks_of(player_id)

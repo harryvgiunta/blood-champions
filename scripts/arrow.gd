@@ -33,6 +33,7 @@ var velocity := Vector3.ZERO
 var flying := true
 var age := 0.0
 var damage := 0.0
+var strike
 var element := Elements.PHYSICAL
 var source_id := -1
 var ability_id := ""
@@ -372,7 +373,9 @@ func _handle_hit(hit: Dictionary) -> void:
 		if authoritative_damage:
 			var base := _filtered(collider, hit.position)
 			var fire := EmberEdge.projectile_fire(shooter, collider, base)
+			if strike != null: fire *= strike.factor(collider)
 			collider.call("receive_training_hit", velocity, base + fire.y)
+			if strike != null: strike.landed(collider, base + fire.y, hit.position)
 			if fire.x > 0.0:
 				shooter.ember_edge.splash(shooter, collider, hit.position, fire.x, fire.y)
 			CombatReceipts.record_target_ping(source_id, hit.position)
@@ -388,7 +391,9 @@ func _handle_hit(hit: Dictionary) -> void:
 		return
 	if collider.has_method("receive_relic_hit"):
 		if authoritative_damage:
-			collider.call("receive_relic_hit", _filtered(collider, hit.position), source_id)
+			var amount := _filtered(collider, hit.position)
+			collider.call("receive_relic_hit", amount, source_id)
+			if strike != null: strike.landed(collider, amount, hit.position)
 			CombatReceipts.record_target_ping(source_id, hit.position, collider.get("alive") == false)
 		flying = false
 		visible = false
@@ -612,6 +617,7 @@ func _pass_body(hit: Dictionary) -> void:
 func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> bool:
 	var amount := _filtered(target, at) * Elements.multiplier(target, element, shooter)
 	var fire := EmberEdge.projectile_fire(shooter, target, amount)
+	if strike != null: fire *= strike.factor(target)
 	amount += fire.y
 	var before: Variant = target.get("health")
 	Shield.damage_ranged(target, amount, source_id, headshot, velocity)
@@ -620,6 +626,7 @@ func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> bool:
 	var paid := amount if before == null else float(before) - float(target.get("health"))
 	if paid <= 0.0:
 		return false
+	if strike != null: strike.landed(target, paid, at)
 	BloodFx.impact(self, at, velocity, paid, headshot)
 	CombatReceipts.enrich_contact(target, at, velocity, "", "right", false, false, true, source_id)
 	EmberEdge.projectile_hit(shooter, target, at, paid, amount, fire, on_hit, crit, proc_coeff)
@@ -642,10 +649,11 @@ func _pay_shooter() -> void:
 
 ## The wound's own price: the shooter's range rows are asked here, at the point
 ## the shaft is about to open, and nowhere else.
-func _filtered(_target, at: Vector3) -> float:
-	if not damage_filter.is_valid():
-		return damage
-	return maxf(0.0, damage * maxf(0.0, float(damage_filter.call(at))))
+func _filtered(target, at: Vector3) -> float:
+	var amount := damage
+	if strike != null: amount *= strike.factor(target)
+	if damage_filter.is_valid(): amount *= maxf(0.0, float(damage_filter.call(at)))
+	return maxf(0.0, amount)
 
 
 ## A body the shooter's frame put under this swept shaft, resolved nearest-first

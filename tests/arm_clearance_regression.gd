@@ -83,7 +83,7 @@ func check_carry_clearance() -> void:
 			rig.set_weapon("sword")
 			rig.set_sword(int(entry[1]))
 		rig.set_blocking(false)
-		rig.set_cover(false, Vector3.ZERO, 0.0, false, Vector3.ZERO)
+		rig.set_crouch(0.0)
 		for index in 20:
 			rig.set_locomotion(Vector3(0, 0, -6.5), true)
 			rig.advance_animation(0.025)
@@ -189,9 +189,9 @@ func run() -> void:
 		rig.set_weapon("sword")
 		rig.set_sword(0)
 		rig.set_blocking(true,Vector3(0,0,-1))
-		rig.set_cover(false,Vector3.ZERO,0.6,false,Vector3.ZERO)
+		rig.set_crouch(0.6)
 		advance(0.4,"Crouched sword guard")
-		rig.set_cover(false,Vector3.ZERO,0.0,false,Vector3.ZERO)
+		rig.set_crouch(0.0)
 		rig.set_blocking(false)
 		advance(0.3,"Crouched guard exit")
 	if failures==0:

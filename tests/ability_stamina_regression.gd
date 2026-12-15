@@ -180,7 +180,7 @@ func ember_prices() -> void:
 	equip("staff_fire")
 	player.unbind()
 	body.skill_id = "ember_edge"
-	body.combat.skill_requested.connect(func(point: Vector3): SkillRunner.launch(world, body, point), CONNECT_ONE_SHOT)
+	body.combat.skill_requested.connect(func(point: Vector3, secondary: bool): SkillRunner.launch(world, body, point, secondary), CONNECT_ONE_SHOT)
 	var price := float(Body.Combat.TWO_HAND_STAMINA)
 	body.stamina = price - 0.001
 	check(not body.combat.begin_throw() and body.ember_edge.left == 0.0, "Ember needs the weapon attack price")

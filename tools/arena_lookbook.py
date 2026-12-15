@@ -1,4 +1,4 @@
-"""Render all twenty stages and the Blood Pit through the shipped game.
+"""Render all thirty stages and the Blood Pit through the shipped game.
 
 python tools/arena_lookbook.py
 Requires an imported project, Pillow and a real display. Each take has a new
@@ -57,10 +57,10 @@ def main():
             errors = [line for line in text.splitlines() if 'ERROR:' in line]
             raise SystemExit(f'Lookbook failed. {log}\n' + ('\n'.join(errors[:12]) or text[-1500:]))
     rows = [json.loads(line.removeprefix('ARENA_PLATE ')) for line in text.splitlines() if line.startswith('ARENA_PLATE ')]
-    if [r['level'] for r in rows[:-1]] != list(range(1, 21)) or rows[-1]['biome'] != 'arena':
+    if [r['level'] for r in rows[:-1]] != list(range(1, 31)) or rows[-1]['biome'] != 'arena':
         raise SystemExit('Incomplete level tour')
     (out / 'manifest.json').write_text(json.dumps(rows, indent=2), encoding='utf-8')
-    for biome in ('wilderness', 'caves', 'arena'):
+    for biome in ('wilderness', 'caves', 'sanctuary', 'arena'):
         entries = [r for r in rows if r['biome'] == biome]
         shapes = sorted({r['shape'] for r in entries})
         sheet(out, biome + '_play', [r['name'] + '_play' for r in entries])

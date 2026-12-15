@@ -233,7 +233,7 @@ func run() -> void:
 	var held_fraction: float = rig.draw_amount
 	rig.set_bow(0)
 	rig.set_armor(2)
-	check(rig.phase == "DRAWING" and is_equal_approx(rig.draw_amount,held_fraction), "Cover-intent cancellation does not change ordinary mid-draw equipment behavior")
+	check(rig.phase == "DRAWING" and is_equal_approx(rig.draw_amount,held_fraction), "Changing equipment preserves a partial draw")
 	combat.stop()
 	combat.release_draw()
 	check(charges.size() == before + 1, "Cancel does not fire a charged shot")

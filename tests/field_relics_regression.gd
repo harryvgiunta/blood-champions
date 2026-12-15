@@ -474,10 +474,10 @@ func well_chances() -> void:
 
 ## Use every real market layout with Rich Ground capped by the preceding test.
 func market_fountains() -> void:
-	for level in [3, 6, 9, 13, 16, 19]:
+	for level in [3, 6, 9, 13, 16, 19, 23, 26, 29]:
 		check(director.admin_goto_level(level).ok, "reach trading floor %d" % level)
 		for frame in 5: await physics_frame
-		if level in [9, 19]:
+		if level in [9, 19, 29]:
 			check(ledger._live.is_empty(), "full shop %d has no market fountains" % level)
 			continue
 		var fonts := ledger._live.values()

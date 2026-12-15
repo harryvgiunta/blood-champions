@@ -14,6 +14,7 @@ extends Node
 ## the wire and must never spawn a second arrow for the same beat.
 
 const AbilityRules = preload("res://scripts/ability_rules.gd")
+const Boys = preload("res://scripts/skills/the_boys.gd")
 const Elements = preload("res://scripts/elements.gd")
 const AbilityFx = preload("res://scripts/ability_fx.gd")
 const AbilitySignatures = preload("res://scripts/ability_signatures.gd")
@@ -318,6 +319,7 @@ func _fire_arrows(actor, runner, definition: Dictionary, cue: String, index: int
 			arrow_damage *= 0.25
 		var arrow := Arrow.new()
 		arrow.ability_id = str(definition.id)
+		arrow.strike = runner.strike
 		arrow.element = definition.element
 		arrow.ability_index = pattern_index
 		arrow.source_id = int(actor.slot)
@@ -388,6 +390,7 @@ func _launch_spell(actor, runner, definition: Dictionary, damage: float) -> void
 		bounces = int(plan.get("bounces", 0))
 	var spell := SpellProjectile.new()
 	spell.performance_id = str(definition.id)
+	spell.strike = runner.strike
 	spell.element = definition.element
 	spell.on_hit = projectile_hook(actor, spell.element)
 	spell.kind = str(effect.get("projectile", "fireball"))
@@ -420,7 +423,7 @@ func _on_spell_detonated(centre: Vector3, _direction: Vector3, spell, combat_ref
 	if spell.blast_radius <= 0.0:
 		return
 	combat_ref.ability_blast(centre, spell.blast_radius, spell.damage,
-		float(spell.get_meta("stagger", 0.0)), spell._victims, spell.element)
+		float(spell.get_meta("stagger", 0.0)), spell._victims, spell.element, spell.strike)
 
 
 ## Fire Ray: a held beam rather than a shot. The node re-reads the staff head and
@@ -449,6 +452,7 @@ func _open_beam(actor, runner, definition: Dictionary, damage: float) -> void:
 	ray.name = "FireRay"
 	add_child(ray)
 	ray.ability_id = str(definition.id)
+	ray.strike = runner.strike
 	ray.set_hold_source(func() -> bool: return is_instance_valid(runner) and runner.active and _can_act(actor))
 	ray.launch(actor, body_combat, rig, dps * runner.playback_rate, life,
 		float(effect.get("tick_seconds", 0.2)) / runner.playback_rate,
@@ -541,7 +545,8 @@ func _send_sign(actor, definition: Dictionary, cue: String, index: int,
 		if actor.has_meta(&"admin_practice"):
 			event["practice_epoch"] = director.practice.run_seed
 	else:
-		event["player_id"] = _controller.player_of(actor)
+		event["player_id"] = _controller.player_of(actor.get_parent().caster if actor.is_boy else actor)
+		if actor.is_boy: event["boy"] = Boys.tag(actor)
 		if int(event.player_id) <= 0:
 			return
 	if contact:
@@ -655,6 +660,7 @@ func apply_sign(event: Dictionary) -> void:
 		actor = parent.get_node_or_null(NodePath(str(event.clone)))
 	elif is_instance_valid(_controller):
 		actor = _controller.body_of(int(event.player_id))
+		if event.has("boy"): actor = Boys.mirror(actor, event.boy)
 	var rig: Node3D = actor.rig if is_instance_valid(actor) else null
 	var id := str(event.id)
 	var cue := str(event.cue)
@@ -759,7 +765,8 @@ func _staff_header(actor, id: String, travelling: bool = false, clone: bool = fa
 	if _staff_director() == null or not is_instance_valid(_controller):
 		return {}
 	# Hostile clone keys cannot collide with positive player record IDs.
-	var caster := -1 - int(actor.clone_id) if clone else int(_controller.player_of(actor))
+	var boy: bool = not clone and actor.is_boy
+	var caster := -1 - int(actor.clone_id) if clone else int(_controller.player_of(actor.get_parent().caster if boy else actor))
 	if not clone and caster <= 0:
 		return {}
 	var seq := -int(actor.ability.activation_serial)
@@ -767,6 +774,7 @@ func _staff_header(actor, id: String, travelling: bool = false, clone: bool = fa
 		_next_staff_object += 1
 		seq = _next_staff_object
 	var header := {"t": "staff_fx", "player_id": caster, "seq": seq, "id": id, "hostile": clone}
+	if boy: header["boy"] = Boys.tag(actor)
 	if clone:
 		header["clone"] = str(actor.name)
 		if actor.has_meta(&"admin_practice"):
@@ -829,6 +837,7 @@ func apply_staff_fx(event: Dictionary) -> void:
 				actor = parent.get_node_or_null(NodePath(str(event.clone)))
 			elif is_instance_valid(_controller):
 				actor = _controller.body_of(int(event.player_id))
+				if event.has("boy"): actor = Boys.mirror(actor, event.boy)
 			if not is_instance_valid(actor) or not is_instance_valid(actor.rig):
 				return
 			match str(event.beat):
@@ -912,7 +921,7 @@ func _backstab(actor, runner, cue: String, index: int, damage: float) -> void:
 		if is_instance_valid(resolved) and resolved is Node3D:
 			target = resolved
 	if cue == "blink":
-		if target == null:
+		if target == null or actor.skill_effects.root_left > 0.0:
 			return
 		var spot: Dictionary = BackstabAbility.behind_spot(_space(), target)
 		if not bool(spot.get("ok", false)):
@@ -939,10 +948,15 @@ func _backstab(actor, runner, cue: String, index: int, damage: float) -> void:
 		damage *= Elements.multiplier(target, element, actor)
 		var event := AbilityRules.Traits.Hit.MELEE
 		var bonus: float = actor.melee_contact_bonus("right", event) if damage > 0.0 else 0.0
+		if runner.strike != null:
+			var factor: float = runner.strike.factor(target)
+			damage *= factor
+			bonus *= factor
 		var fire := bonus * Elements.multiplier(target, Elements.FIRE, actor) if bonus > 0.0 else 0.0
 		var at: Vector3 = target.get_aim_position() if target.has_method("get_aim_position") else target.global_position
 		var paid := BackstabAbility.strike(actor, target, damage + fire, int(actor.slot))
 		if paid > 0.0:
+			if runner.strike != null: runner.strike.landed(target, paid, at)
 			actor.note_attack_landed(target, "right", paid, false, event, at, bonus, element, fire / (damage + fire))
 	if actor.has_meta("backstab_target"):
 		actor.remove_meta("backstab_target")
@@ -1027,7 +1041,7 @@ func _melee(actor, runner, definition: Dictionary, cue: String, index: int,
 	var event := AbilitySignatures.contact_event(id, index)
 	var contact := Callable() if event.is_empty() else _on_melee_contact.bind(actor, id, event, index)
 	runner.combat.ability_strike_cleave(radius, arc, strike_damage,
-		float(effect.get("stagger", 0.0)), ring, require_sight, victims, extra, contact, runner.direction, definition.element)
+		float(effect.get("stagger", 0.0)), ring, require_sight, victims, extra, contact, runner.direction, definition.element, runner.strike)
 
 func _on_melee_contact(at: Vector3, normal: Vector3, actor, id: String, cue: String, index: int) -> void:
 	if cue == "boss_contact":
@@ -1071,7 +1085,7 @@ func _melee_wave(actor, runner, definition: Dictionary, cue: String, index: int,
 			* run.engine.melee_damage_multiplier()
 		extra = run.ability_cleave(family)
 	runner.combat.ability_strike(radius, arc, strike_damage,
-		float(effect.get("stagger", 0.0)), false, true, {}, per_wave + extra, 0, Callable(), runner.direction, definition.element)
+		float(effect.get("stagger", 0.0)), false, true, {}, per_wave + extra, 0, Callable(), runner.direction, definition.element, runner.strike)
 
 
 ## Bind at release: a projectile may land during another spell or after a

@@ -8,7 +8,7 @@ extends RefCounted
 ##     a forward cone, capped by the profile's range, and blocked by terrain,
 ##     props and tree trunks. A mob's back is blind, so a ranger can walk up
 ##     behind it and strike unseen.
-##   - Losing the line of sight never drops aggression. The mob keeps hunting
+##   - Ordinary cover never drops aggression. The mob keeps hunting
 ##     the last place it saw its quarry for `MEMORY_SECONDS` (15 s, the
 ##     required floor) and only then walks home.
 ##   - A landed blow is not a sighting: `notice()` starts an enraged pursuit
@@ -72,6 +72,12 @@ func _init() -> void:
 	_query.collision_mask = SIGHT_MASK
 
 
+## Ambush breaks pursuit, including orders and alarms. This is a perception
+## rule, not immunity: keep hidden bodies in collision and area-effect rosters.
+static func can_target(candidate) -> bool:
+	return is_instance_valid(candidate) and not (candidate.has_method(&"ambushing") and candidate.ambushing())
+
+
 func aggressive() -> bool:
 	return memory > 0.0 or hunt > 0.0
 
@@ -128,7 +134,7 @@ func step(owner: Node3D, candidates: Array, delta: float, sight_range: float,
 			woke = true
 			alert_pack(owner, best, best.global_position)
 		return true
-	if not is_instance_valid(target) or not _accepted(target, accept):
+	if not can_target(target) or not _accepted(target, accept):
 		clear()
 		return false
 	return aggressive()
@@ -138,6 +144,8 @@ func step(owner: Node3D, candidates: Array, delta: float, sight_range: float,
 ## behind a tree, out of the cone or across the valley: being hit is not
 ## something you can miss, and it does not expire while the ranger is unseen.
 func notice(attacker: Node3D, at: Vector3) -> void:
+	if attacker != null and not can_target(attacker):
+		return
 	if attacker is CharacterBody3D:
 		target = attacker
 		last_seen = attacker.global_position
@@ -157,7 +165,7 @@ func age(delta: float) -> void:
 	# No sight query ran this tick, so this body saw nothing: it hunts the place
 	# it last believed in rather than a live body behind a hill.
 	seen = false
-	if memory <= 0.0 and hunt <= 0.0:
+	if (memory <= 0.0 and hunt <= 0.0) or (target != null and not can_target(target)):
 		clear()
 
 
@@ -165,6 +173,8 @@ func age(delta: float) -> void:
 ## with the same memory clock as a sighting - not the enraged pursuit a landed
 ## blow starts, because nothing hit this mob.
 func hear(attacker: Node3D, at: Vector3) -> void:
+	if attacker != null and not can_target(attacker):
+		return
 	if attacker is CharacterBody3D:
 		target = attacker
 	last_seen = at if at.is_finite() else last_seen
@@ -184,7 +194,7 @@ func clear() -> void:
 ## Cone, range and line of sight, in that order: the cheap rejections first.
 func can_see(owner: Node3D, candidate: Node3D, sight_range: float,
 		eye_height: float) -> bool:
-	if not is_instance_valid(owner) or not is_instance_valid(candidate):
+	if not is_instance_valid(owner) or not can_target(candidate):
 		return false
 	var offset := candidate.global_position - owner.global_position
 	offset.y = 0.0

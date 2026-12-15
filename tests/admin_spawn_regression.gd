@@ -71,6 +71,13 @@ func town() -> void:
 	if answer.ok:
 		var mob = d.practice._replicas[answer.names[0]]
 		check(mob.global_position.distance_to(feet) <= 10.4 and mob.hunting() and not d.run_active, "A town actor hunts on the actual square")
+		actor.skill_effects.activate(actor, "ambush")
+		for frame in 10: await physics_frame
+		check(d.practice.rites_open() and not mob.hunting() and mob._target == null,
+			"The trainer loses a hidden player without dismissing the training field")
+		actor.skill_effects.reveal(actor)
+		d.practice.step(0.76) # Cross the practice retarget poll before the first elite rite.
+		check(mob.hunting() and mob._target == actor, "Practice reacquires the player on reveal")
 		await check_contact(mob)
 		var crew: Dictionary = d.practice.elite_rites._members[mob]
 		check(crew.faction == "watchers" and crew.ids.size() == 3, "Town elite has its normal three learned rites")

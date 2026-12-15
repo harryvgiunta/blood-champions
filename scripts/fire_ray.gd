@@ -24,6 +24,7 @@ var rig
 var ability_id := "fire_ray"
 ## Damage a body inside the beam loses each second. The tick pays its share.
 var damage_per_second := 0.0
+var strike
 ## The whole cast, in seconds; `tick_seconds` is the cadence the damage is paid on.
 var seconds := 1.2
 var tick_seconds := 0.2
@@ -194,7 +195,7 @@ func _physics_process(delta: float) -> void:
 		elif combat != null and is_instance_valid(combat) \
 				and combat.has_method("ability_beam"):
 			combat.ability_beam(beam_origin, beam_direction, beam_length,
-				radius, damage_per_second * step, stagger)
+				radius, damage_per_second * step, stagger, strike)
 	if is_zero_approx(_left):
 		_stop(false)
 

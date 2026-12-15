@@ -90,24 +90,28 @@ func approach_and_rest(body: Actor) -> void:
 	check(peak_out > 0.2 and peak_out <= 3.201 and gap > 0.45 and gap < 0.49 and flat(body.velocity).length() < 0.001,
 		"After release the pair separates gently and stays at rest (peak=%f gap=%f)" % [peak_out, gap])
 
-func wall_and_cover() -> void:
+func wall_and_dive() -> void:
 	settle(host, Vector3(5.2, 0, 0))
-	check(host.cover.try_enter(Vector3.RIGHT), "The capsule takes the real wall as cover")
 	for i in 20:
-		tick(host, Vector2.ZERO, false, [host])
-	var anchor := host.position
-	neighbour.position = anchor + Vector3.BACK * 0.08
+		tick(host, Vector2.RIGHT, false, [host])
+	check(host.is_on_wall() and not host.crouch.crouched, "A wall stops travel without changing stance")
+	var contact := host.position
 	for i in 20:
-		tick(host, Vector2.ZERO, false, [host, neighbour])
-	check(host.cover.active and host.position.distance_to(anchor) < 0.005, "Pack pressure cannot slide a tucked body off its cover anchor")
+		tick(host, Vector2.LEFT, false, [host])
+	check(host.position.x < contact.x - 1.0, "Reversing direction walks straight away from the wall")
+	neighbour.position = host.position + Vector3.BACK * 0.08
 	host.update_input(Vector2.UP, false)
 	host.press_jump(true)
 	tick(host, Vector2.ZERO, false, [host, neighbour])
-	check(host.roll.active and not host.cover.active, "A grounded dive can leave the anchor")
+	check(host.roll.active, "A grounded dive starts beside a neighbour")
 	check(flat(host.velocity).distance_to(flat(host.roll.velocity())) < 0.001, "A near neighbour cannot steer a dive")
-	for i in 60:
+	# The dive now starts a full stride farther from the wall. Give walking
+	# its own interval rather than counting the roll's committed travel as walking.
+	for i in ceili(host.roll.DURATION / DT):
 		tick(host, Vector2.RIGHT, false, [host])
-	check(host.is_on_wall() and host.position.x < 5.65, "A free sprint or walk cannot take the capsule through the wall")
+	for i in 30:
+		tick(host, Vector2.RIGHT, false, [host])
+	check(host.is_on_wall() and host.position.x < 5.65, "Walking after a dive cannot take the capsule through the wall")
 
 func replay_pressure() -> void:
 	# Same course in translated lanes, as if the owner were a half-metre out
@@ -145,7 +149,7 @@ func run() -> void:
 	rotated_courses()
 	approach_and_rest(host)
 	approach_and_rest(guest)
-	wall_and_cover()
+	wall_and_dive()
 	replay_pressure()
 	world.free()
 	print("WARBAND_TRACTION_REGRESSION failures=%d" % failures)

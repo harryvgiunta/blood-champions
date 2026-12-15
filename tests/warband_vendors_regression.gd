@@ -1,6 +1,6 @@
 extends SceneTree
 ## The three market keepers: each counter is a real service with its own seat in
-## `PlayerState.VENDORS`, `G` at the counter opens that keeper's board, and the
+## `PlayerState.VENDORS`, `R` at the counter opens that keeper's board, and the
 ## counter sells medicine into shared stock but cannot issue field equipment.
 
 const State = preload("res://scripts/player_state.gd")
@@ -95,7 +95,7 @@ func run() -> void:
 		points[service] = point
 
 		var opened: String = game.interact_at(1, point)
-		check(opened == service, "G at %s names it (got '%s')" % [service, opened])
+		check(opened == service, "R at %s names it (got '%s')" % [service, opened])
 		check(game.vendor_menu.is_open(), "%s opens a stall" % service)
 		check(game.panels_open(), "an open stall counts as an open panel")
 		check(game.vendor_menu.vendor_index() == seat,
@@ -119,7 +119,7 @@ func run() -> void:
 	check(game.service_at(game.quartermaster_desk.global_position) == "quartermaster",
 		"the quartermaster desk still resolves to the quartermaster")
 	check(game.interact_at(1, game.quartermaster_desk.global_position) == "quartermaster",
-		"G at the quartermaster desk still opens the old keeper")
+		"R at the quartermaster desk still opens the old keeper")
 	check(game.quartermaster.is_open(), "the quartermaster menu still opens")
 	game.quartermaster.close()
 

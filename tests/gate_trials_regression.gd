@@ -36,7 +36,7 @@ func play() -> void:
 	check(run.start_run().ok, "the party can enter the wood")
 	hero = game.controller.active_body()
 	await physics_frame
-	for biome in ["wilderness", "caves", "arena"]:
+	for biome in ["wilderness", "caves", "sanctuary", "arena"]:
 		check_pool(biome)
 	check_floor_effects()
 	check_return()
@@ -54,7 +54,7 @@ func check_pool(biome: String) -> void:
 	var dice := RandomNumberGenerator.new()
 	dice.seed = 912431
 	var seen := {}
-	var level := 13 if biome == "caves" else 3
+	var level := 22 if biome == "sanctuary" else 12 if biome == "caves" else 2
 	for _sample in 512:
 		var price := Trials.roll(dice, biome)
 		seen[price.id] = price

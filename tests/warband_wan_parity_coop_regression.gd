@@ -838,13 +838,13 @@ func _guest_s1_prediction(data: Dictionary) -> void:
 
 	# 4. Frame-0 Weapon Throw & duplicate-free reconciliation
 	await _wait_until(func(): return actor.combat.can_throw(), 2.0)
-	_push_key(KEY_T, true)
+	_push_key(KEY_F, true)
 	var throw_predicted := false
 	for child in world.get_children():
 		if child is ThrownScript and bool(child.predicted_cosmetic) and int(child.shot_seq) > 0:
 			throw_predicted = true
 			break
-	_push_key(KEY_T, false)
+	_push_key(KEY_F, false)
 	# Watch across 1.5 RTT (~0.35s) for any duplicate live thrown blades.
 	var max_live_throws := _count_live_throws()
 	for _i in 22:

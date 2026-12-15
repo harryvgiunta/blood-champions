@@ -558,7 +558,7 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 	check(guest_up, "five seconds of the host's hands stands the guest up")
 	if not guest_up or not is_instance_valid(host_body):
 		return
-	# And the other way round: the guest's own G on the host's body.
+	# And the other way round: the guest's own R on the host's body.
 	host_body.enter_downed(2)
 	check(bool(host_body.get("downed")), "the host's body goes down on the square")
 	report.probe.rpc_id(guest_peer, "revive_interrupt")
@@ -566,7 +566,7 @@ func _play_with_guest(guest_peer: int, host_roster: Array[int]) -> void:
 	combat_actor.take_damage(2.0, host_body.slot, false, false)
 	var interrupted := await _wait_until(func(): return reports.has("revive_interrupt"), 2.0)
 	check(in_progress and interrupted and reports.revive_interrupt.accepted and reports.revive_interrupt.ended
-		and host_body.downed, "Host damage interrupts the guest's displayed channel without releasing G")
+		and host_body.downed, "Host damage interrupts the guest's displayed channel without releasing R")
 	report.probe.rpc_id(guest_peer, "revive")
 	var host_up := await _wait_until(func(): return is_instance_valid(host_body) and not host_body.downed, 10.0)
 	check(host_up, "and the guest's own press stands the host back up")
@@ -1103,7 +1103,7 @@ func _aim_chest_reward(tag: String, serial: int, turn: int) -> void:
 		var actor = world.controller.active_body()
 		var locator: Control = world.roguelite_hud.find_child("ChestLocator", true, false)
 		RewardAim.PointerGate.preview_aim = true # the ENet child never takes the host desktop's pointer
-		RewardAim.key(world, KEY_G)
+		RewardAim.key(world, KEY_R)
 		var hud = world.roguelite_hud
 		var offers: Array = run.offers_of(Props.payload_of(chest), peer)
 		var index := offers.size() - 1
@@ -1138,7 +1138,7 @@ func _aim_chest_reward(tag: String, serial: int, turn: int) -> void:
 				for exhibit in hud._draft.exhibits:
 					check(not exhibit.detail.is_visible_in_tree(), "no stale detail on a pending guest")
 				# A second complete confirm reaches the pending state, not the host book.
-				RewardAim.key(world, KEY_G)
+				RewardAim.key(world, KEY_R)
 			if await _wait_until(func(): return run.prop_for_serial(serial) == null, 3.0):
 				if tag == "skill_chest":
 					var next_chest := _chest_for(peer, Mods.CHEST_DAMAGE)

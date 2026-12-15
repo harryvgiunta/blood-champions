@@ -51,6 +51,7 @@ func run() -> void:
 			if mob is Clone:
 				await check_displaced_clone(mob, game.controller.active_body())
 				break
+		check_hollow(director)
 		director._close_run()
 	else:
 		check(false, "could not start the benchmark's solo run")
@@ -157,6 +158,48 @@ func check_displaced_clone(clone: Clone, hero: CharacterBody3D) -> void:
 		and -clone.velocity.x >= 0.9 * clone._pace(5.8),
 		"the lifted pit clone runs back on its own feet (travel %.2f, velocity %s)" % [progress, clone.velocity])
 	shelf.queue_free()
+
+
+## The first Cave budget can roll exactly four bats and a sac carrier.
+## Use the real roll, constructors and clock, without driving their attacks.
+func check_hollow(run: RunDirector) -> void:
+	check(run.admin_goto_level(11).ok, "enter the first Hollow chamber")
+	var dice := RandomNumberGenerator.new()
+	var rites := RandomNumberGenerator.new()
+	var expected: Array[Dictionary] = []
+	for sample in 256:
+		dice.seed = sample
+		rites.seed = sample ^ run.RITE_SALT
+		expected = run._roll_wave(11, "caves", run.wave_budget(), {}, dice, rites)
+		if expected.size() == 5 and expected.back().species == "ocular_spider":
+			run._rng.seed = sample
+			run._rite_rng.seed = sample ^ run.RITE_SALT
+			break
+	run._begin_level()
+	check(run._roster == expected and run._mobs.size() == 1 and run._queue == expected.slice(1),
+		"one of four bats arrives at entry, with the other three and spider still owed")
+	check(run._brood.total == 36 and not run._brood.beat_due(1.0) and run._brood.beat_due(0.5)
+		and not run._brood.beat_due(1.0), "slower initial and repeat nest beats preserve the full hatch")
+	var loot_state := run._rng.state
+	run._tick_spawn(4.9)
+	check(run._mobs.size() == 1, "no second bat during the opening warning window")
+	# No kills. Neither surviving specials nor a low frame budget may stop
+	# the next due arrival. Even a long frame releases just one reinforcement.
+	run._earned_cap = 1
+	for delta in [0.2, 2.5, 20.0, 2.5]:
+		var before := run._mobs.size()
+		run._tick_spawn(delta)
+		check(run._mobs.size() == before + 1 and run._mob_specs[run._mobs.back().get_instance_id()] == expected[before],
+			"one timed arrival in rolled order without waiting for a kill")
+	check(run.live_mobs().size() == 5 and run._rng.state == loot_state and run._queue.is_empty()
+		and run._spawn_done == expected.size(), "all four bats and the spider can overlap without affecting loot")
+	print("HOLLOW_ARRIVALS total=", run._spawn_done, " alive=", run.live_mobs().size(), " brood=", run._brood.total)
+	check(run.admin_goto_level(18).ok, "enter a later Hollow chamber")
+	var opening := run.live_mobs().size()
+	check(opening <= 3 and opening + run._queue.size() == run._roster.size(), "small opening without a smaller roster")
+	var pending := run._queue.size()
+	var cleared := run.admin_kill_all()
+	check(cleared.ok and cleared.queued >= pending and run._queue.is_empty(), "clearing a room retires its unspent reinforcements")
 
 
 func visible_mesh(holder: Node3D, require_skin: bool) -> bool:

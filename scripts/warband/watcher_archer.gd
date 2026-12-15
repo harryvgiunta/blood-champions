@@ -176,7 +176,7 @@ func set_anchor(point: Vector3) -> void:
 ## Spring the ambush on `target`: the scene calls this on the whole group on the
 ## same frame. Idempotent, and refused by a dead body.
 func begin_ambush(target: Node3D) -> void:
-	if ambush_awake or not alive or not is_instance_valid(target):
+	if ambush_awake or not alive or not MobSenses.can_target(target):
 		return
 	ambush_awake = true
 	_retreat = 0.0
@@ -228,6 +228,8 @@ func fire_targets() -> Array:
 ## A neighbour's cry inside earshot is a sighting too: an archer that answers one
 ## is no longer pretending to be a bush.
 func hear_alert(attacker: Node3D, at: Vector3) -> void:
+	if not MobSenses.can_target(attacker):
+		return
 	ambush_awake = true
 	super(attacker, at)
 

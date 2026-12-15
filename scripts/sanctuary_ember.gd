@@ -6,6 +6,7 @@ signal finished
 const Fx := preload("res://scripts/vfx/mesh_vfx.gd")
 const Sfx := preload("res://scripts/audio/sfx.gd")
 const Fire := preload("res://scripts/warband/demon_fire.gd")
+const MobSenses := preload("res://scripts/mob_senses.gd")
 const ID := "sanctuary_ember"
 const RISE := 0.6
 const LIFT := 3.25
@@ -93,7 +94,7 @@ func _physics_process(delta: float) -> void:
 		finish()
 		return
 	var before := global_position
-	if elapsed >= RISE and is_instance_valid(quarry) and caster._is_hostile(quarry):
+	if elapsed >= RISE and MobSenses.can_target(quarry) and caster._is_hostile(quarry):
 		var offset := quarry.global_position - before
 		if offset.x * offset.x + offset.z * offset.z > 0.01:
 			heading = rotate_toward(heading, atan2(-offset.x, -offset.z), TURN * delta)

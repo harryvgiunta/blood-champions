@@ -35,7 +35,9 @@ func setup(biome_id: String, colour: Color, reward: String, kind: String) -> voi
 	biome = biome_id
 	glow = colour
 	var instance: Node = SCENE.instantiate()
-	var wanted := str(VARIANTS.get(biome, VARIANTS["wilderness"]))
+	# Both infernal destinations use the horned arch and its matching seal.
+	var frame := "caves" if biome == "sanctuary" else biome
+	var wanted := str(VARIANTS[frame])
 	var chosen: Node3D = null
 	for child in instance.get_children():
 		if str(child.name) == wanted:
@@ -70,7 +72,7 @@ func setup(biome_id: String, colour: Color, reward: String, kind: String) -> voi
 	mouth.position = CENTRE
 	mouth.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mouth)
-	var route := kind if kind in ["market", "shop", "boss"] else biome
+	var route := kind if kind in ["market", "shop", "boss"] else frame
 	Seal.new().mount(self, "Reward", reward, CENTRE + Vector3.UP * 0.11, 1.19, glow)
 	Seal.new().mount(self, "Route", route, CENTRE - Vector3.UP * 0.95, 0.48, glow)
 	_light = OmniLight3D.new()

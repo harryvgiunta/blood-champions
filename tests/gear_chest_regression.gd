@@ -173,7 +173,7 @@ func _chest(tier: String, chosen_index: int) -> void:
 	var pack: Dictionary = game.warband.pack_of(player.player_id).counts().duplicate()
 	var worn: Dictionary = player.armor.duplicate(true)
 	var props_before: int = director._props.size()
-	Aim.key(game, KEY_G)
+	Aim.key(game, KEY_R)
 	check(director.prop_for_serial(serial) == null and not director._owed_chests.has(serial), "one confirmed choice spends and releases its chest")
 	check(_total_gear() == total + 1 and director._props.size() == props_before - 1, "one grant only, with no random bonus or Faulty Chests leftovers")
 	check(player.packed_armor == packed and game.warband.pack_of(player.player_id).counts() == pack,

@@ -46,7 +46,8 @@ static func exercise(t) -> void:
 	await t.physics_frame
 	var aim: Vector3 = victim.get_aim_position()
 	for id: String in Rules.IDS:
-		if id in ["throw", "ember_edge"]: continue # Covered separately, including real contacts.
+		# These have separate release, state, movement or projectile checks below.
+		if id in ["throw", "ember_edge", "the_boys", "ambush", "fly", "avatar", "big_arrow", "pyromancer", "grapple_hook"]: continue
 		_ready_cast(t, id)
 		if id in ["raise_dead", "corpse_explosion"]: spirit.add_to_group(&"skill_corpses")
 		var before: float = victim.health
@@ -80,7 +81,7 @@ static func exercise(t) -> void:
 					id + " pays Burn on a surviving target")
 		_clear(casts)
 
-	# A weapon starter and T remain independent even while holding a staff cast.
+	# A weapon starter and F remain independent even while holding a staff cast.
 	t.equip("staff_fire")
 	_ready_cast(t, "fan_of_knives", {"level_up_skill": 1, "heavy_throw": 1, "quick_throw": 1,
 		"double_throw": 10, "cold_throw": 1, "fire_throw": 1, "nature_throw": 1, "efficient_skill": 1})
@@ -142,7 +143,7 @@ static func exercise(t) -> void:
 	_ready_cast(t, "meteor", {"heavy_throw": 1, "efficient_skill": 1})
 	t.body.stamina = 3.99
 	t.check(not t.body.combat.begin_throw() and t.body.combat.throw_cooldown == 0.0,
-		"an unaffordable T cannot begin a cast or start its cooldown")
+		"an unaffordable F cannot begin a cast or start its cooldown")
 	t.body.stamina = 4.0
 	t.check(t.controls.apply_action(t.player_id, "throw", aim), "bow accepts Meteor at its discounted price")
 	t.near(t.body.stamina, 0.0, "Meteor costs eight less than a bow shot")
@@ -180,6 +181,10 @@ static func exercise(t) -> void:
 		t.near(t.world.projectiles[0].damage, t.body.rig.melee_damage("right") * 2.6, "Level Up Skill increases Throw's direct and splash base")
 	t.clear_arrows()
 	t.director.elements.clear()
+	preload("res://tests/skill_effects_checks.gd").exercise(t, victim)
+	await preload("res://tests/the_boys_checks.gd").exercise(t)
+	await preload("res://tests/pyromancer_checks.gd").exercise(t)
+	await preload("res://tests/arrow_grapple_checks.gd").exercise(t)
 	t.director._mobs.clear()
 	t.director._mob_specs.clear()
 	for enemy in [victim, gap, far, spirit]: enemy.free()

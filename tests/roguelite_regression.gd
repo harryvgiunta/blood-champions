@@ -1239,12 +1239,12 @@ func _check_waves() -> void:
 	check(run.admin_give_weapon(player.peer_id, "hatchet_makeshift").ok, "equip the throwing hatchet in the field")
 	check(player.take_mod("melee_shockwave").ok, "the equipped hatchet accepts Crescent Wave")
 	var throw_before: int = game.projectiles.size()
-	var charged_before := int(player.throw_charges)
+	var charged_before := int(player.skill_charges.x)
 	var thrown_ok: bool = run.throw_weapon(body, body.global_position + Vector3.UP * 1.4,
 		Vector3.FORWARD, 26.0, 1.0, "sword", 5)
 	check(thrown_ok, "the director owns a run body's throw")
 	check(game.projectiles.size() == throw_before + 1, "a throwing blade leaves the hand")
-	check(player.throw_charges == charged_before - 1, "the throw spends one charge")
+	check(player.skill_charges.x == charged_before - 1, "the throw spends one charge")
 	var waves_before := _wave_count()
 	var swing: Dictionary = player.melee_swing(Vector3.FORWARD)
 	check(swing.has("crit"), "a swing answers its crit")
@@ -1431,7 +1431,7 @@ func _check_rewards() -> void:
 	# Above, exercise the authority directly: a client could ask despite
 	# being out of reach. The successful claim must come from the actual eye.
 	if await RewardAim.aim(game, 0):
-		RewardAim.key(game, KEY_G)
+		RewardAim.key(game, KEY_R)
 	check(run.prop_for_serial(chest_serial) == null, "confirming the aimed skill spends the chest")
 	check(player.ability_level(pick) == rank_before + 1 and player.ability_levels.has(pick),
 		"claiming the observed technique grants one rank to its owner")
@@ -1766,7 +1766,7 @@ func _check_unsigned_ledger() -> void:
 	var runner = run.player_of_peer(1)
 	var held := int(runner.engine.total_stacks())
 	body.global_position = stall.global_position + Vector3.BACK * 0.8
-	# Aim the playing eye across the real counter without moving the body. G is
+	# Aim the playing eye across the real counter without moving the body. R is
 	# still the stall menu, but only the ware the reticle inspects gets a price.
 	var eye := root.get_camera_3d()
 	var previous := eye.global_transform
@@ -1786,7 +1786,7 @@ func _check_unsigned_ledger() -> void:
 	check(not a.is_visible_in_tree() and not b.is_visible_in_tree(), "looking off the wares clears the quote")
 	eye.global_transform = previous
 	var hud = game.roguelite_hud
-	check(run.interact(body) and hud._shop_open, "G opens a shop, not a purchase")
+	check(run.interact(body) and hud._shop_open, "R opens a shop, not a purchase")
 	var turn: Button = hud._overlay_body.get_node_or_null("TurnLedger")
 	check(is_instance_valid(turn), "the stall offers its optional second page")
 	if not is_instance_valid(turn):

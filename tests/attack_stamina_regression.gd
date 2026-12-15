@@ -163,7 +163,7 @@ func run() -> void:
 	world._wire_projectiles(body)
 	body.rig.melee_started.connect(func(hand: String): swings.append(hand))
 	body.combat.shot.connect(func(_at, direction, _speed, _charge): arrows.append(direction))
-	body.combat.thrown.connect(func(_at, _direction, _speed, _charge, _weapon, _index): throws += 1)
+	body.combat.thrown.connect(func(_at, _direction, _speed, _charge, _weapon, _index, _secondary): throws += 1)
 	world.child_entered_tree.connect(func(node):
 		if node is RigidBody3D or node.get_script() == preload("res://scripts/arrow.gd"):
 			node.set_physics_process(false))
@@ -190,7 +190,6 @@ func run() -> void:
 	held_exhaustion()
 	earned_repeats()
 	replica_and_ai()
-	await cover_release()
 	wearable_stamina()
 	wearable_power()
 	controls._end_attacks(body)
@@ -226,7 +225,7 @@ func wearable_stamina() -> void:
 	body.stamina = Stamina.MAX + 5.0
 	Body.SeatLoadout.restore_hands(body.rig, Body.SeatLoadout.pack_hands("sword_arming", "", -1))
 	near(body.rig.melee_damage("right"), 38.0 + 6.0, "hand refresh retains gear power once")
-	body._resolve_motion(0.5, 1, Vector3.ZERO)
+	body._resolve_motion(0.5, Vector3.ZERO)
 	near(body.stamina, Stamina.MAX + 5.0 + 0.5 * Stamina.REGEN_PER_SECOND * 1.10,
 		"live idle recovery uses fractional regen above the old cap")
 	body.rig.apply_loadout(State.build_loadout("sword_arming", "", {}))
@@ -234,7 +233,7 @@ func wearable_stamina() -> void:
 	near(body.stamina, Stamina.MAX, "removal immediately clamps the current pool")
 	near(body.rig.melee_damage("right"), 38.0, "plain dress removes power")
 	body.stamina = 10.0
-	body._resolve_motion(0.5, 2, Vector3.ZERO)
+	body._resolve_motion(0.5, Vector3.ZERO)
 	near(body.stamina, 10.0 + 0.5 * Stamina.REGEN_PER_SECOND, "plain dress restores normal recovery")
 
 func wearable_power() -> void:
@@ -380,12 +379,12 @@ func bows_and_throws() -> void:
 			if margin >= 0.0: body.combat.advance(5.0)
 			else: check(body.combat.can_throw(), "unpaid throw does not start cooldown")
 
-## Compare the real basic hit with a T tap, including both sorts of flat bonus,
+## Compare the real basic hit with an F tap, including both sorts of flat bonus,
 ## weapon-specific and conditional upgrades, crit rolls and the profile scale.
 func throw_arsenal() -> void:
 	world.roguelite = director
 	var key := InputEventKey.new()
-	key.keycode = KEY_T
+	key.keycode = KEY_F
 	for id in Weapons.all_ids():
 		equip(id, "sword_short" if id == "dagger_throwing" else "")
 		var rig = body.rig
@@ -417,7 +416,7 @@ func throw_arsenal() -> void:
 		var held: Node3D = rig.main_hand_prop()
 		key.pressed = true
 		controls._command(key)
-		check(rig.phase == "T_RELEASE" and throws == 1 and world.projectiles.size() == 1, id + " launches on T down")
+		check(rig.phase == "T_RELEASE" and throws == 1 and world.projectiles.size() == 1, id + " launches on F down")
 		key.pressed = false
 		controls._input(key)
 		check(throws == 1 and world.projectiles.size() == 1 and world.projectiles[0] is Thrown,
@@ -492,7 +491,7 @@ func throw_upgrades() -> void:
 				break
 		var before := body.stamina
 		check(controls.apply_action(player_id, "throw", {"aim": Vector3(0, 1, -15), "shot_seq": 40 + count}), "host accepts throw press")
-		check(world.projectiles.size() == count and player.throw_charges == 0, "one charge for %d simultaneous items" % count)
+		check(world.projectiles.size() == count and player.skill_charges.x == 0, "one charge for %d simultaneous items" % count)
 		near(body.stamina, before - 14.0, "one stamina cost per volley")
 		var cooldown: float = 5.0 * (1.0 + 0.20 * count - 0.10)
 		near(body.combat.throw_cooldown, cooldown, "each Heavy Skill adds 20% of base; Quick Skill subtracts 10%")
@@ -553,6 +552,7 @@ func throw_upgrades() -> void:
 	player.hit_hook().call(enemy, enemy.get_aim_position(), 10.0, false, 1.0)
 	check(world.projectiles.is_empty() and player.engine.rng.state == state, "blocked and projectile hits cannot trigger throws")
 	body.combat.throw_cooldown = 0.1
+	body.combat.skill_f_cooldown = 0.1
 	body.note_attack_landed(enemy, "right", 10.0, true, Traits.Hit.MELEE)
 	check(world.projectiles.is_empty() and player.engine.rng.state == state, "cooldown prevents the melee roll")
 	body.combat.throw_cooldown = 0.0
@@ -731,53 +731,3 @@ func replica_and_ai() -> void:
 	check(ai_shots.size() == 1, "shared nonhuman bow still releases")
 	ai_combat.free()
 	ai_rig.free()
-
-func cover_drive(frames: int) -> void:
-	for i in frames:
-		await physics_frame
-		body.input_age = 0.0
-		body.step(1.0 / 60.0, [body])
-		body.rig.advance_animation(1.0 / 60.0)
-
-func cover_release() -> void:
-	equip("bow_short")
-	var wall := box(Vector3(4, 1.0, 1.5), Vector3(0, 0.5, 0))
-	body.teleport_to(Vector3(0, 0, 1.7), 0.0)
-	await cover_drive(30)
-	# Enter upright and draw immediately; this case owns payment/aim confirmation,
-	# while cover_movement_regression owns crouch-to-peek collision transitions.
-	check(body.cover.try_enter(Vector3.FORWARD), "cover cost fixture attaches to real low wall")
-	check(body.combat.begin_draw(), "cover draw starts without paying")
-	await cover_drive(24)
-	advance(body.rig.charge_seconds())
-	check(body.combat._cover_shaft_clear(), "cover cost fixture has an unobstructed drawn shaft")
-	check(body.cover.peeking, "cover shot physically exposes before payment (active=%s, low=%s, phase=%s, grounded=%s, exposure=%s, crouch=%.2f)" % [
-		body.cover.active, body.cover.low, body.rig.phase, body.combat.grounded,
-		body.combat.wants_cover_exposure(), body.cover.crouch_amount])
-	body.combat.cover_aim_ready = false
-	var before: float = body.stamina
-	body.combat.release_draw()
-	body.combat.release_draw()
-	check(body.combat._release_pending and arrows.is_empty(), "pending cover shot waits for confirmed aim")
-	near(body.stamina, before, "pending cover release has not spent")
-	body.combat.cover_aim_ready = true
-	body.combat._try_cover_release(0.0)
-	check(arrows.size() == 1, "exposed confirmed cover shot releases once")
-	near(body.stamina, before - 12.0, "pending cover shot pays at actual release")
-	body.combat._try_cover_release(1.0)
-	body.combat.release_draw()
-	near(body.stamina, before - 12.0, "completed cover shot cannot charge twice")
-	advance(2.0)
-	check(body.combat.begin_draw(), "second cover draw starts")
-	advance(body.rig.charge_seconds())
-	var obstruction := box(Vector3(0.15, 0.15, 0.15), body.rig.active_bow.get_nock_position())
-	await physics_frame
-	await physics_frame
-	before = body.stamina
-	var count := arrows.size()
-	body.combat.release_draw()
-	body.combat._try_cover_release(0.2)
-	check(arrows.size() == count and not body.combat._release_pending, "blocked shaft cancels pending shot without emission")
-	near(body.stamina, before, "blocked geometry costs no stamina")
-	obstruction.free()
-	wall.free()

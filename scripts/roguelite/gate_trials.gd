@@ -34,6 +34,12 @@ const CHAMPIONS := {
 		{"id": "gargoyle", "label": "Elite gargoyle", "champion": {"kind": "devil", "species": "gargoyle"}},
 		{"id": "succubus", "label": "Elite succubus", "champion": {"kind": "devil", "species": "succubus"}},
 	],
+	"sanctuary": [
+		{"id": "ram", "label": "Elite Brimstone Ram", "champion": {"kind": "sanctuary", "species": "brimstone_ram"}},
+		{"id": "ashen", "label": "Elite Ashen Gargoyle", "champion": {"kind": "flying", "species": "ashen_gargoyle"}},
+		{"id": "iron_ram", "label": "Armoured Brimstone Ram", "champion": {"kind": "sanctuary", "species": "brimstone_ram", "life": 1.5}},
+		{"id": "swift_ashen", "label": "Swift Ashen Gargoyle", "champion": {"kind": "flying", "species": "ashen_gargoyle", "speed": 1.5}},
+	],
 	"arena": [
 		{"id": "iron", "label": "Elite iron clone", "champion": {"kind": "clone", "life": 1.5}},
 		{"id": "swift", "label": "Elite swift clone", "champion": {"kind": "clone", "speed": 1.5}},

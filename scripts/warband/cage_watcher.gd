@@ -414,7 +414,7 @@ func mob_wake() -> void:
 
 ## Commit to a player and charge on a field or camp hunt order.
 func hunt(target: Node3D) -> void:
-	if replica or not alive or not is_instance_valid(target) or target.get("alive") == false or target.get("downed") == true:
+	if replica or not alive or not MobSenses.can_target(target) or target.get("alive") == false or target.get("downed") == true:
 		return
 	var body := target as CharacterBody3D
 	if body == null:
@@ -453,7 +453,7 @@ func hunting() -> bool:
 ## even when the striker is standing in the safe ring.
 func note_attacker(attacker: Node3D) -> void:
 	super(attacker)
-	if not alive or not is_instance_valid(attacker) or (wave_pursuit and not _is_hostile(attacker)):
+	if not alive or not MobSenses.can_target(attacker) or (wave_pursuit and not _is_hostile(attacker)):
 		return
 	_enraged = true
 	var body := attacker as CharacterBody3D
@@ -939,7 +939,7 @@ func _stamp_armor_items() -> void:
 ## The body this watcher is after, or null. A downed body is not a target; a
 ## standing body inside the safe ring is not one either, unless it struck first.
 func _live_target() -> CharacterBody3D:
-	if not is_instance_valid(player):
+	if not MobSenses.can_target(player):
 		return null
 	if player.get("alive") == false or player.get("downed") == true:
 		return null
@@ -956,6 +956,9 @@ func _candidates() -> Array:
 	var target := _live_target()
 	if target != null:
 		list.append(target)
+	elif wave_pursuit:
+		# Between orders a wave watcher can still see another standing body.
+		return super()
 	return list
 
 

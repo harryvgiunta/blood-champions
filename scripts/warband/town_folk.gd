@@ -127,7 +127,7 @@ static func _dress(keeper: Keeper, profile: Dictionary, row: Dictionary) -> Node
 
 
 ## Town signs are full words, not offscreen indicators. When a billboard would
-## be sliced in half by the frame, leave the prop (and its G prompt) to speak.
+## be sliced in half by the frame, leave the prop (and its R prompt) to speak.
 class Placard extends Label3D:
 	var half_span := Vector2.ZERO
 

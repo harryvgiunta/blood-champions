@@ -92,10 +92,7 @@ const SWING_STATES := ["WINDUP", "STRIKE", "RECOVER"]
 ## this long and eases out over 0.42 s.
 const FLINCH_SECONDS := 0.34
 
-## How far into the rig's crouch a crouch-armed watcher folds. The authored
-## pose is a full squat meant for a body taking cover behind a wall; a watcher
-## stalking a caged prisoner wants a hunch that keeps its height, so a partial
-## crouch is the stance and the line under it is "watching", not "hiding".
+## A stalking watcher hunches without dropping into the rig's full squat.
 const CROUCH_AMOUNT := 0.62
 
 ## Where a body is aimed at: the chest of the authored rig, in metres, times the
@@ -244,8 +241,7 @@ func set_poise(blocking: bool, crouched: bool) -> void:
 	if not is_instance_valid(rig):
 		return
 	rig.set_blocking(blocking, -global_basis.z)
-	rig.set_cover(false, Vector3.ZERO, CROUCH_AMOUNT if crouched and not blocking else 0.0,
-		false, Vector3.ZERO)
+	rig.set_crouch(CROUCH_AMOUNT if crouched and not blocking else 0.0)
 
 
 ## The body is down: stop the authored clock and hand the skeleton to the shared

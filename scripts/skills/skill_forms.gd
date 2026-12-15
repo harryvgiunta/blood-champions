@@ -10,7 +10,8 @@ const SOFT := 0.5
 const FIRE := 1.0
 # Animation IDs match skill_ink.gdshader.
 enum { BODY, SPIN, WAKE, BURST, CUT, WHIRL, CRACK, THREAD, SEAL, COUNTDOWN,
-	WAVE, RAIN, FUNNEL, RIB, WALL, SPIRIT, PLUME, ASH, TUMBLE }
+	WAVE, RAIN, FUNNEL, RIB, WALL, SPIRIT, PLUME, ASH, TUMBLE,
+	CHAIN, REEL, LATCH, COMET, CINDER, PINION }
 var _points := PackedVector3Array()
 var _uv := PackedVector2Array()
 var _motion := PackedVector2Array()
@@ -89,6 +90,12 @@ func _bolt(form: String) -> void:
 		"whirling_axe": _axe()
 		"shield_ricochet": _shield()
 		"meteor": _meteor()
+		"big_arrow":
+			_big_arrow()
+			return
+		"grapple_hook":
+			_grapple(true)
+			return
 		"bone_shrapnel":
 			_pen(TUMBLE)
 			_blade(Z * 1.9, -Z * 2.9, X * 0.67, 0.95)
@@ -138,6 +145,88 @@ func _bolt(form: String) -> void:
 			var center := spin * (0.0 if i == 0 else 0.46) * (1.0 - u) + Z * u
 			var width := (1.18 if i == 0 else 0.45) * (1.0 - u * 0.95)
 			_stroke(center, spin.cross(Z) * width, u, 0.91 - u * 0.56, 0.92 - u * 0.91)
+
+
+func _big_arrow() -> void:
+	# The point leads by one hit radius. Twin chevrons on each flight and
+	# long, straight luminous rails keep the shaft legible from the rear.
+	var point := -Z
+	var nock := Z * 8.8
+	for i in 4:
+		var out := X.rotated(Z, i * PI * 0.5)
+		var side := out.cross(Z)
+		var barb := out * 0.98 + Z * 1.94
+		var ridge := Z * 0.91 + out * 0.29
+		_pen(BODY)
+		_face(point, barb, ridge, 0.43 + i * 0.12)
+		_face(ridge, barb, Z * 1.33, 0.27)
+		_blade(point, barb, side * 0.067, 0.99, 0.76)
+		_stroke(Z * 1.05 + out * 0.13, side * 0.13, 0.0, 0.33)
+		_stroke(nock + out * 0.11, side * 0.11, 1.0, 0.56)
+		_blade(Z * 1.33 + out * 0.15, nock + out * 0.12, side * 0.041, 1.0)
+		for j in 2:
+			var root := Z * (5.7 + j * 1.19)
+			var quill := root + out * 0.86 + Z * 0.91
+			var tip := quill + Z * 1.07
+			_face(root, quill, tip, 0.94)
+			_face(root, root + Z * 1.06, tip, 0.45)
+		_pen(WAKE, i * 1.7, SOFT)
+		_stroke(out * 0.91 + Z * 0.22, side * 0.16, 0.0, 0.96, 0.84)
+		_stroke(out * 0.57 + Z * 0.54, side * 0.09, 0.45, 0.74, 0.53)
+		_stroke(out * 0.36 + Z, side * 0.016, 1.0, 0.66, 0.0)
+	_pen(BODY)
+	_blade(nock - Z, nock + Z * 0.36, X * 0.23, 1.0, 0.72)
+
+
+func _grapple(flying: bool) -> void:
+	# One surface, even at the full 36 m reach. Phase is distance from the
+	# anchor in link radii (8 * 0.045 m pitch). Alternate the planes of the eyes.
+	for i in 100:
+		var side := X.rotated(Z, PI * (0.25 + 0.5 * (i % 2)))
+		_pen(REEL if flying else CHAIN, 4.0 + i * 8.0)
+		for j in 9:
+			var angle := TAU * j / 8.0
+			var rim := side * cos(angle) + Z * sin(angle)
+			var loop := side * (1.69 * cos(angle)) + Z * (4.84 * sin(angle))
+			_stroke(loop, rim * 0.56, j / 8.0, 0.62 + 0.35 * cos(angle + i))
+	_pen(BODY if flying else LATCH)
+	_blade(Z * 2.47, -Z * 1.08, X * 0.54, 0.86, 0.68)
+	for i in 3:
+		var out := X.rotated(Z, i * TAU / 3.0)
+		var side := out.cross(Z)
+		var jaw := out * 1.31 - Z * 0.03
+		var heel := out * 1.48 + Z * 0.87
+		var talon := out * 0.69 + Z * 1.78
+		_blade(-Z * 0.88, jaw, side * 0.33, 0.73, 0.61)
+		_blade(jaw - Z * 0.27, heel + Z * 0.16, side * 0.27, 0.86)
+		_blade(heel - Z * 0.21, talon, side * 0.34, 1.0)
+		_face(jaw, heel, jaw + Z * 0.64 - out * 0.23, 0.37)
+		_face(talon, heel, heel - out * 0.64 - Z * 0.26, 0.79)
+		_blade(Z * 2.49, Z * 1.62 + out * 0.4, side * 0.29, 0.97)
+
+
+func _comet() -> void:
+	# Swept curls of pearl smoke around a shorter, hotter fire train. The
+	# shader maps each station back onto the launch arc by its UV.x lag.
+	for i in 10:
+		var smoke := i < 5
+		var phase := i * 2.39996
+		_pen(COMET, phase, SOFT if smoke else FIRE)
+		for j in 25:
+			var u := j / 24.0
+			var side := X.rotated(Z, phase + u * 2.7)
+			var swell := sin(phase + u * 27.0)
+			var center := side * (0.47 + u * (0.71 + swell * 0.34) if smoke else 0.59 * (1.0 - u))
+			var width := 0.73 + u * (0.76 + swell * 0.42) if smoke else 1.16 - u
+			var heat := 0.82 + 0.07 * swell if smoke else 0.94 - 0.61 * u
+			_stroke(center, side.cross(Z) * width, u, heat, (0.53 if smoke else 1.0) * (1.0 - u * u))
+	_pen(COMET)
+	for i in 12:
+		var a := X.rotated(Z, TAU * i / 12.0)
+		var b := X.rotated(Z, TAU * (i + 1) / 12.0)
+		_face(-Z, a, b, 0.97)
+		_face(Z, a, b, 0.93)
+		_blade(-Z * 0.91 + a * 0.33, Z * 0.83 + b * 0.59, a * 0.66, 0.68, 0.48)
 
 
 func _axe() -> void:

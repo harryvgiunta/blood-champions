@@ -36,7 +36,7 @@ const DodgeRoll = preload("res://scripts/dodge_roll.gd")
 const AirJump = preload("res://scripts/warband/air_jump_state.gd")
 const JumpEnergy = preload("res://scripts/vfx/jump_energy.gd")
 const RunningSlide = preload("res://scripts/running_slide.gd")
-const CoverMovement = preload("res://scripts/cover_movement.gd")
+const Crouch = preload("res://scripts/crouch.gd")
 ## The colour a body is known by: its name plate and the accent under its feet. The
 ## same four are used wherever a player has to tell one body - or one chest - from
 ## another, so "mine is the teal one" is a rule a party learns once.
@@ -57,6 +57,8 @@ const SeveredHead = preload("res://scripts/severed_head.gd")
 const HostileStatus = preload("res://scripts/warband/hostile_status.gd")
 const EmberEdge = preload("res://scripts/ember_edge.gd")
 const Skills = preload("res://scripts/skills/skill_rules.gd")
+const SkillEffects = preload("res://scripts/skills/skill_effects.gd")
+const Boys = preload("res://scripts/skills/the_boys.gd")
 const Elements = preload("res://scripts/elements.gd")
 const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 var practice_elements: Elements
@@ -78,16 +80,27 @@ var combat
 var ability
 var afflictions := HostileStatus.new()
 var ember_edge := EmberEdge.new()
+var skill_effects := SkillEffects.new()
+var is_boy := false
 var _skill_code := 0
+var _skill_f_code := Skills.IDS.find(Skills.DEFAULT_F)
 var skill_id := "throw":
 	set(value):
 		if value == skill_id: return
-		ember_edge.clear(self)
+		var previous := skill_id
 		_skill_code = maxi(0, Skills.IDS.find(value))
 		skill_id = Skills.IDS[_skill_code]
+		_unbind_skill(previous)
+var skill_f_id := Skills.DEFAULT_F:
+	set(value):
+		if value == skill_f_id: return
+		var previous := skill_f_id
+		skill_f_id = value if Skills.valid(value) else Skills.DEFAULT_F
+		_skill_f_code = Skills.IDS.find(skill_f_id)
+		_unbind_skill(previous)
 var roll
 var slide
-var cover
+var crouch: Crouch
 var bounds := 31.5
 ## How far behind the newest snapshot a remote body is drawn: 7.2 ticks of the
 ## 60 Hz clock, plus up to two packet intervals. `PossessionController`'s view
@@ -98,11 +111,7 @@ var bounds := 31.5
 ## lag-compensated blade is judged in.
 const REPLICA_INTERP_DELAY := 0.12
 var interp_delay := REPLICA_INTERP_DELAY
-var peek_requested := false
-var peek_view_right := Vector3.RIGHT
-var peek_shoulder := 1
-var aim_snapshot_tick := -1
-var _exposure_tick := -1
+var view_right := Vector3.RIGHT
 var health := MAX_HEALTH
 var max_health := MAX_HEALTH
 @export var one_health_grace_seconds := WarbandContracts.ONE_HEALTH_GRACE_SECONDS
@@ -135,7 +144,7 @@ var roguelite = null:
 	set(value):
 		if value != roguelite:
 			if is_instance_valid(ability): ability.cancel()
-			if is_instance_valid(rig): ember_edge.clear(self)
+			if is_instance_valid(rig): _clear_skills()
 			roguelite = value
 			_reset_flight()
 ## True once a run's Speed kit has been written into this body's roll and
@@ -360,9 +369,7 @@ func _ready() -> void:
 	collider.position.y = 0.9
 	collider.shape = capsule
 	add_child(collider)
-	cover = CoverMovement.new()
-	add_child(cover)
-	cover.setup(self,collider)
+	crouch = Crouch.new(self, collider)
 	rig = Archer.new()
 	rig.player_hands = true
 	rig.off_weapon_active = false
@@ -376,11 +383,10 @@ func _ready() -> void:
 	combat.shot.connect(func(origin: Vector3,direction: Vector3,speed: float,charge: float):
 		if authoritative and alive:
 			fired.emit(slot,origin,direction,speed,charge))
-	combat.thrown.connect(func(origin: Vector3,direction: Vector3,speed: float,charge: float,weapon_name: String,weapon_index: int):
+	combat.thrown.connect(func(origin: Vector3,direction: Vector3,speed: float,charge: float,weapon_name: String,weapon_index: int,_secondary: bool):
 		if authoritative and alive:
 			thrown_weapon.emit(slot,origin,direction,speed,charge,weapon_name,weapon_index))
 	combat.actor = self
-	combat.cover = cover
 	combat.target_mask = 4
 	combat.source_id = slot
 	combat.damage_enabled = false
@@ -479,6 +485,7 @@ func tag_released_arrow(arrow) -> void:
 ## A relocation keeps the same owner, but neither side can replay the old
 ## ground's movement, release aim or unacknowledged jump on the new ground.
 func reset_field_motion() -> void:
+	_clear_skills()
 	reset_stance()
 	velocity = Vector3.ZERO
 	reset_network_frames()
@@ -534,7 +541,7 @@ func revive() -> void:
 	ward_seconds = 0.0
 	_ward_lives.fill(0.0)
 	rig.set_ward(false)
-	_clear_ember_edge()
+	_clear_skills()
 	ability.reset()
 	consume_kind = ""
 	_consume_elapsed = 0.0
@@ -676,7 +683,7 @@ func enter_downed(source_id: int = -1) -> void:
 	run_requested = false
 	jump_requested = false
 	ability.reset()
-	_clear_ember_edge()
+	_clear_skills()
 	roll.reset()
 	slide.reset()
 	# A knocked-down fighter is not mid-swing and not staggered: the stance reset
@@ -777,7 +784,7 @@ func _die(source_id: int, severed := Vector3.ZERO, damage := 0.0) -> void:
 	_regen_elapsed = 0.0
 	health_state = WarbandContracts.HealthState.DEAD
 	combat.stop()
-	_clear_ember_edge()
+	_clear_skills()
 	reset_stance()
 	roll.reset()
 	_store_body_collision()
@@ -826,6 +833,7 @@ func resolve_weapon_attack(seconds: float, charge: float) -> bool:
 	return ability.resolve_attack(seconds, charge)
 
 func press_jump(roll_requested: bool) -> void:
+	if skill_effects.root_left > 0.0 or skill_effects.fly_left > 0.0 or skill_effects.grapple.active: return
 	if not alive or downed or _using_medicine() or combat.stagger_time > 0.0:
 		return
 	# A stage hand-off can move the root between two moves. CharacterBody's
@@ -837,14 +845,8 @@ func press_jump(roll_requested: bool) -> void:
 	_sync_air_capacity()
 	if not air.can_jump() or (air.grounded and roll.active) or roll.takeoff_pending:
 		return
-	if not cover.prepare_jump():
+	if not crouch.prepare_jump():
 		return
-	peek_requested = false
-	_exposure_tick = -1
-	# A leap ends the cover latch, the throw and the cover attack, but never the
-	# hands or the guard: a body that jumps with a bow drawn, a skill under way
-	# or a blade raised keeps it (`stop_for_airborne`), and a guard can be raised
-	# again on the way down.
 	combat.stop_for_airborne()
 	_arm_takeoff(roll_requested, move_direction, -rig.global_basis.z)
 	slide.reset()
@@ -1143,31 +1145,11 @@ func set_crouch(requested: bool) -> void:
 		return
 	if requested and ability.locks_actions():
 		return
-	if requested and not cover.crouch_requested:
+	if requested and not crouch.crouch_requested:
 		var sprinting: bool = _last_running and run_requested and not jump_requested \
 			and not _exhausted and stamina > 1 and move_direction.length_squared() > 0.01
-		if slide.try_start(self,cover,sprinting,roll.active):
-			return
-	cover.crouch_requested = requested
-
-func toggle_cover(preferred_direction: Vector3) -> void:
-	if cover.active:
-		leave_cover()
-	elif alive and not downed and is_on_floor() and not roll.active and not ability.locks_actions() and cover.try_enter(preferred_direction):
-		slide.reset()
-		rig.set_slide(-1.0,Vector3.FORWARD)
-		_exposure_tick = -1
-		jump_requested = false
-		combat.stop_for_action()
-
-func leave_cover() -> void:
-	combat.stop_for_action()
-	cover.exit()
-	_exposure_tick = -1
-	peek_requested = false
-	peek_view_right = Vector3.RIGHT
-	peek_shoulder = 1
-	rig.set_cover(false,cover.normal,cover.crouch_amount,false,Vector3.ZERO)
+		slide.try_start(self, crouch, sprinting, roll.active)
+	crouch.crouch_requested = requested
 
 func reset_stance() -> void:
 	clear_hostile_status()
@@ -1181,19 +1163,15 @@ func reset_stance() -> void:
 	combat.melee_progress = 1.0
 	rig._clear_melee()
 	rig._sync_primary_hand()
-	cover.reset()
+	crouch.reset()
 	slide.reset()
 	rig.strafing = false
 	rig.set_hit_react(0.0)
-	peek_requested = false
-	peek_view_right = Vector3.RIGHT
-	peek_shoulder = 1
-	aim_snapshot_tick = -1
-	_exposure_tick = -1
+	view_right = Vector3.RIGHT
 	jump_requested = false
 	move_direction = Vector2.ZERO
 	run_requested = false
-	rig.set_cover(false,Vector3.ZERO,0.0,false,Vector3.ZERO)
+	rig.set_crouch(0.0)
 	rig.set_slide(-1.0,Vector3.FORWARD)
 
 ## The point other bodies aim at, and the point this body's own wounds open. It
@@ -1252,6 +1230,37 @@ func note_attack_landed(target: Node3D, hand: String,
 		practice_elements.apply(target, element, landed * (1.0 - fire_share), slot)
 		if fire_share > 0.0: practice_elements.apply(target, Elements.FIRE, landed * fire_share, slot)
 
+
+func skill_for(secondary := false) -> String:
+	return skill_f_id if secondary else skill_id
+
+func ambushing() -> bool:
+	return skill_effects.hidden
+
+func active_skill_time(id: String) -> float:
+	match id:
+		"ember_edge": return ember_edge.left
+		"ambush": return -1.0 if ambushing() else 0.0
+		"avatar": return skill_effects.avatar_left
+		"fly": return skill_effects.fly_left
+		"the_boys": return Boys.time_left(self)
+		"pyromancer": return skill_effects.root_left
+	return 0.0
+
+func _unbind_skill(id: String) -> void:
+	if not is_instance_valid(rig) or id == skill_id or id == skill_f_id: return
+	match id:
+		"ember_edge": _clear_ember_edge()
+		"ambush": skill_effects.reveal(self)
+		"avatar": skill_effects.receive(self, ambushing(), skill_effects.fly_left, 0.0)
+		"fly": skill_effects.fly_left = 0.0
+		"the_boys": Boys.clear(self)
+		"grapple_hook": skill_effects.grapple.clear()
+
+func _clear_skills() -> void:
+	_clear_ember_edge()
+	skill_effects.clear(self)
+	if not is_boy: Boys.clear(self)
 
 func _clear_ember_edge() -> void:
 	ember_edge.clear(self)
@@ -1439,6 +1448,8 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, react: b
 		_die(source_id, flight, amount)
 		return
 	_cancel_consumable()
+	if is_boy: amount *= 4.0
+	if skill_effects.avatar_left > 0.0: amount *= 0.5
 	# The arena's dodge and incoming-damage layer: rolled before the armour, so a
 	# dodged blow costs nothing at all and Glass Cannon's price is paid where the
 	# number is still the blow's own.
@@ -1620,27 +1631,12 @@ func _cancel_consumable() -> void:
 		_consume_elapsed = 0.0
 		rig.cancel_consumable()
 
-func update_combat_cover_side() -> void:
-	cover.view_right = peek_view_right
-	var tangent: Vector3 = cover.normal.cross(Vector3.UP)
-	var side: int = peek_shoulder if peek_view_right.dot(tangent) >= 0.0 else -peek_shoulder
-	if side != combat.cover_side:
-		_exposure_tick = -1
-	combat.cover_side = side
-	update_cover_aim_readiness()
-
-func update_cover_aim_readiness() -> void:
-	if not cover.active:
-		_exposure_tick = -1
-	combat.cover_aim_ready = peer_id <= 1 or not cover.active \
-		or (_exposure_tick >= 0 and aim_snapshot_tick >= _exposure_tick)
-
-func step(delta: float, actors: Array, simulation_tick: int = 0) -> void:
+func step(delta: float, actors: Array) -> void:
 	Perf.begin("body.step")
-	_step_body(delta, actors, simulation_tick)
+	_step_body(delta, actors)
 	Perf.end()
 
-func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
+func _step_body(delta: float, actors: Array) -> void:
 	if floor_pending or (not authoritative and not predicting):
 		return
 	# The host advances both clocks even while this player is downed or dead.
@@ -1701,7 +1697,6 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 		move_direction = Vector2.ZERO
 		run_requested = false
 		jump_requested = false
-		peek_requested = false
 		combat.stop_block()
 	roll.advance(delta,air.grounded)
 	var strike_lift := 0.0
@@ -1711,28 +1706,23 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 		if not ability.active and not ability.finished_normally:
 			travel = Vector3.ZERO
 		var can_lift: bool = air.grounded and not jump_requested and not roll.active \
-			and not slide.active and not cover.active and not cover.crouched and not cover.crouch_requested \
-			and cover.crouch_amount <= 0.0 and combat.stagger_time <= 0.0
+			and not slide.active and not crouch.crouched and not crouch.crouch_requested \
+			and crouch.crouch_amount <= 0.0 and combat.stagger_time <= 0.0
 		strike_lift = combat.strike_lift(cast_speed, delta, can_lift, _support)
 		_tick_ward(delta)
+	if skill_effects.root_left > 0.0: strike_lift = 0.0
 	if ability.locks_actions():
-		# Physical skills take the stance. A spell doesn't drop a peek or slide.
-		peek_requested = false
 		slide.reset()
 	var stale_limit := 1.10 if frame_driven else 0.65
 	if input_age > stale_limit:
 		move_direction = Vector2.ZERO
 		run_requested = false
-		peek_requested = false
 		slide.reset()
 		combat.stop_block()
-		if combat.wants_cover_exposure() or rig.charge_frozen:
-			combat.stop()
 	if combat.stagger_time > 0.0:
 		move_direction = Vector2.ZERO
 		run_requested = false
 		jump_requested = false
-		peek_requested = false
 		combat.stop_block()
 	if authoritative and frame_driven and not _frame_consumed and travel.is_zero_approx():
 		# A tick the peer that owns this body sent no frame for. Repeating the
@@ -1744,7 +1734,7 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 		_hold_position(delta, strike_lift)
 	else:
 		Perf.begin("body.move")
-		var motion := _resolve_motion(delta, simulation_tick, travel)
+		var motion := _resolve_motion(delta, travel)
 		if strike_lift > 0.0:
 			motion["strike_lift"] = strike_lift
 		if predicting and not _prediction.records.is_empty():
@@ -1758,6 +1748,7 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 		# client frame produced, so its owner replays from exactly here.
 		_commit_acknowledgement()
 		Perf.end()
+	skill_effects.advance(self, delta)
 	if not authoritative:
 		# The owning peer integrates its own translation; its rig stays on the
 		# authoritative animation state so prediction never invents a pose.
@@ -1776,9 +1767,9 @@ func _step_body(delta: float, actors: Array, simulation_tick: int) -> void:
 func _pose_movement() -> void:
 	var heading := Vector3(move_direction.x, 0.0, move_direction.y)
 	if rig.strafing and not move_direction.is_zero_approx():
-		heading = Vector3.UP.cross(peek_view_right)
+		heading = Vector3.UP.cross(view_right)
 	var grounded: bool = is_on_floor() and not roll.active
-	rig.set_cover(cover.active, cover.normal, cover.crouch_amount, cover.peeking, cover.lean)
+	rig.set_crouch(crouch.crouch_amount)
 	rig.set_slide(slide.progress if slide.active else -1.0, slide.direction)
 	rig.set_locomotion(_last_motion, grounded, heading)
 	rig.set_roll(roll.progress if roll.active else -1.0, roll.direction)
@@ -1817,11 +1808,13 @@ func _tune_movement() -> void:
 
 
 ## Resolve one physics tick's locomotion identically on the host and the owner.
-func _resolve_motion(delta: float, simulation_tick: int, travel: Vector3) -> Dictionary:
+func _resolve_motion(delta: float, travel: Vector3) -> Dictionary:
 	_tune_movement()
 	var direction := Vector3(move_direction.x,0,move_direction.y)
-	var slide_velocity: Vector3 = slide.step(delta,self,cover,direction,roll.active)
-	var running: bool = run_requested and (cover.active or not cover.crouched and not cover.crouch_requested) and not _exhausted and stamina > 1 and direction.length_squared() > 0.01
+	var slide_velocity: Vector3 = slide.step(delta, self, crouch, direction, roll.active)
+	var running: bool = run_requested and skill_effects.fly_left <= 0.0 and skill_effects.root_left <= 0.0 \
+		and not crouch.crouched and not crouch.crouch_requested and not _exhausted \
+		and stamina > 1 and direction.length_squared() > 0.01
 	# A raised guard is held with the whole body and drains faster than the pool
 	# knits back (13/s), so guarding is a timed trade, never a resting stance. The
 	# impact that the guard actually stops is charged separately in `_pay_guard`.
@@ -1849,25 +1842,23 @@ func _resolve_motion(delta: float, simulation_tick: int, travel: Vector3) -> Dic
 		_exhausted = true
 	elif stamina >= Stamina.SPRINT_RESUME:
 		_exhausted = false
-	var was_in_cover: bool = cover.active
-	update_combat_cover_side()
-	var cover_velocity: Vector3 = cover.step(delta,direction,peek_requested or combat.wants_cover_exposure(),combat.cover_side,running)
-	if not cover.peeking:
-		_exposure_tick = -1
-	elif _exposure_tick < 0:
-		_exposure_tick = simulation_tick
-	update_cover_aim_readiness()
-	var walk_speed: float = (2.2 if cover.crouched or cover.crouch_requested else 8.5 if running else 5.5) * float(rig.move_scale()) * roguelite_move_scale()
-	var committed: Variant = null
-	if slide.active:
-		committed = slide_velocity
-	elif was_in_cover:
-		committed = cover_velocity
-	var record := {"dir": Vector2(direction.x,direction.z), "speed": walk_speed,
-		"replace": committed, "cap": 0.0,
-		"separation": not was_in_cover}
+	crouch.step(delta)
+	var pace := 2.2 if crouch.crouched or crouch.crouch_requested else 8.5 if running else WALK_SPEED
+	var move_scale := float(rig.move_scale()) * roguelite_move_scale()
+	if ambushing(): move_scale *= 1.0 + 0.10 * Skills.level(self)
+	var walk_speed := pace * move_scale
+	var record := {"dir": move_direction, "speed": walk_speed, "cap": 0.0}
+	if slide.active: record["replace"] = slide_velocity
 	_last_running = running
-	if not travel.is_zero_approx():
+	if skill_effects.root_left > 0.0:
+		record["replace"] = Vector3.ZERO
+		record["rooted"] = true
+	elif authoritative and skill_effects.grapple.active:
+		var pull: Variant = skill_effects.grapple.advance(self, delta)
+		if pull != null: record["flight"] = pull
+	elif skill_effects.fly_left > 0.0:
+		record["flight"] = skill_effects.flight_velocity(self, direction, 8.5 * move_scale)
+	elif not travel.is_zero_approx():
 		record["replace"] = travel
 		record["skill_travel"] = true
 	elif ability.locks_actions():
@@ -1875,9 +1866,11 @@ func _resolve_motion(delta: float, simulation_tick: int, travel: Vector3) -> Dic
 	return record
 
 func _integrate(delta: float, record: Dictionary, actors: Array, replay := false) -> void:
-	var launching := jump_requested and air.can_jump()
+	var launching := jump_requested and air.can_jump() and not record.has("rooted")
 	var committed: Variant = record.get("replace")
-	if roll.active and not record.get("skill_travel", false):
+	if record.has("flight"):
+		committed = record.flight
+	elif roll.active and not record.get("skill_travel", false) and not record.has("rooted"):
 		committed = roll.velocity()
 	if committed != null:
 		var fixed: Vector3 = committed
@@ -1893,18 +1886,16 @@ func _integrate(delta: float, record: Dictionary, actors: Array, replay := false
 		var direction: Vector2 = record.dir
 		var walk_speed := float(record.get("speed", WALK_SPEED))
 		var target := direction * walk_speed
-		if record.get("separation", false):
-			# Pressure biases the desired stride, not the momentum carried into
-			# the next frame. Cover and committed travel own their whole stride.
-			var pressure: Vector2
-			if replay and record.has("pressure"):
-				pressure = record.pressure
-			else:
-				pressure = _separation_velocity(actors)
-				if predicting:
-					# Neighbours have moved by the time an ACK replays this frame.
-					record["pressure"] = pressure
-			target = (target + pressure).limit_length(walk_speed)
+		# Pressure biases the desired stride, not the next frame's momentum.
+		var pressure: Vector2
+		if replay and record.has("pressure"):
+			pressure = record.pressure
+		else:
+			pressure = _separation_velocity(actors)
+			if predicting:
+				# Neighbours have moved by the time an ACK replays this frame.
+				record["pressure"] = pressure
+		target = (target + pressure).limit_length(walk_speed)
 		var planar := Vector2(velocity.x, velocity.z).move_toward(target, 35.0 * delta)
 		velocity.x = planar.x
 		velocity.z = planar.y
@@ -1913,7 +1904,10 @@ func _integrate(delta: float, record: Dictionary, actors: Array, replay := false
 		var walked := Vector2(velocity.x,velocity.z).limit_length(cap)
 		velocity.x = walked.x
 		velocity.z = walked.y
-	if launching:
+	if record.has("flight"):
+		velocity.y = record.flight.y
+		air.strike_flight = false
+	elif launching:
 		if not air.grounded and not replay:
 			rig.relaunch_air_pose()
 			JumpEnergy.spawn(get_parent() as Node3D, rig.global_position)
@@ -1943,7 +1937,7 @@ func _integrate(delta: float, record: Dictionary, actors: Array, replay := false
 ## Draws the model from its pre-correction pose to the corrected one. The body
 ## itself is already authoritative; only the presentation lags for a few frames.
 ## Anchors the drawn model to the body again and forgets any outstanding glide.
-## Called whenever this peer stops predicting (death, cover) and whenever the
+## Called whenever this peer stops predicting (death, grapple) and whenever the
 ## anchor could not possibly be a glide: a stale anchor is what leaves the model
 ## standing at an old corpse while the body is somewhere else.
 func _reset_rig_glide() -> void:
@@ -2049,18 +2043,18 @@ func queued_input_count() -> int:
 ## Consume one extra queued movement frame on a host tick when a WAN jitter
 ## burst has stacked 6+ frames, draining back toward low latency without
 ## dropping inputs or stretching roll/slide clocks.
-func step_catchup(delta: float, actors: Array, simulation_tick: int = 0) -> void:
+func step_catchup(delta: float, actors: Array) -> void:
 	if not authoritative or not frame_driven or not alive or downed or _input_queue.is_empty():
 		return
 	if ability.locks_actions() or combat.stagger_time > 0.0 or _using_medicine():
 		return
 	# Never double-step committed travel or double its stamina drain.
-	if roll.active or slide.active:
+	if roll.active or slide.active or skill_effects.grapple.active or skill_effects.fly_left > 0.0:
 		return
 	if not _consume_input_frame():
 		return
 	roll.advance(delta, air.grounded)
-	var motion := _resolve_motion(delta, simulation_tick, Vector3.ZERO)
+	var motion := _resolve_motion(delta, Vector3.ZERO)
 	_integrate(delta, motion, actors)
 	_glide_rig(delta)
 	_commit_acknowledgement()
@@ -2081,6 +2075,7 @@ func _hold_position(delta: float, strike_lift: float) -> void:
 	if strike_lift > 0.0:
 		air.strike_flight = true
 	velocity.y = strike_lift if strike_lift > 0.0 else air.falling(velocity.y,delta)
+	if skill_effects.fly_left > 0.0 or skill_effects.grapple.active: velocity.y = 0.0
 	var held_x := velocity.x
 	var held_z := velocity.z
 	velocity.x = 0.0
@@ -2123,7 +2118,7 @@ func _apply_jump_word(word: int) -> void:
 		press_jump((word & 3) == AirJump.Edge.ROLL)
 
 ## Sample the raw controls once, before sending or simulating them. Numbering
-## belongs to input, not prediction: cover and the downed crawl still need new
+## belongs to input, not prediction: grapples and the downed crawl still need new
 ## frames even though their translation comes exclusively from the host.
 func update_input(direction: Vector2, running: bool, view: int = -1) -> void:
 	move_direction = direction.limit_length()
@@ -2270,18 +2265,17 @@ func predict_action(action: String, value: Variant, origin: Variant = null) -> v
 				_apply_predicted_aim(value.aim, origin)
 				if combat.predict_melee("right", str(value.get("variant", "overhead"))):
 					_mark_local_action(0.55)
-		"throw":
+		"throw", "skill_f":
 			var aim_pt: Variant = value.get("aim") if typeof(value) == TYPE_DICTIONARY else value
 			var shot_seq := int(value.get("shot_seq", 0)) if typeof(value) == TYPE_DICTIONARY else 0
 			if typeof(aim_pt) == TYPE_VECTOR3:
 				_apply_predicted_aim(aim_pt, origin)
 				pending_predicted_shot_seq = shot_seq
-				if combat.predict_throw():
+				if combat.predict_throw(action == "skill_f"):
 					_mark_local_action(0.55)
 				pending_predicted_shot_seq = 0
 		"stop":
 			set_block(false, Vector3.ZERO)
-			peek_requested = false
 			combat.stop()
 
 
@@ -2342,12 +2336,9 @@ func _predict_body(delta: float, actors: Array) -> void:
 		_footsteps.update(delta, self, rig, is_local)
 
 
-## True while this peer owns and integrates the body itself. Cover is a
-## host-driven stance: the attached slide, the crouch transition and the exposure
-## timing all belong to the authority, so the body is rendered from its replicated
-## state until it detaches.
+## Grapple travel and petrification use the host's movement samples.
 func prediction_active() -> bool:
-	return predicting and alive and not downed and not cover.active and afflictions.petrify_left <= 0.0
+	return predicting and alive and not downed and not skill_effects.remote_pull and afflictions.petrify_left <= 0.0
 
 ## Compare the same numbered end pose on both machines. Keep the local travel
 ## since then: it already went through collision on its own physics ticks.
@@ -2418,7 +2409,7 @@ func reconcile(state: Dictionary, actors: Array) -> void:
 			var dt := float(frame.dt)
 			var word := int(frame.jump)
 			if word != 0 and (word >> 2) == _flight_epoch and bool(frame.get("jump_unlocked", false)) \
-					and cover._can_stand():
+					and crouch.can_stand():
 				_arm_takeoff((word & 3) == AirJump.Edge.ROLL, frame.dir, frame.facing)
 			roll.advance(dt, air.grounded)
 			_integrate(dt, frame.motion, actors, true)
@@ -2478,7 +2469,7 @@ func _sweep_ability_path(start: Vector3) -> void:
 		cleave = roguelite.ability_cleave(family)
 	combat.sweep_ability_lane(start, global_position, ability.direction, float(effect.get("path_radius", 1.0)),
 		float(effect.get("path_arc_degrees", 180.0)), damage, float(effect.get("stagger", 0.0)), ability.active_victims, cleave,
-		ability.active_definition.element)
+		ability.active_definition.element, ability.strike)
 
 func _separation_velocity(actors: Array) -> Vector2:
 	# Hard fighter capsules would stop centres 0.6 m apart and shove a close
@@ -2524,15 +2515,15 @@ func _weapon_index() -> int:
 	return 0
 
 ## The named snapshot is the gameplay API. A datagram carries those same
-## values positionally, as the nested animation, ability and cover sheets do.
+## values positionally, as the nested animation and ability sheets do.
 ## Null optional slots distinguish absence from a legitimate zero value.
-## The low byte carries the weapon model; the next carries the skill index.
+## Three bytes carry the weapon model and both skill slots. The next two bits are Ambush and Grapple.
 ## Changing the positional key also changes the session schema handshake.
 const BODY_WIRE_KEYS := ["slot", "peer", "position", "velocity", "health", "maxh",
 	"ward", "alive", "weapon_skill", "armor", "weapon", "gear", "weapon_blood",
 	"stamina", "ability", "animation", "progress", "movement", "aim", "grounded",
-	"cover", "air", "wi", "ack", "sever", "hit", "afflictions", "ember", "throw_cooldown", "defense",
-	"floor_pending", "downed_sec"]
+	"crouch", "air", "wi", "ack", "sever", "hit", "afflictions", "ember", "throw_cooldown", "defense",
+	"floor_pending", "downed_sec", "skills", "boys"]
 
 func pack_body_snapshot() -> Array:
 	var flight: Variant = null
@@ -2544,17 +2535,20 @@ func pack_body_snapshot() -> Array:
 		ack = [ack_seq, ack_position, ack_velocity, _ack_air]
 		if _ack_roll.w > 0.5:
 			ack.append(_ack_roll)
-	var weapon_skill := _weapon_index() | (_skill_code << 8)
+	var weapon_skill := _weapon_index() | (_skill_code << 8) | (_skill_f_code << 16) \
+		| (int(ambushing()) << 24) | (int(skill_effects.grapple.active) << 25)
+	var timers := Vector4(combat.skill_f_cooldown, skill_effects.fly_left, skill_effects.avatar_left, skill_effects.root_left)
 	return [slot, peer_id, position, velocity, health, max_health, ward_seconds,
 		alive, weapon_skill, rig.armor_bits() | (ArmorData.SHIELD_BIT if rig.shield_equipped else 0),
 		"staff" if rig.staff_active else rig.weapon, gear_bits(), weapon_blood, stamina, ability.pack_snapshot(),
 		rig.pack_animation_state(rig.get_animation_state()), combat.attack_progress, combat.movement_mode,
-		combat.aim_point, is_on_floor(), cover.pack_snapshot(), flight,
+		combat.aim_point, is_on_floor(), crouch.snapshot(), flight,
 		_ward_style if ward_seconds > 0.0 and _ward_style != 0 else null, ack,
 		Vector4(_sever.x, _sever.y, _sever.z, 1.0) if not alive and _sever != Vector3.ZERO else null,
 		_hit_serial, afflictions.packet(), ember_edge.left if ember_edge.left > 0.0 else null,
 		combat.throw_cooldown if combat.throw_cooldown > 0.0 else null, _defense_receipt,
-		true if floor_pending else null, snappedf(downed_seconds, 0.1) if downed else null]
+		true if floor_pending else null, snappedf(downed_seconds, 0.1) if downed else null,
+		timers if timers != Vector4.ZERO else null, Boys.pack(self) if not is_boy else null]
 
 static func unpack_body_snapshot(packed: Array) -> Dictionary:
 	if packed.size() != BODY_WIRE_KEYS.size():
@@ -2565,9 +2559,13 @@ static func unpack_body_snapshot(packed: Array) -> Dictionary:
 		var key: String = BODY_WIRE_KEYS[index]
 		if key == "weapon_skill":
 			var value := int(packed[index])
-			var skill := value >> 8
+			var skill := (value >> 8) & 255
+			var skill_f := (value >> 16) & 255
 			state.weapon_index = value & 255
-			state.skill_id = Skills.IDS[skill] if skill >= 0 and skill < Skills.IDS.size() else "throw"
+			state.skill_id = Skills.IDS[skill] if skill < Skills.IDS.size() else "throw"
+			state.skill_f_id = Skills.IDS[skill_f] if skill_f < Skills.IDS.size() else Skills.DEFAULT_F
+			state.ambush = bool(value & (1 << 24))
+			state.grapple = bool(value & (1 << 25))
 		else:
 			state[key] = packed[index]
 	return state
@@ -2611,7 +2609,8 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 				_anchor_prediction(state)
 		else:
 			air.capacity = AirJump.packed_capacity(word)
-	cover.apply_snapshot(state.cover)
+	crouch.apply_snapshot(state.crouch)
+	skill_effects.remote_pull = bool(state.get("grapple", false))
 	# Select the pose path with this snapshot's stance, then place any hits
 	# and deaths at that pose rather than at the body's previous location.
 	_ingest_pose(state,tick,actors,replaced)
@@ -2681,7 +2680,6 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 				_sever = Vector3(flight.x, flight.y, flight.z)
 				_head_severed = _throw_head(12.0)
 		_hold_corpse()
-	rig.visible = true
 	collision_layer = 4 if alive else 0
 	collision_mask = 1 if alive else 0
 	var weapon_changed := false
@@ -2690,6 +2688,7 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	var gear_current := tick < 0 or tick >= int(get_meta(&"gear_sync_tick", -1))
 	if gear_current:
 		skill_id = state.get("skill_id", "throw")
+		skill_f_id = state.get("skill_f_id", Skills.DEFAULT_F)
 		var armor_bits := int(state.armor) & ArmorData.PIECE_MASK
 		var shield_state := (int(state.armor) & ArmorData.SHIELD_BIT) != 0
 		if rig.armor_bits() != armor_bits:
@@ -2777,18 +2776,24 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 				if saved_aim.is_finite():
 					combat.aim_point = saved_aim
 					rig.aim_at(saved_aim, false)
-		var host_throw_cd := float(state.get("throw_cooldown", 0.0))
-		if host_throw_cd > combat.throw_cooldown + 0.15 or (now_sec > _local_action_until and absf(host_throw_cd - combat.throw_cooldown) > 0.10):
-			combat.throw_cooldown = host_throw_cd
 	else:
-		combat.throw_cooldown = float(state.get("throw_cooldown", 0.0))
 		# Apply remote combat/animation state immediately on snapshot arrival so
 		# bow draws, releases, swings and staff casts stay synchronized with live
 		# Ch 1/Ch 3 projectile births and CombatReceipts (while `_timeline` keeps
 		# root translation smoothly interpolated with zero sawtooth drift).
 		_apply_remote_pose(state, velocity, tick)
+	var timers: Vector4 = state.get("skills", Vector4.ZERO)
+	var local_busy := prediction_active() and Time.get_ticks_msec() * 0.001 <= _local_action_until
+	for i in 2:
+		var cd := timers.x if i else float(state.get("throw_cooldown", 0.0))
+		var predicted: float = combat.skill_cooldown(bool(i))
+		if not prediction_active() or cd > predicted + 0.15 or (not local_busy and absf(cd - predicted) > 0.10):
+			combat.set_skill_cooldown(bool(i), cd)
 	if gear_current:
 		ember_edge.receive(self, float(state.get("ember", 0.0)))
+		skill_effects.receive(self, bool(state.get("ambush", false)), timers.y, timers.z)
+		skill_effects.root_left = timers.w
+		if not is_boy: Boys.receive(self, state.get("boys"), tick)
 	if not authoritative and alive and not downed and rig.local_locomotion:
 		AbilitySignatures.observe_pose(get_parent() as Node3D, rig, tick, ability)
 	if not authoritative:
@@ -2822,9 +2827,9 @@ func _observe_jump_energy(state: Dictionary, reset: bool) -> void:
 
 func _apply_remote_pose(pose: Dictionary, vel: Vector3, pose_tick: int) -> void:
 	_applied_payload_tick = pose_tick
-	if pose.has("cover"):
-		cover.apply_snapshot(pose.cover)
-	rig.set_cover(cover.active, cover.normal, cover.crouch_amount, cover.peeking, cover.lean)
+	if pose.has("crouch"):
+		crouch.apply_snapshot(pose.crouch)
+	rig.set_crouch(crouch.crouch_amount)
 	rig.receive_locomotion(vel, bool(pose.get("grounded", true)) and Archer.animation_roll(pose.animation) < 0)
 	rig.apply_animation_state(pose.animation)
 	combat.attack_progress = pose.progress
@@ -2853,7 +2858,7 @@ func _ingest_pose(state: Dictionary, tick: int, actors: Array, replaced: bool) -
 	var sent_velocity: Vector3 = state.velocity
 	if active:
 		if switched or replaced or not _received_pose:
-			# With no predicted path (e.g. leaving cover), start at the host's
+			# With no predicted path (e.g. after a grapple), start at the host's
 			# pose. But a newly seated guest may already be walking: the first
 			# snapshot can predate ALL those inputs. Only an ack can correct them.
 			if from_buffer or _prediction.records.is_empty() or not _prediction.records[-1].has("pos"):
@@ -2974,7 +2979,7 @@ func _update_body_marks() -> void:
 	var style := -1 if is_local else posmod(slot, RING_COLOURS.size())
 	if style != _mark_style:
 		_mark_style = style
-		_label.visible = not is_local
+		_label.visible = not is_local and not is_boy
 		if style >= 0:
 			_label.modulate = RING_COLOURS[style].lerp(Color("e1d7bb"), 0.55)
 		_contact_mark.material_override = _contact_ink(style)
@@ -2985,7 +2990,7 @@ func _update_body_marks() -> void:
 		_label.text = "%s  %d" % [display_name, hp]
 	if _contact_ray.enabled != alive:
 		_contact_ray.enabled = alive
-	if not alive or not _contact_ray.is_colliding():
+	if not alive or ambushing() or not _contact_ray.is_colliding():
 		_contact_mark.hide()
 		return
 	var normal := _contact_ray.get_collision_normal()

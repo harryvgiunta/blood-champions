@@ -42,6 +42,7 @@ var velocity := Vector3.ZERO
 var flying := true
 var age := 0.0
 var damage := 0.0
+var strike
 var source_id := -1
 ## The body that threw this weapon; mobs read it through `note_attacker`.
 var shooter: Node3D
@@ -324,14 +325,18 @@ func _fly(delta: float) -> void:
 			_land(hit, start, end, not collider.has_method("receive_training_hit"))
 		if collider.has_method("receive_training_hit"):
 			if authoritative_damage:
-				collider.call("receive_training_hit", velocity, _filtered(hit.position))
+				var amount := _filtered(collider, hit.position)
+				collider.call("receive_training_hit", velocity, amount)
+				if strike != null: strike.landed(collider, amount, hit.position)
 				CombatReceipts.record_target_ping(source_id, hit.position)
 			reparent(collider.training_anchor(int(hit.shape)), true)
 			impacted.emit(false, hit.position)
 			return
 		if collider.has_method("receive_relic_hit"):
 			if authoritative_damage:
-				collider.call("receive_relic_hit", _filtered(hit.position), source_id)
+				var amount := _filtered(collider, hit.position)
+				collider.call("receive_relic_hit", amount, source_id)
+				if strike != null: strike.landed(collider, amount, hit.position)
 				CombatReceipts.record_target_ping(source_id, hit.position, collider.get("alive") == false)
 			visible = false
 			impacted.emit(false, hit.position)
@@ -528,16 +533,17 @@ func _splash(at: Vector3, primary_id: int) -> void:
 			unit.note_attacker(shooter)
 		if unit.has_method("note_impact"):
 			unit.note_impact(ImpactRules.radial_force(at, centre))
-		var amount := _filtered(centre) * SPLASH_SHARE * Elements.multiplier(unit, Elements.PHYSICAL, shooter)
+		var amount := _filtered(unit, centre) * SPLASH_SHARE * Elements.multiplier(unit, Elements.PHYSICAL, shooter)
 		var before: Variant = unit.get("health")
 		unit.take_damage(amount, source_id, false)
-		if on_splash.is_valid() and is_instance_valid(unit):
+		if is_instance_valid(unit) and (strike != null or on_splash.is_valid()):
 			var paid := amount if before == null else float(before) - float(unit.health)
-			if paid > 0.0: on_splash.call(unit, unit.get("alive") == false, paid)
+			if strike != null: strike.landed(unit, paid, centre)
+			if paid > 0.0 and on_splash.is_valid(): on_splash.call(unit, unit.get("alive") == false, paid)
 
 
 func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> bool:
-	var amount := _filtered(at) * Elements.multiplier(target, Elements.PHYSICAL, shooter)
+	var amount := _filtered(target, at) * Elements.multiplier(target, Elements.PHYSICAL, shooter)
 	var before: Variant = target.get("health")
 	Shield.damage_ranged(target, amount, source_id, headshot, velocity)
 	if not is_instance_valid(target):
@@ -545,6 +551,7 @@ func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> bool:
 	var paid := amount if before == null else float(before) - float(target.get("health"))
 	if paid <= 0.0:
 		return false
+	if strike != null: strike.landed(target, paid, at)
 	BloodFx.impact(self, at, velocity, paid, headshot)
 	CombatReceipts.enrich_contact(target, at, velocity, "", "right", false, false, true, source_id)
 	if on_hit.is_valid():
@@ -553,10 +560,11 @@ func _apply_body_hit(target: Object, at: Vector3, headshot: bool) -> bool:
 
 
 ## The wound's own price, asked at the point the blade is about to land in.
-func _filtered(at: Vector3) -> float:
-	if not damage_filter.is_valid():
-		return damage
-	return maxf(0.0, damage * maxf(0.0, float(damage_filter.call(at))))
+func _filtered(target, at: Vector3) -> float:
+	var amount := damage
+	if strike != null: amount *= strike.factor(target)
+	if damage_filter.is_valid(): amount *= maxf(0.0, float(damage_filter.call(at)))
+	return maxf(0.0, amount)
 
 
 ## Reconcile a guest's Frame-0 predicted throw with the host's authoritative

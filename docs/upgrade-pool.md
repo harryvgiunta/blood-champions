@@ -2,7 +2,7 @@
 
 The shipping catalog (`scripts/roguelite/mod_catalog.gd`) spans six grades. Ordinary rewards and shops draw only from implemented rows that fit the recipient's equipment. Opt-in Greed compacts expose both the benefit and the price. The original design and balance history follow these current rules.
 
-**Ten ranks.** Every live upgrade and combat skill stacks to 10, except for one-time signed compacts. When both are available, an Ability chest includes a rank-up and a new skill. The stall's Training page sells targeted ranks of compatible skills and held items. The final skill rank counts as two power steps. For current prices and progression, see [the run](run.md#one-currency-and-it-is-gold).
+**Ten ranks.** Every live upgrade and combat skill stacks to 10, except for one-time signed compacts. Ability chests favor two rank-ups and a new technique. Look for an Ability gate after each market. The stall's Training page sells targeted ranks of compatible skills and held items. The final skill rank counts as two power steps. For current prices and progression, see [the run](run.md#one-currency-and-it-is-gold).
 
 Physical limits still apply: three bonus cleave targets or bounces, two bonus pierces or split shafts from skill upgrades, three Arc Split arrows and five extra air jumps. Those upgrades also raise power, speed or movement with every rank. Large chests stop at two extra choices but keep improving gold income.
 
@@ -14,18 +14,18 @@ Physical limits still apply: three bonus cleave targets or bounces, two bonus pi
 
 ## Skill upgrades
 
-Choose one skill at the Armory’s **Skill Lectern**. These upgrades apply to that skill, regardless of weapon. They stack to ten ranks per run. Manual and automatic uses pay for a single basic attack and one charge, even if the skill repeats.
+Choose skills for **F** and **G** from the same pool at the Armory’s **Skill Lectern**. These upgrades apply to both slots, regardless of weapon. They stack to ten ranks per run. Manual and automatic uses pay for a single basic attack and one charge from the chosen slot, even if a skill repeats. Repeats cannot stack transformations, groups of copies or grappling lines.
 
 | Chest | Upgrade | Per rank |
 | --- | --- | --- |
 | Luck | Double Skill (Common) | 10% chance for two uses if Triple Skill did not trigger. |
 | Luck | Triple Skill (Rare) | 5% chance for three uses. Rolls first. |
-| Luck | Melee Reflex (Uncommon, melee) | 5% chance on a damaging melee hit to use the ready skill, aiming at the farthest other enemy within 12 m when ready. The enemy you hit is the fallback. |
+| Luck | Melee Reflex (Uncommon, melee) | 5% chance on a damaging melee hit to use F, or G if F is not ready, aiming at the farthest other enemy within 12 m. The enemy you hit is the fallback. |
 | Damage | Heavy Skill (Common) | +100% skill damage and +20% of base cooldown. One Heavy and one Quick turn a 5-second cooldown into 5.5 seconds. |
-| Stamina | Efficient Skill (Common) | −8 stamina per T activation after attack discounts, minimum 0. |
-| Damage | Level Up Skill (Common) | +1 to the equipped skill’s level, up to level 11. The lectern and inventory show its growth. |
+| Stamina | Efficient Skill (Common) | −8 stamina per skill activation after attack discounts, minimum 0. |
+| Damage | Level Up Skill (Common) | +1 level to both equipped skills, up to level 11. Guaranteed as a choice on floors 1, 11 and 21 while below the cap. |
 | Damage | Cold Throw, Fire Throw, Nature Throw (Common) | One stack of Cold, Burn or Poison respectively per direct or shockwave hit. All three can coexist. |
-| Speed | Quick Skill (Common) | −10% of the equipped skill’s base cooldown, minimum 0.25 seconds. |
+| Speed | Quick Skill (Common) | −10% of each equipped skill’s base cooldown, minimum 0.25 seconds. |
 
 ## Combat healing
 
@@ -49,7 +49,7 @@ their gib bonus and one-second cooldown do not apply to the new items.
 | Victor's Breath | Common / 10 | Restores 20 stamina per credited kill. |
 | Efficient Attacks | Common / 10 | Weapon attacks use 5% less stamina. |
 | Efficient Abilities | Common / 10 | Spells and triggered abilities use 5% less stamina. |
-| Efficient Skill | Common / 10 | T costs 8 less stamina after Efficient Attacks. No further copies are offered while T is free. |
+| Efficient Skill | Common / 10 | F and G cost 8 less stamina after Efficient Attacks. No further copies are offered while skills are free. |
 
 All six work with every weapon class, appear in **Stamina** rewards and ordinary
 shops, and live under Upgrades. Copies stack linearly. At ten stacks, Deep
@@ -74,7 +74,7 @@ downed. Loose copies can be dropped; their bonuses last only for the run.
 | Hunter's Luck | Rare / 10 | 1% chance on a kill; 5% on a Hell Goat, Hell Beast, Gargoyle, Matriarch, elite or boss. |
 | Rich Ground | Rare / 10 | One more safely spaced relic on future combat floors, room permitting. The party uses its strongest stack. Does not add wells or change their flat 25% floor chance. |
 
-Lucky attacks roll highest tier first on direct contacts against surviving hostiles. The first successful tier queues one, two or three attacks; crit and weapon proc coefficient do not change these chances. Each bonus performs its full normal animation and recovery, deals full normal damage, and rolls normal abilities and on-hit effects. Collect your fortune card with **G**. It grants one legal upgrade for your current kit; it does not pay chest gold or hold a gate closed. Uncommon and Rare are available on the first island. Collector's Bounty grants +15% earned gold per rank. Markets offer it alongside Special Delivery, which adds a half-price item per rank, favoring upgrades you already carry.
+Lucky attacks roll highest tier first on direct contacts against surviving hostiles. The first successful tier queues one, two or three attacks; crit and weapon proc coefficient do not change these chances. Each bonus performs its full normal animation and recovery, deals full normal damage, and rolls normal abilities and on-hit effects. Collect your fortune card with **R**. It grants one legal upgrade for your current kit; it does not pay chest gold or hold a gate closed. Uncommon and Rare are available on the first island. Collector's Bounty grants +15% earned gold per rank. Markets offer it alongside Special Delivery, which adds a half-price item per rank, favoring upgrades you already carry.
 
 ### Extra attacks
 
@@ -278,7 +278,7 @@ starter lessons. The combined ability index distinguishes those two kinds.
 
 The run reads the main weapon's class and family and the fitted offhand when dealing a reward. A main-hand swing or shot can turn into a learned weapon technique. Staves qualify for two-handed melee and spell upgrades: left click swings, right click casts, and either wheel direction overheads. Right-click casts guarantee the selected spell starter; physical swings roll spell starters instead. Both can add learned spell layers. An offhand weapon deals its own hits. Learned shield techniques instead roll on successful shield blocks. See [the run guide](run.md#abilities) for ranks and triggers.
 
-**Ember Edge** is an active skill on T, independent of Starter Rites. It ignites your attacks for seven seconds. Level Up Skill increases its fire damage and splash radius; Double and Triple Skill amplify the fire in the same window.
+**Ember Edge** is an active skill on either key, independent of Starter Rites. It ignites your attacks for seven seconds. Level Up Skill increases its fire damage and splash radius; Double and Triple Skill amplify the fire in the same window.
 
 Weapon attacks pay their base stamina cost when committed. A triggered ability
 then pays its authored stamina cost separately; every additional layer pays its

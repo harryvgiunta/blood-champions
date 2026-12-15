@@ -159,10 +159,7 @@ static func trunk_footprint(variant: Dictionary, scale: float) -> float:
 ## tree. The nominal radius let a body's boots stand inside the flare (an ironoak's
 ## bark is a fifth wider at the ground than its taper says) and on the lane the box
 ## made every ironoak a two-metre invisible pillar with a tree painted in the middle
-## of it. The cover anchor is measured off this surface at knee height, which is why
-## the report was that the sticky points were out of proportion to the trees that
-## were rendered: the cover anchor now stands on the bark's widest drawn ring, out
-## at the one radius a standing capsule can lean on.
+## of it. Use the bark's widest drawn ring for the standing capsule instead.
 static func add_trunk_solids(parent: Node3D, at: Vector3, variant: Dictionary, scale: float) -> void:
 	var top := float(variant.get("trunk_height", 0.0)) * scale
 	if parent == null or top <= 0.0:

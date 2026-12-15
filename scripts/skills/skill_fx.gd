@@ -4,7 +4,8 @@ extends RefCounted
 const Rules = preload("res://scripts/skills/skill_rules.gd")
 const Forms = preload("res://scripts/skills/skill_tableaux.gd")
 const Ink = preload("res://scripts/skills/skill_ink.gdshader")
-const KINDS := ["bolt", "tell", "impact", "ring", "slash", "line", "beam", "storm", "wall", "summon"]
+const Pyromancer = preload("res://scripts/skills/pyromancer.gd")
+const KINDS := ["bolt", "tell", "impact", "ring", "slash", "line", "beam", "storm", "wall", "summon", "mortar", "chain"]
 # A top-level Knife Storm with Triple Skill has five fans of thirty knives.
 const RESERVE := 32 # Keep room for fields and warnings during triple volleys.
 const VOLLEY_LIMIT := 150
@@ -20,6 +21,8 @@ class Mark:
 	var span: float
 	var age := 0.0
 	var life: float
+	var lift := 0.0
+	var glow: OmniLight3D
 
 
 class Batch extends MultiMeshInstance3D:
@@ -43,8 +46,32 @@ class Batch extends MultiMeshInstance3D:
 		var t := mark.age / mark.life
 		var pose := mark.pose
 		pose.origin += mark.travel * t
+		var clock := mark.age
+		if mark.lift > 0.0:
+			pose.origin.y += 4.0 * t * (1.0 - t) * mark.lift
+			# Comet strokes need the same parabola to sample earlier positions.
+			clock = mark.lift
+		if mark.glow != null:
+			mark.glow.light_energy = (1.16 + 0.12 * sin(mark.age * 19.0)) * (1.0 - smoothstep(0.85, 1.0, t))
 		multimesh.set_instance_transform(index, pose)
-		multimesh.set_instance_custom_data(index, Color(t, mark.age, mark.size, mark.span))
+		multimesh.set_instance_custom_data(index, Color(t, clock, mark.size, mark.span))
+
+	func light_patch(mark: Mark) -> void:
+		# Echoes on one spot share the most recent patch's light. Limit the
+		# whole batch to one spread of five small, shadowless pools.
+		for other in marks:
+			if other.glow != null and other.pose.origin.distance_to(mark.pose.origin) < mark.size * 0.6:
+				mark.glow = other.glow
+				other.glow = null
+				break
+		if mark.glow == null:
+			if get_child_count() >= 5: return
+			mark.glow = OmniLight3D.new()
+			mark.glow.light_color = Rules.FIRE
+			mark.glow.shadow_enabled = false
+			add_child(mark.glow)
+		mark.glow.position = mark.pose.origin + Vector3.UP * 0.72
+		mark.glow.omni_range = mark.size * 1.34 + 0.72
 
 	func _process(delta: float) -> void:
 		var i := 0
@@ -52,6 +79,7 @@ class Batch extends MultiMeshInstance3D:
 			var mark := marks[i]
 			mark.age += delta
 			if mark.age >= mark.life:
+				if mark.glow != null: mark.glow.queue_free()
 				marks[i] = marks.back()
 				marks.pop_back()
 				_live -= 1
@@ -72,7 +100,7 @@ static func play(parent: Node3D, id: String, kind: String, at: Vector3, to: Vect
 		size: float, seconds: float) -> void:
 	if DisplayServer.get_name() == "headless" or not is_instance_valid(parent) or not parent.is_inside_tree():
 		return
-	if Batch._live >= LIMIT or (Batch._live >= LIMIT - RESERVE and kind in ["impact", "beam", "bolt"]):
+	if Batch._live >= LIMIT or (Batch._live >= LIMIT - RESERVE and kind in ["impact", "beam", "bolt", "mortar"]):
 		return
 	if not Rules.valid(id) or kind not in KINDS or not at.is_finite() or not to.is_finite() \
 			or not is_finite(size) or not is_finite(seconds) or size <= 0.0 or seconds <= 0.0:
@@ -95,11 +123,15 @@ static func play(parent: Node3D, id: String, kind: String, at: Vector3, to: Vect
 	var axis := Basis.IDENTITY
 	var path := to - at
 	match kind:
-		"bolt", "beam", "wall", "line":
+		"bolt", "beam", "wall", "line", "mortar", "chain":
 			mark.span = path.length()
 			axis = _aim(path)
-			if kind == "bolt":
+			if kind == "bolt" or kind == "mortar":
 				mark.travel = path
+				if kind == "mortar":
+					# A clipped chord has less lift, quadratic in the time flown.
+					var fraction := minf(1.0, seconds / Pyromancer.FLIGHT)
+					mark.lift = Pyromancer.HEIGHT * fraction * fraction
 			elif kind == "wall" or kind == "line":
 				axis.y = Vector3.UP
 				at.y += 0.055
@@ -121,12 +153,14 @@ static func play(parent: Node3D, id: String, kind: String, at: Vector3, to: Vect
 			at.y += 0.065
 			if kind == "storm" and id == "fire_tornado":
 				mark.travel = path
-			elif kind == "storm" and id == "phoenix":
+			elif kind == "storm" and id in ["phoenix", "fly"]:
 				axis = _flat(to)
 			else:
 				axis = _slope(parent, at, size)
 	mark.pose = Transform3D(axis, at)
 	batch.append(mark)
+	if kind == "storm" and id == "pyromancer":
+		batch.light_patch(mark)
 
 
 static func _aim(direction: Vector3) -> Basis:

@@ -288,6 +288,11 @@ func _at_readiness(label: String, old_level: int, old_stage_id: int, old_shape: 
 	_check(rolled > 0, "Activated stage has no real rolled encounter")
 	if biome == "arena":
 		_check(specs.is_empty() and director._queue == director._roster, "Pit didn't queue its duel")
+	elif biome == "caves":
+		var remaining := director._roster.duplicate()
+		for spec in specs: remaining.erase(spec)
+		_check(not specs.is_empty() and not remaining.is_empty() and specs.size() + remaining.size() == rolled
+			and remaining == director._queue, "Incomplete cave opening or reserve: " + label)
 	else:
 		_check(specs == director._roster and director._queue.is_empty(), "Incomplete crowd at activation: " + label)
 	return {"level": level, "seed": director.run_seed, "shape": shape, "variation": director.stage_variation,

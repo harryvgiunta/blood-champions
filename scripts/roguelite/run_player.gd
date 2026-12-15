@@ -49,8 +49,8 @@ var player_id := -1
 var engine
 var weapon_id := ""
 var _profile: Dictionary = {}
-var throw_charges := 0
-var _throw_clock := 0.0
+var skill_charges := Vector2i.ZERO
+var _charge_clocks := Vector2.ZERO
 var ability_levels: Dictionary = {}
 ## Only earned ranks appear in ability_levels, at their effective rank. Track
 ## which totals include a starter point so changing hands cannot mint one.
@@ -114,8 +114,8 @@ func set_weapon(id: String) -> void:
 	clear_extra_attacks()
 	weapon_id = id if Weapons.has(id) else ""
 	_profile = Weapons.get_weapon(weapon_id)
-	throw_charges = int(_profile.get("throw_charges", 0))
-	_throw_clock = 0.0
+	skill_charges = Vector2i.ONE * int(_profile.get("throw_charges", 0))
+	_charge_clocks = Vector2.ZERO
 
 
 func active_profile() -> Dictionary:
@@ -125,27 +125,27 @@ func _melee_profile(hand: String) -> Dictionary:
 	return Weapons.get_weapon(body.rig.held_off_id) if hand == "left" else _profile
 
 
-func has_throw() -> bool:
-	return throw_charges > 0 or int(_profile.get("throw_charges", 0)) == 0
+func has_throw(secondary := false) -> bool:
+	return skill_charges[int(secondary)] > 0 or int(_profile.get("throw_charges", 0)) == 0
 
-func spend_throw() -> bool:
-	if not has_throw(): return false
-	if throw_charges > 0: throw_charges -= 1
+func spend_throw(secondary := false) -> bool:
+	if not has_throw(secondary): return false
+	if skill_charges[int(secondary)] > 0: skill_charges[int(secondary)] -= 1
 	return true
 
 
 func regen_throws(delta: float) -> void:
 	var cap := int(_profile.get("throw_charges", 0))
-	var regen := float(_profile.get("throw_regen", 0.0))
-	if throw_charges >= cap or regen <= 0.0:
-		return
-	# A weapon's charge must not make a ready skill unusable.
-	regen = minf(regen, body.combat.skill_interval())
-	_throw_clock += delta
-	if _throw_clock + 0.000001 >= regen:
-		var gained := floori((_throw_clock + 0.000001) / regen)
-		throw_charges = mini(cap, throw_charges + gained)
-		_throw_clock = maxf(0.0, _throw_clock - gained * regen) if throw_charges < cap else 0.0
+	var base := float(_profile.get("throw_regen", 0.0))
+	if base <= 0.0: return
+	for i in 2:
+		if skill_charges[i] >= cap: continue
+		# A weapon's charge must not make either ready skill unusable.
+		var regen := minf(base, body.combat.skill_interval(bool(i)))
+		var elapsed := _charge_clocks[i] + delta
+		var gained := floori((elapsed + 0.00001) / regen)
+		skill_charges[i] = mini(cap, skill_charges[i] + gained)
+		_charge_clocks[i] = maxf(0.0, elapsed - gained * regen) if skill_charges[i] < cap else 0.0
 
 
 ## Reward eligibility follows the piece actually worn, including during a gear
@@ -226,7 +226,7 @@ func gain_ability(id: String, tier: String = Mods.RARITY_COMMON) -> bool:
 
 func inventory_snapshot() -> Dictionary:
 	return {
-		"gear": {"weapon_id": weapon_id, "throw_charges": throw_charges,
+		"gear": {"weapon_id": weapon_id, "throw_charges": skill_charges.x, "skill_f_charges": skill_charges.y,
 			"armor": armor.duplicate(true), "packed_armor": packed_armor.duplicate(true)},
 		"upgrades": {"ability_levels": ability_levels.duplicate(), "included_starters": _included_starters.duplicate(),
 			"ability_tiers": ability_tiers.duplicate(true), "stacks": engine.stacks.duplicate()},
@@ -242,7 +242,8 @@ func restore_inventory(snapshot: Dictionary) -> bool:
 	var main := str(gear.weapon_id)
 	var changed := main != weapon_id
 	set_weapon(main)
-	throw_charges = clampi(int(gear.throw_charges), 0, int(_profile.get("throw_charges", 0)))
+	var cap := int(_profile.get("throw_charges", 0))
+	skill_charges = Vector2i(clampi(int(gear.throw_charges), 0, cap), clampi(int(gear.get("skill_f_charges", cap)), 0, cap))
 	var packed: Dictionary = gear.packed_armor
 	if packed != packed_armor:
 		packed_armor = packed.duplicate(true)
@@ -1189,12 +1190,15 @@ func _landed(ctx: Dictionary) -> void:
 
 
 func _try_melee_throw(struck: Node3D) -> void:
-	if is_downed() or not body.combat.can_trigger_throw() or not engine.chance_roll("melee_throw_chance"):
+	if is_downed(): return
+	# One roll and one cost per hit. Prefer the first slot while both are ready.
+	var secondary: bool = not body.combat.can_trigger_throw()
+	if (secondary and not body.combat.can_trigger_throw(true)) or not engine.chance_roll("melee_throw_chance"):
 		return
 	var enemy: Node3D = director.reflex_throw_target(body.global_position, struck)
 	if enemy != null:
 		var aim: Vector3 = enemy.get_aim_position() if enemy.has_method("get_aim_position") else enemy.global_position + Vector3.UP
-		body.combat.trigger_throw(aim)
+		body.combat.trigger_throw(aim, secondary)
 
 
 ## A proc's own blow landed. It never rolls another proc, by construction: the

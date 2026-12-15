@@ -93,7 +93,7 @@ Full-length tracks, encoded as 48 kHz stereo Vorbis and normalized to `-16 LUFS`
 | `iron_and_mist` | `assets/audio/music/iron_and_mist.ogg` (~2 min 52 s) | Basic fights: *Iron & Mist* |
 | `medieval_jungle` | `assets/audio/music/medieval_jungle.ogg` (~2 min 56 s) | Basic fights: *C#m Medieval Jungle* |
 | `iron_and_shimmer` | `assets/audio/music/iron_and_shimmer.ogg` (~2 min 58 s) | Basic fights: *Iron & Shimmer (No Wobble Bass)* |
-| `boss` | `assets/audio/music/boss_theme.ogg` (~3 min 00 s) | Active faction boss floors (levels 10 and 20) until the boss falls |
+| `boss` | `assets/audio/music/boss_theme.ogg` (~3 min 00 s) | Active faction boss floors (levels 10, 20 and 30) until the boss falls |
 
 The title and Hearthstead share the chill playlist with level-end relief, markets
 and shops. The game picks a random chill song at launch and a random fight song
@@ -168,6 +168,7 @@ inside 20 ms are one contact reported twice and play once.
 | `hit_blunt` | 3 | the same, with a club or a branch in the swinging hand |
 | `staff_knock` | 3 | an unblocked staff blow lands |
 | `hit_dagger` | 8 | the same, cut by a dagger: the slit takes, pitched down and at the top of the impact hierarchy |
+| `ambush_hit` | 3 | a bright metallic snap at the first successful bonus hit from behind, once per opening attack |
 | `block` | 4 | a blow landed on a held guard with nothing else to say - a metal shield or an empty hand (`Combat._block_feedback`, the arena's replicated `_defense_event`) |
 | `block_wood` | 3 | the same, against a wooden shield (`Archer.shield_variant == 3`) or a club/branch/staff in the defender's hand: the blunt take, low and quiet |
 | `block_dagger` | 4 | the same, against a dagger: a bright tink with nothing behind it |

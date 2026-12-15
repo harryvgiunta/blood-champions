@@ -40,6 +40,7 @@ var velocity := Vector3.ZERO
 var flying := true
 var age := 0.0
 var damage := 0.0
+var strike
 var blast_radius := 3.0
 var pierce := 0
 var source_id := -1
@@ -371,14 +372,17 @@ func _handle_hit(hit: Dictionary) -> Leg:
 		else:
 			_victims.erase(id) # This body belongs to the area, not a point hit.
 	elif authoritative_damage and not unit and blast_radius <= 0.0:
+		var factor: float = strike.factor(collider) if strike != null else 1.0
 		if collider.has_method("receive_training_hit"):
-			var fire := EmberEdge.projectile_fire(shooter, collider, damage)
-			collider.call("receive_training_hit", velocity, damage + fire.y)
+			var fire := EmberEdge.projectile_fire(shooter, collider, damage) * factor
+			collider.call("receive_training_hit", velocity, damage * factor + fire.y)
+			if strike != null: strike.landed(collider, damage * factor + fire.y, hit.position)
 			if fire.x > 0.0:
 				shooter.ember_edge.splash(shooter, collider, hit.position, fire.x, fire.y)
 			CombatReceipts.record_target_ping(source_id, hit.position)
 		elif collider.has_method("receive_relic_hit"):
-			collider.call("receive_relic_hit", damage, source_id)
+			collider.call("receive_relic_hit", damage * factor, source_id)
+			if strike != null: strike.landed(collider, damage * factor, hit.position)
 			CombatReceipts.record_target_ping(source_id, hit.position, collider.get("alive") == false)
 	if leg != Leg.STOP:
 		_excluded.append(hit.rid) # Not the body we're aiming at next.
@@ -470,6 +474,10 @@ func _apply_direct(unit: Node3D, at: Vector3, incoming: Vector3 = velocity, amou
 	var before: Variant = unit.get("health")
 	amount *= Elements.multiplier(unit, element, shooter)
 	var fire := EmberEdge.projectile_fire(shooter, unit, amount)
+	if strike != null:
+		var factor: float = strike.factor(unit)
+		amount *= factor
+		fire *= factor
 	amount += fire.y
 	var defense := 0
 	if unit.has_method("receive_melee") and not unit.has_method("block_ranged"):
@@ -481,6 +489,7 @@ func _apply_direct(unit: Node3D, at: Vector3, incoming: Vector3 = velocity, amou
 	var paid := amount if before == null else float(before) - float(unit.get("health"))
 	if paid <= 0.0:
 		return
+	if strike != null: strike.landed(unit, paid, at)
 	if is_instance_valid(source_rig):
 		BloodFx.impact(source_rig, at, direction, paid, false)
 	CombatReceipts.enrich_contact(unit, at, direction, "", "right", false, false,

@@ -16,7 +16,7 @@ extends RefCounted
 ##    stands on a spawn ring, a service point or the gate. The root carries
 ##    `props` (name, position, radius, `blocks`, zone); `blocks` is true only for
 ##    something a body would stand in, so the regression can hold every spawn and
-##    every `G` point clear. Anything that needs to stop a body - a hall, a stake,
+##    every `R` point clear. Anything that needs to stop a body - a hall, a stake,
 ##    a totem - is built by the scene on the town's one solid body instead.
 ## 2. **The village's palette.** Each booth or prop is a local mesh. Compatible
 ##    village paints share surfaces; the fittings retain their own materials.
@@ -145,7 +145,7 @@ static func _toward(at: Vector3, target: Vector3) -> float:
 
 
 ## Split boards tied edge to edge keep the trader and their wares out of
-## the wet. Low enough to walk across; the floor and the G points stay put.
+## the wet. Low enough to walk across; the floor and the R points stay put.
 static func _apron(m: VillageKit.Structure, mats: Dictionary, width: float, length: float) -> void:
 	var step := length / 9.0
 	for i in 9:

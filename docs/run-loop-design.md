@@ -500,7 +500,7 @@ THE BRIARWOOD                  THE HOLLOW BENEATH           THE BLOOD PIT
 
 The first slice writes the contract on a second line under the gate's biome
 label. The proximity triptych, the first-press detail and the hold-to-confirm
-are the next UI step; `G` still takes the gate. The gates remain sealed until
+are the next UI step; `R` still takes the gate. The gates remain sealed until
 the chest is opened, as they are today.
 
 **Which chest stands where.** The contract is the promise, so the level-to-chest

@@ -3,6 +3,7 @@ extends RefCounted
 ## processing nodes. Each elite learns three of its school's five rites; a
 ## boss learns all five. The rotation never consumes the run's loot RNG.
 const Rite = preload("res://scripts/roguelite/elites/elite_rite.gd")
+const MobSenses = preload("res://scripts/mob_senses.gd")
 const Elements = preload("res://scripts/elements.gd")
 const Astral = preload("res://scripts/roguelite/elites/astral_rites.gd")
 const Caldera = preload("res://scripts/roguelite/elites/caldera_rites.gd")
@@ -83,7 +84,7 @@ func step(delta: float) -> void:
 				continue
 			var fixed := cast.target
 			var rule: Dictionary = school_for(cast.rite).BOOK[cast.rite]
-			if rule.get("lock_at_release", false) and _alive(cast.quarry):
+			if rule.get("lock_at_release", false) and _alive(cast.quarry) and MobSenses.can_target(cast.quarry):
 				fixed = cast.quarry.global_position
 			# The field is now independent. Hand back the actor on this edge,
 			# not on the last damage beat or a second timer in the mob brain.
@@ -106,7 +107,7 @@ func step(delta: float) -> void:
 			continue
 		if _clock < float(member.ready) or not _can_open(mob): continue
 		var nearest = director._nearest_body(mob.global_position)
-		if not _alive(nearest): continue
+		if not _alive(nearest) or not MobSenses.can_target(nearest): continue
 		var ids: Array = member.ids
 		# A close-range skill shouldn't starve the rest of a long-range book.
 		for offset in ids.size():
@@ -148,7 +149,7 @@ func begin(mob: Node3D, victim: Node3D, id: String, multiplier := 1.0) -> Rite:
 	var school = school_for(id)
 	if director.is_client() or school == null or not director.rites_open() \
 		or _live.size() >= MAX_ACTIVE or not _alive(mob) or not _alive(victim): return null
-	if not _can_open(mob): return null
+	if not MobSenses.can_target(victim) or not _can_open(mob): return null
 	return _open(mob, victim, id, multiplier)
 
 func _open(mob: Node3D, victim: Node3D, id: String, multiplier: float) -> Rite:

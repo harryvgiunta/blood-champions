@@ -130,7 +130,7 @@ func run() -> void:
 	replica.position = Vector3(3, 0, 0)
 	replica.hide()
 	body.combat.damage_enabled = true
-	body.combat.skill_requested.connect(func(point: Vector3): Runner.launch(world, body, point))
+	body.combat.skill_requested.connect(func(point: Vector3, secondary: bool): Runner.launch(world, body, point, secondary))
 	body.combat.target_mask = 2
 	var shape := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
@@ -204,13 +204,13 @@ func run() -> void:
 func contact_lifetime() -> void:
 	check(Rules.primary_starter(body.rig) == "fireball", "Ember selection keeps the staff starter")
 	var base: float = body.rig.melee_damage("right")
-	near(strike(), base, "ordinary staff damage before T")
+	near(strike(), base, "ordinary staff damage before F")
 	check(not lit(body.rig) and bursts.is_empty() and rolls == 1, "only the starter rolls on an ordinary swing")
 	die = 0.0
 	body.note_attack_landed(target, "right", 10.0, false, Traits.Hit.MELEE)
 	check(not lit(body.rig) and rolls == 1, "even a perfect roll cannot ignite on hit")
-	check(body.combat.begin_throw() and lit(body.rig), "T immediately ignites both ends")
-	near(body.combat.throw_cooldown, Skills.cooldown("ember_edge"), "T commits the skill cooldown")
+	check(body.combat.begin_throw() and lit(body.rig), "F immediately ignites both ends")
+	near(body.combat.throw_cooldown, Skills.cooldown("ember_edge"), "F commits the skill cooldown")
 	near(body.ember_edge.left, 7.0, "ignition always lasts seven seconds")
 	die = 1.0
 	near(strike("overhead"), base + 18.0, "the first paid contact gains fire")
@@ -218,8 +218,8 @@ func contact_lifetime() -> void:
 		"training contact bursts once, on the impact rather than the caster")
 	var before: float = body.ember_edge.left
 	body.note_attack_landed(target, "right", 1.0, false, Traits.Hit.MELEE)
-	check(not body.combat.begin_throw(), "T cannot refresh during cooldown")
-	near(body.ember_edge.left, before, "neither a hit nor refused T extends the window")
+	check(not body.combat.begin_throw(), "F cannot refresh during cooldown")
+	near(body.ember_edge.left, before, "neither a hit nor refused F extends the window")
 	body.ember_edge.advance(body, before - 0.001)
 	check(lit(body.rig) and body.melee_contact_bonus("right", Traits.Hit.MELEE) > 0.0, "the last instant is still lit")
 	body.ember_edge.advance(body, 0.0011)
@@ -402,7 +402,7 @@ func weapons() -> void:
 	replica.show()
 	for id in Player.Weapons.all_ids():
 		equip(id)
-		check(body.combat.begin_throw(), id + " accepts Ember Edge on T")
+		check(body.combat.begin_throw(), id + " accepts Ember Edge on F")
 		var ranged: bool = body.rig.weapon == "bow"
 		var event := Traits.Hit.PROJECTILE if ranged else Traits.Hit.MELEE
 		near(body.melee_contact_bonus("right", event), 18.0, id + " ignites without a proc rank")

@@ -127,7 +127,8 @@ func _circle(delta: float, distance: float, direction: Vector3) -> void:
 func begin_ocular_attack(action: String, victim: CharacterBody3D) -> bool:
 	if replica or not alive or resting or dormant or _rite_held or _newborn_launch or _airborne:
 		return false
-	if _action != "" or state == "STAGGER" or not TIMINGS.has(action) or not _eligible(victim): return false
+	if _action != "" or state == "STAGGER" or not TIMINGS.has(action): return false
+	if not MobSenses.can_target(victim) or not _eligible(victim): return false
 	if _baby() and action not in ["bite", "leap"]: return false
 	if not is_on_floor() or DemonFireScript.cover_clips(self, get_aim_position(), _aim(victim)): return false
 	var offset := victim.global_position - global_position

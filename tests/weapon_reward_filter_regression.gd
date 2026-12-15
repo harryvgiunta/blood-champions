@@ -104,14 +104,24 @@ func check_inventory_sections() -> void:
 		and cards.spell_cast.brief == "Spell casting speed bonus: " + String.num(14.0, 2) + "%",
 		"two Spell Cast copies display fourteen percent without diminishing returns")
 	run.body.skill_id = "ember_edge"
-	check(run.take_mod("level_up_skill").ok, "a staff can level its equipped skill separately from its starter")
+	run.body.skill_f_id = "the_boys"
+	check(run.take_mod("level_up_skill").ok, "a staff can level both equipped skills separately from its starter")
 	cards.clear()
 	for entry in PassiveCard.carried(run.body): cards[entry.id] = entry
-	check(not cards.has("ember_edge") and cards.has("fireball") and cards.fireball.level == 1,
-		"equipping Ember does not introduce a passive rank or replace the staff spell")
+	check(not cards.has("ember_edge") and not cards.has("the_boys") and cards.has("fireball") and cards.fireball.level == 1,
+		"equipping skills does not introduce passive ranks or replace the staff spell")
 	check(cards.has("level_up_skill") and cards.level_up_skill.icon != null
-		and cards.level_up_skill.stats.contains(SkillRules.growth("ember_edge")) and SkillRules.level(run.body) == 2,
-		"the level card explains the equipped skill’s growth and counts the free base level")
+		and cards.level_up_skill.stats.contains("[F] Ember Edge\n" + SkillRules.growth("ember_edge"))
+		and cards.level_up_skill.stats.contains("[G] The Boys\n" + SkillRules.growth("the_boys"))
+		and cards.level_up_skill.stats.contains("Level 2/") and SkillRules.level(run.body) == 2,
+		"the level card explains each binding’s growth and counts the free base level")
+	run.body.skill_id = "fly"
+	run.body.skill_f_id = "ambush"
+	check(run.take_mod("quick_throw").ok, "a staff can speed up both skill clocks")
+	for entry in PassiveCard.carried(run.body): cards[entry.id] = entry
+	check(cards.has("quick_throw") and cards.quick_throw.stats.contains("[F] Fly: 8.73 s")
+		and cards.quick_throw.stats.contains("[G] Ambush: 10.44 s"),
+		"Quick Skill discounts the reduced level-two base on both keys")
 	free_run(run)
 
 
@@ -204,6 +214,7 @@ func check_skill_upgrades() -> void:
 	for weapon in ["sword_short", "sword_great", "dagger_iron", "staff_fire", "bow_long", "xbow_auto"]:
 		var run := new_run(weapon)
 		run.body.skill_id = "meteor"
+		run.body.skill_f_id = "avatar"
 		var tags := run.carrier_tags()
 		var shop := Mods.roll_shelf(run.engine.rng, Mods.SOURCE_STALL, 1, universal.size(), 0, excluded, tags)
 		var cache := Mods.roll_shelf(run.engine.rng, Mods.SOURCE_CACHE, 1, universal.size(), 0, excluded, tags)
@@ -212,8 +223,10 @@ func check_skill_upgrades() -> void:
 				"%s can collect %s in ordinary shops and loot with Meteor equipped" % [weapon, id])
 		check(run.take_mod("melee_throw").ok == tags.has("melee"), "%s still needs melee contact for Reflex" % weapon)
 		var quick := PassiveCard.carried(run.body).filter(func(entry): return entry.id == "quick_throw")
-		check(quick.size() == 1 and quick[0].stats.contains(String.num(SkillRules.cooldown("meteor") * 1.1, 2)),
-			"the cooldown shown includes Heavy and Quick on the selected skill")
+		check(quick.size() == 1
+			and quick[0].stats.contains("[F] Meteor: " + String.num(SkillRules.cooldown("meteor") * 1.1, 2))
+			and quick[0].stats.contains("[G] Avatar: " + String.num(SkillRules.cooldown("avatar", 2) * 1.1, 2)),
+			"the cooldown card includes Heavy and Quick on each selected skill")
 		free_run(run)
 	var unarmed := new_run("")
 	check(unarmed.chest_draft(Mods.CHEST_DAMAGE, Mods.RARITY_COMMON, 100).has("level_up_skill"),

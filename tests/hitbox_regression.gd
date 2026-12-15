@@ -165,13 +165,13 @@ func run() -> void:
 	check(is_equal_approx(target.health, 100.0), "Replicas cannot apply headshot damage")
 	target.authoritative = true
 
-	target.rig.set_cover(false, Vector3.UP, 1.0, false, Vector3.ZERO)
+	target.rig.set_crouch(1.0)
 	target.rig.advance_animation(STEP)
 	var crouched_head: Vector3 = target.head_hitbox_center()
 	check(crouched_head.y < standing_head.y - 0.4, "Crouching lowers the head zone with the skeleton")
 	check(Hitbox.is_headshot(target, crouched_head), "The crouched head is still a head zone")
 	check(not Hitbox.is_headshot(target, standing_head), "The standing head height is no longer the crouched head")
-	target.rig.set_cover(false, Vector3.ZERO, 0.0, false, Vector3.ZERO)
+	target.rig.set_crouch(0.0)
 	target.rig.advance_animation(STEP)
 
 	# --- The live mobs' zones: the imported rig's head above the shoulders. ---
@@ -261,7 +261,7 @@ func run() -> void:
 	check(is_equal_approx(shooter_target.health, 70.0), "An arrow that hits the body deals base damage")
 	check(pierced_skin(shooter_target, body_shaft), "The body shaft crosses the actual clothing with its point inside")
 	var upright := head_shaft.global_position
-	shooter_target.rig.set_cover(false, Vector3.UP, 1.0, false, Vector3.ZERO)
+	shooter_target.rig.set_crouch(1.0)
 	shooter_target.rotation.y += 0.72
 	shooter_target.rig.advance_animation(0.24)
 	await process_frame

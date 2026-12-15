@@ -47,7 +47,7 @@ func run() -> void:
 	var desk: Vector3 = game.quartermaster_desk.global_position
 	game.controller.body_for_peer(1).global_position = desk
 	check(game.service_at(desk) == "quartermaster", "the desk resolves as the quartermaster")
-	check(game.interact_at(1, desk) == "quartermaster", "G opens the quartermaster")
+	check(game.interact_at(1, desk) == "quartermaster", "R opens the quartermaster")
 	check(game.quartermaster.is_open(), "the shop is open")
 	check(game.quartermaster.stock_rows().size() == QuartermasterMenu.STOCK.size(),
 		"every stocked row is on the board (%d)" % game.quartermaster.stock_rows().size())

@@ -264,14 +264,14 @@ func _drive_strike_stance(load: float, drive: float, release: float, yaw: float,
 	super(load, drive, release, yaw, amplitude, forward_transfer)
 
 
-func _apply_cover_crouch(lower_only: bool, preserve_strike: bool) -> void:
+func _apply_crouch(lower_only: bool, preserve_strike: bool) -> void:
 	if not _grounded or not _traveling or preserve_strike:
 		super(lower_only, preserve_strike)
 		return
 	# The crouch take only travels forward. Keep the hunch and bend onto the
 	# directional take's own ankle targets instead of walking ahead underneath it.
 	if not lower_only:
-		for bone in _cover_bones:
+		for bone in _trunk_bones:
 			if bone != _bones.pelvis:
 				skeleton.set_bone_pose(bone, skeleton.get_bone_pose(bone).interpolate_with(_crouch_pose[bone], _crouch_amount))
 	super(true, true)

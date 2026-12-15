@@ -2,7 +2,7 @@ class_name WarbandTips
 extends CanvasLayer
 ## GHOST OF THE WARBAND: the one hint channel, and the whole of the tutorial.
 ##
-## A tip is a key and a command - `G · CUT THE LATCH`, `RMB · GUARD` - under
+## A tip is a key and a command - `R · CUT THE LATCH`, `RMB · GUARD` - under
 ## the crosshair, up for a few seconds, then gone. It never pauses the tree, never
 ## takes the pointer and never opens twice: a beat that re-announces itself cannot
 ## nag. Nothing in the warband explains itself in a paragraph any more; the game
@@ -28,7 +28,7 @@ const BOTTOM := 208.0
 ## The tokens that become a key tile. A token with an underscore is one key with a
 ## two-word name: `WHEEL_UP` prints WHEEL UP on one tile.
 const KEYS := ["F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "G", "I", "K", "R",
-	"T", "O", "M", "C", "Q", "E", "Z", "6", "TAB", "ESC", "ENTER", "SPACE", "SHIFT",
+	"F", "O", "M", "C", "Q", "E", "Z", "6", "TAB", "ESC", "ENTER", "SPACE", "SHIFT",
 	"CTRL", "LMB", "RMB", "MOUSE", "WHEEL_UP", "WHEEL_DOWN", "W", "A", "S", "D",
 	"[", "]"]
 
@@ -55,7 +55,7 @@ func _ready() -> void:
 	set_process(false)
 
 
-## Offer a tip once. `keys` is a space-separated token line (`"HOLD G"`,
+## Offer a tip once. `keys` is a space-separated token line (`"HOLD R"`,
 ## `"W A S D"`, `""` for words only) and `text` is one command in capitals.
 ## Returns false when this id was already offered, or the tip is empty.
 func tip(id: String, keys: String, text: String, seconds: float = HOLD) -> bool:

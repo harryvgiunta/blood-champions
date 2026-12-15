@@ -31,7 +31,7 @@ func stand(frames: int) -> void:
 	for frame in frames:
 		# The owner submits neutral controls every tick, not just on release.
 		rig.set_roll(-1.0, Vector3.FORWARD)
-		rig.set_cover(false, Vector3.ZERO, 0.0, false, Vector3.ZERO)
+		rig.set_crouch(0.0)
 		rig.set_locomotion(Vector3.ZERO, true)
 		advance(1)
 
@@ -110,7 +110,7 @@ func interruptions() -> void:
 	for action in ["guard", "crouch", "roll", "air", "travel", "gear", "hit", "ability"]:
 		match action:
 			"guard": check(host.combat.start_block(Vector3.FORWARD), "Rest accepts guard")
-			"crouch": rig.set_cover(false, Vector3.ZERO, 1.0, false, Vector3.ZERO)
+			"crouch": rig.set_crouch(1.0)
 			"roll": rig.set_roll(0.35, Vector3.FORWARD)
 			"air": rig.set_locomotion(Vector3.ZERO, false) # Apex: zero velocity is not planted.
 			"travel": rig.set_locomotion(Vector3.FORWARD * 2.0, true)
@@ -122,7 +122,7 @@ func interruptions() -> void:
 		check(rig._rest_weight < 0.01, "%s takes priority over rest" % action)
 		match action:
 			"guard": host.combat.stop_block()
-			"crouch": rig.set_cover(false, Vector3.ZERO, 0.0, false, Vector3.ZERO)
+			"crouch": rig.set_crouch(0.0)
 			"roll": rig.set_roll(-1.0, Vector3.FORWARD)
 			"air", "travel": rig.set_locomotion(Vector3.ZERO, true)
 			"hit": advance(7)

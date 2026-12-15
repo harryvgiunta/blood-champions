@@ -3,8 +3,7 @@ extends RefCounted
 ##
 ## A damageable keeps its single physical capsule; a head zone is a logical
 ## damage volume, so arrows and swords need no extra collision layers, RIDs or
-## second hitbox body. Zones read the animated head joint, which keeps crouch,
-## cover lean and roll poses honest.
+## second hitbox body. Zones follow the animated head through crouches and rolls.
 ##
 ## Arrow hits are points on the body capsule and use `is_headshot`. Blade hits
 ## use `blade_headshot` because a shape query's rest point can sit anywhere in

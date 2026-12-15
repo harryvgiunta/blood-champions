@@ -8,6 +8,7 @@ signal finished(id: String)
 signal layer_started(runner: Node)
 
 const AbilityRules = preload("res://scripts/ability_rules.gd")
+const SkillEffects = preload("res://scripts/skills/skill_effects.gd")
 const AirJump = preload("res://scripts/warband/air_jump_state.gd")
 const Stamina = preload("res://scripts/stamina.gd")
 const NO_CUES := []
@@ -39,6 +40,7 @@ var active_victims: Dictionary = {}
 var proc_rng := RandomNumberGenerator.new()
 var roll_sample: Callable
 var power := 1.0
+var strike: SkillEffects.Strike
 var charge := 1.0
 var playback_rate := 1.0
 var layered := false
@@ -83,7 +85,7 @@ func _resolve_proc(seconds: float, draw: float, shield_block: bool) -> bool:
 	var run = actor.roguelite
 	if staff:
 		cast_rate = rig.spell_attack_rate() * (run.spell_cast_scale() if run != null else 1.0)
-	var owned: Dictionary = run.ability_levels if run != null else {}
+	var owned: Dictionary = run.ability_levels if run != null else actor.get_meta(&"boy_abilities", {})
 	var winner: Dictionary = {}
 	var best := 0
 	if staff_cast:
@@ -130,9 +132,6 @@ func _resolve_proc(seconds: float, draw: float, shield_block: bool) -> bool:
 	if shield_block:
 		shield_counter = true
 		combat.stop_block()
-		if is_instance_valid(combat.cover) and combat.cover.active:
-			combat.cover.exit()
-			rig.set_cover(false, Vector3.ZERO, combat.cover.crouch_amount, false, Vector3.ZERO)
 	_begin(winner, best, rate, draw, false)
 	return true
 
@@ -151,7 +150,7 @@ func activate_enemy(definition: Dictionary) -> Dictionary:
 		var bow_ready: bool = AbilityRules.type_of(definition) == AbilityRules.TYPE_BOW \
 			and rig.phase in ["DRAWING", "HOLDING", "RELEASE", "RECOVER"]
 		if combat.blocking or rig._roll_progress >= 0.0 or rig.slide_progress >= 0.0 or rig._step_progress >= 0.0 \
-				or (rig.phase != "READY" and not bow_ready) or (is_instance_valid(combat.cover) and combat.cover.active):
+				or (rig.phase != "READY" and not bow_ready):
 			return {"ok": false}
 	if AbilityRules.needs_standing(definition) and not _stand_before_melee():
 		return {"ok": false}
@@ -166,6 +165,9 @@ func _begin(definition: Dictionary, level: int, rate: float, draw: float, mobile
 	var run = actor.get("roguelite")
 	var facing := _facing(definition)
 	power = AbilityRules.proc_power(str(definition.id), level) if actor.has_method("resolve_weapon_attack") else 1.0
+	# Staff layers are part of the paid swing; only its primary action reveals.
+	var effect: Dictionary = definition.get("effect", AbilityRules.Traits.EMPTY_EFFECT)
+	strike = SkillEffects.commit(actor, not layered) if effect.get("kind", "") != "ward" else null
 	charge = draw
 	playback_rate = maxf(rate, 0.01)
 	if AbilityRules.Traits.supports(definition, "ability_recast_chance") \
@@ -220,9 +222,8 @@ func _facing(definition: Dictionary) -> Vector3:
 ## A skill that cannot be performed from a crouch stands the owner up first. The rig drops its own crouch blend in `begin_ability`;
 ## the controller owns the capsule, the camera height and the crouch intent.
 func _stand_before_melee() -> bool:
-	if is_instance_valid(combat) and is_instance_valid(combat.cover):
-		return combat.cover.force_stand()
-	return true
+	var crouch = actor.get("crouch")
+	return not is_instance_valid(crouch) or crouch.force_stand()
 
 
 ## Movement consumers advance the same runner once. A missed or cancelled
@@ -411,6 +412,7 @@ func _finish(completed := false) -> void:
 	var ended := active_id
 	active = false
 	shield_counter = false
+	strike = null
 	casting_spell = false
 	active_id = ""
 	active_definition = {}

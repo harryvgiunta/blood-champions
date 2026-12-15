@@ -1440,8 +1440,7 @@ func set_poise(blocking: bool, crouched: bool) -> void:
 		if not is_instance_valid(_rig):
 			return
 		_rig.set_blocking(blocking, -global_basis.z)
-		_rig.set_cover(false, Vector3.ZERO,
-			CROUCH_AMOUNT if crouched and not blocking else 0.0, false, Vector3.ZERO)
+		_rig.set_crouch(CROUCH_AMOUNT if crouched and not blocking else 0.0)
 		return
 	if _attack_playing or _hit_playing or _combat_state == "CAST":
 		return

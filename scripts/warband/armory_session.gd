@@ -15,7 +15,7 @@ const MOVED := "Stand beside the exhibit in your living body."
 
 var sequence := 0
 var world_tag := 0 # delivered by the host after field_ready on this world
-var pending := {} # guest: its own deliberate G, never a command to buy from the host
+var pending := {} # guest: its own deliberate R, never a command to buy from the host
 var offers := {} # host: peer -> one unspent, unpredictable stand challenge
 var seen := {} # high-water mark, not an ever-growing receipt book
 

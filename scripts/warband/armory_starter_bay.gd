@@ -108,7 +108,7 @@ func show_rows(rows: Array) -> void:
 			stand.chosen = selected
 			stand.seal.visible = selected
 			var role: String = "DUAL WIELD" if ability == Rules.DUAL_STARTER else PLACES[slot].role
-			stand.prompt.text = role + "   /   RANK 1" + ("   /   CHOSEN" if selected else "   /   G · TAKE")
+			stand.prompt.text = role + "   /   RANK 1" + ("   /   CHOSEN" if selected else "   /   R · TAKE")
 			stand.prompt.modulate = Color("ffd380") if selected else Color("d6eaf0")
 		shown |= 1 << slot
 	for i in _stands.size():

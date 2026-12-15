@@ -1,5 +1,5 @@
 extends SceneTree
-## One real twenty-stage expedition. Enemies die through their damage handlers;
+## One real thirty-stage expedition. Enemies die through their damage handlers;
 ## every human reward is opened and picked before the director can travel.
 const Director = preload("res://scripts/roguelite/run_director.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
@@ -44,8 +44,9 @@ func check_boards() -> void:
 	var blood := 0
 	for sample in 256:
 		preview.run_seed = sample * 104729 + 17
-		var next := 2 if sample % 2 == 0 else 12
-		var destination := "wilderness" if next == 2 else "caves"
+		var block := sample % 3
+		var next := 2 + block * 10
+		var destination: String = ["wilderness", "caves", "sanctuary"][block]
 		var board := preview._gate_contracts(next)
 		expect(board == preview._gate_contracts(next), "route board is seeded and repeatable")
 		expect(board.size() == 3, "ordinary combat offers three choices")
@@ -67,15 +68,15 @@ func check_boards() -> void:
 		expect(doubled == 1, "one challenge on every combat board")
 		expect(pits <= 1, "a board replaces at most one destination with Blood Pit")
 		blood += pits
-		for fixed in [1, 3, 6, 9, 10, 11, 13, 16, 19, 20]:
+		for fixed in [1, 3, 6, 9, 10, 11, 13, 16, 19, 20, 21, 23, 26, 29, 30]:
 			var fixed_board := preview._gate_contracts(fixed)
 			expect(fixed_board.size() == 1, "fixed stage and transition have one gate")
-			expect(fixed_board[0].biome == ("wilderness" if fixed <= 10 else "caves"),
+			expect(fixed_board[0].biome == ("wilderness" if fixed <= 10 else "caves" if fixed <= 20 else "sanctuary"),
 				"fixed destinations cannot roll Blood Pit or the wrong biome")
 			expect(fixed_board[0].trial == "open", "fixed stage has no combat trial surcharge")
 			expect(fixed_board[0].chest.surface != Mods.CHEST_KEY, "no fixed gate or trading stop promises Key")
 	expect(blood >= 98 and blood <= 158, "Blood Pit frequency is approximately half, observed %d/256" % blood)
-	expect(preview._gate_contracts(21).is_empty(), "there is no endless route after Cave")
+	expect(preview._gate_contracts(31).is_empty(), "there is no route beyond the Sanctuary boss")
 	preview.free()
 
 func check_palette() -> void:
@@ -233,8 +234,8 @@ func claim_rewards() -> void:
 	var floor_number := run.level
 	var promised: Dictionary = run.active_contract.chest
 	var owed := run._owed_chests.keys()
-	var opener := floor_number in [1, 11]
-	var boss := floor_number in [10, 20]
+	var opener := floor_number in [1, 11, 21]
+	var boss := floor_number in [10, 20, 30]
 	var copies := int(promised.get("mult", 1))
 	var primary_owners: Array[int] = []
 	var damage_owners: Array[int] = []
@@ -278,7 +279,8 @@ func claim_rewards() -> void:
 		actor.global_position = box.global_position + Vector3.BACK
 		var offers := run._offers_for(serial, claimant)
 		if payload.surface == Mods.CHEST_DAMAGE and not payload.has("contract"):
-			expect(not offers.is_empty(), "each opener Damage lid offers its owner actual cards")
+			expect(not offers.is_empty() and offers.count("level_up_skill") == int(not player.mod_at_cap("level_up_skill")),
+				"each opener Damage lid offers its owner an F/G rank while eligible")
 			for id in offers:
 				expect(Mods.in_chest_surface(id, Mods.CHEST_DAMAGE) and Mods.rarity_of(id) == Mods.RARITY_COMMON
 					and Mods.row_fits_carrier(id, player.carrier_tags()), "bonus cards fit their owner's kit, surface and tier")
@@ -311,13 +313,13 @@ func claim_rewards() -> void:
 		expect(not run._owed_chests.has(serial), "a settled reward retires its debt")
 		if serial != owed.back():
 			run.advance_level()
-			if floor_number == 20: run._finish_run(true)
+			if boss: run._finish_run(true)
 			expect(run.run_active and run.level == floor_number and gates().is_empty() and receipt.is_empty(),
 				"each remaining debt, including the last party chest, still blocks travel and victory")
 			if not run.run_active: return
 	for seat in [1, GUEST]:
 		expect(primary_owners.count(seat) == copies, "each player received the promised number of primary chests")
-		expect(damage_owners.count(seat) == (1 if opener else 0), "each player gets exactly one bonus Damage lid on floors 1 and 11 only")
+		expect(damage_owners.count(seat) == (1 if opener else 0), "each player gets exactly one bonus Damage lid per biome opener")
 
 func execute() -> void:
 	check_boards()
@@ -372,13 +374,13 @@ func execute() -> void:
 	var cycle := {}
 	var last_stage: Node = null
 	var visited: Array[int] = []
-	for floor_number in range(1, 21):
+	for floor_number in range(1, 31):
 		if not run.run_active or not run.players.has(GUEST):
 			break
 		await physics_frame
 		await physics_frame
 		visited.append(run.level)
-		var campaign := "wilderness" if floor_number <= 10 else "caves"
+		var campaign := "wilderness" if floor_number <= 10 else "caves" if floor_number <= 20 else "sanctuary"
 		var local_stage := (floor_number - 1) % 10 + 1
 		expect(run.level == floor_number and run.run_biome_id == campaign, "fixed global and local biome progress")
 		expect(run.market_level == (local_stage in [3, 6]) and run.shop_level == (local_stage in [3, 6, 9]) and run.boss_level == (local_stage == 10),
@@ -390,12 +392,18 @@ func execute() -> void:
 		mirror_state()
 		if run.boss_level:
 			var audio = root.get_node("Audio")
-			expect(audio.music_track == audio.BOSS_TRACK, "both boss floors use the game's boss theme")
-		if floor_number == Director.FINAL_LEVEL:
+			expect(audio.music_track == audio.BOSS_TRACK, "all boss floors use the game's boss theme")
+		if run.biome_id == "sanctuary":
 			expect(run.stage.arena_layout.id == "black_sanctuary" and guest.stage.arena_layout.id == "black_sanctuary",
-				"the host and late state both stand on the fixed finale")
+				"the host and joining guest reach the Sanctuary on floor %d" % floor_number)
+			if not run.shop_level:
+				var species := run._roster.map(func(spec): return spec.species)
+				for id in ["ashen_gargoyle", "brimstone_ram", "magma_salamander"]:
+					expect(id in species, "floor %d fields %s" % [floor_number, id])
 			for mob in run.live_mobs():
-				if run._mob_specs[mob.get_instance_id()].get("boss", false):
+				var spec: Dictionary = run._mob_specs[mob.get_instance_id()]
+				if spec.get("boss", false):
+					expect(spec.species in ["brimstone_ram", "ashen_gargoyle"], "the final boss belongs to the Caldera")
 					var at: Vector3 = run._mob_events[str(mob.name)].at
 					var altar: Vector3 = run.stage.global_position
 					if mob is Director.FlyingScript:
@@ -420,11 +428,15 @@ func execute() -> void:
 		if floor_number == 11:
 			expect(bool(run.admin_stand_chests().ok), "the admin can re-deal a settled biome opener")
 			claim_rewards()
-		if floor_number == 20:
+		if floor_number == 30:
 			break
 		var board := gates()
+		if floor_number == 20:
+			run._finish_run(true)
+			expect(run.run_active and receipt.is_empty() and board.size() == 1 and run.keys_earned == 6,
+				"the settled Cave opens one Sanctuary gate instead of paying victory")
 		var next := floor_number + 1
-		var fixed := next in [3, 6, 9, 10, 11, 13, 16, 19, 20]
+		var fixed := next % 10 in [0, 1, 3, 6, 9]
 		expect(board.size() == (1 if fixed else 3), "physical gate count follows next-stage cadence")
 		if board.is_empty():
 			break
@@ -432,8 +444,8 @@ func execute() -> void:
 		for gate in board:
 			var payload := Props.payload_of(gate)
 			expect(gate.get_node("Model").glow == Props.gate_glow(payload), "live gate model displays its real reward")
-			if next == Director.FINAL_LEVEL:
-				expect(payload.title == "BLACK SANCTUARY", "the final gate names its actual destination")
+			if next in [21, 30]:
+				expect(payload.title == "BLACK SANCTUARY", "the Sanctuary entry and final gate name their destination")
 			if payload.biome == "arena":
 				selected = payload.contract
 		var forged := selected.duplicate(true)
@@ -446,7 +458,7 @@ func execute() -> void:
 		if fixed:
 			run.advance_level("arena")
 			expect(run.level == floor_number, "fixed stages reject arbitrary Blood Pit requests")
-		if floor_number in [1, 19]:
+		if floor_number in [1, 19, 20, 29]:
 			var retained: Node = run.stage
 			run._advance(str(selected.biome), selected, true)
 			expect(run.is_preparing() and run.stage == retained and run.level == floor_number,
@@ -457,11 +469,11 @@ func execute() -> void:
 			expect(not run.is_preparing(), "prepared gate commits")
 		else:
 			run._advance(str(selected.biome), selected, false)
-	expect(visited == range(1, 21), "the real lifecycle visits exactly twenty stages")
-	expect(not run.run_active and receipt.get("reason") == "victory" and receipt.get("level") == 20
-		and receipt.get("keys_earned") == 6,
-		"the final Key claim ends the expedition with both boss bounties banked exactly once")
-	expect(run.stage == null and gates().is_empty(), "victory leaves no level21 ground or portal")
+	expect(visited == range(1, 31), "the real lifecycle visits all thirty stages")
+	expect(not run.run_active and receipt.get("reason") == "victory" and receipt.get("level") == 30
+		and receipt.get("keys_earned") == 9,
+		"the final Key claim ends the expedition with three boss bounties banked exactly once")
+	expect(run.stage == null and gates().is_empty(), "victory leaves no further ground or portal")
 	expect("Victory" in world.roguelite_hud._recap_title.text, "victory has its own visible outcome")
 	if not receipt.is_empty():
 		guest.apply_event(receipt)

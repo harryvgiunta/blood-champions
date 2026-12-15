@@ -98,6 +98,7 @@ var total := 0
 var issued := 0
 var cap := 0
 var clock := 0.4
+var interval := BEAT
 var safe_center := Vector3.ZERO
 var safe_radius := 0.0
 var safe_posts := PackedVector3Array()
@@ -252,7 +253,7 @@ func beat_due(delta: float) -> bool:
 	clock -= delta
 	if clock > 0.0:
 		return false
-	clock = BEAT
+	clock = interval
 	return true
 
 

@@ -94,17 +94,17 @@ func _test_wire_authority(holder: Node3D) -> void:
 	# The loops keep the wire as their authority: a sample reconstructs the
 	# owner's crouched draw pose on the replica, and local frames between two
 	# samples never invent a pose of their own.
-	source.set_cover(true,Vector3.BACK,1.0,true,Vector3.LEFT)
+	source.set_crouch(1.0)
 	source.aim_at(Vector3(0,1.4,12))
 	source.begin_draw()
 	source.advance_animation(0.8)
 	source._update_pose(0.0)
-	replica.set_cover(true,Vector3.BACK,1.0,true,Vector3.LEFT)
+	replica.set_crouch(1.0)
 	replica.apply_animation_state(source.get_animation_state())
 	replica.advance_animation(0.2)
 	replica.apply_animation_state(source.get_animation_state())
 	check(replica._bone_world(replica._bones.Head).origin.distance_to(source._bone_world(source._bones.Head).origin) < 0.005,"A replicated draw rebuilds the owner's crouched pose exactly")
-	replica.set_cover(false,Vector3.BACK,0.0,false,Vector3.ZERO)
+	replica.set_crouch(0.0)
 	replica.set_locomotion(Vector3(0,0,-5.0),true)
 	var strides: Array[float] = []
 	for frame in 30:
@@ -264,13 +264,13 @@ func _test_jump_arc(holder: Node3D) -> void:
 
 func _test_slide_jump(holder: Node3D) -> void:
 	var rig := _build(holder)
-	rig.set_cover(false,Vector3.ZERO,1.0,false,Vector3.ZERO)
+	rig.set_crouch(1.0)
 	rig.set_slide(0.5,Vector3.FORWARD)
 	rig.set_locomotion(Vector3.FORWARD*5.0,true)
 	for frame in 12:
 		rig.advance_animation(FRAME)
 	var folded := rig.get_joint_positions()
-	rig.set_cover(false,Vector3.ZERO,0.0,false,Vector3.ZERO)
+	rig.set_crouch(0.0)
 	rig.set_slide(-1.0,Vector3.FORWARD)
 	rig.set_locomotion(Vector3(0,6,-5),false)
 	rig._update_pose(0.0)

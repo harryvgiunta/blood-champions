@@ -157,7 +157,7 @@ func _advance() -> void:
 	await physics_frame
 	_step(true)
 	victim.combat.set_aim(actors[0].global_position + Vector3.UP * 1.15)
-	victim.step(DT, [], Engine.get_physics_frames())
+	victim.step(DT, [])
 	victim.rig.advance_animation(DT)
 	await RenderingServer.frame_post_draw
 

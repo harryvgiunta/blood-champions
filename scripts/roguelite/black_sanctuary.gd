@@ -32,7 +32,7 @@ static func posts(ground, rng: RandomNumberGenerator, rolls: Array[Dictionary], 
 	for i in rolls.size():
 		var spec := rolls[i]
 		var at := Vector3.INF
-		if i < stations.size():
+		if i < stations.size() and spec.species != SALAMANDER.species:
 			# Altar first, then one sentry for each stained-glass wing.
 			at = ground.mob_foot(Vector2(stations[i][0], stations[i][2]))
 		elif spec.species == RAM.species and rams < 2:

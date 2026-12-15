@@ -328,7 +328,7 @@ func _ready() -> void:
 	max_health = float(profile.health)
 	health = max_health
 	home = global_position
-	if is_instance_valid(player):
+	if MobSenses.can_target(player):
 		var facing := player.global_position - global_position
 		facing.y = 0.0
 		if facing.length_squared() > 0.0001:
@@ -535,7 +535,7 @@ func _charge_reach() -> float:
 
 ## Commit to a player and charge. Forest watchers override this wake rule.
 func hunt(target: Node3D) -> void:
-	if replica or not alive or not is_instance_valid(target) or target.get("alive") == false or target.get("downed") == true:
+	if replica or not alive or not MobSenses.can_target(target) or target.get("alive") == false or target.get("downed") == true:
 		return
 	var body := target as CharacterBody3D
 	if body == null:
@@ -555,8 +555,8 @@ func hunt(target: Node3D) -> void:
 ## True while this body has a pursuit of its own.
 func hunting() -> bool:
 	if wave_pursuit:
-		return alive and is_instance_valid(player) and _is_hostile(player)
-	return alive and _senses.aggressive()
+		return alive and MobSenses.can_target(player) and _is_hostile(player)
+	return alive and _senses.aggressive() and MobSenses.can_target(_senses.target)
 
 
 func _physics_process(delta: float) -> void:
@@ -591,6 +591,16 @@ func _physics_process(delta: float) -> void:
 			_state_time += delta * _motion_rate
 		_advance_presentation()
 		return
+	# Draws, gaze and flight track between brain ticks. Lose the lock before
+	# any of them can aim again, without redirecting a committed blow.
+	if _target != null and not MobSenses.can_target(_target):
+		if _senses.target == _target:
+			_senses.clear()
+		if wave_pursuit and player == _target:
+			player = null # The wave roster still owns the body for area hits and reveal.
+		_target = null
+		_move_intent = Vector3.ZERO
+		_face_intent = Vector3.ZERO
 	# Gate the shared watcher, wildkin, ocular and flight clocks before
 	# contact or LOD banking. Keep the simulated velocity (including a leap)
 	# for thaw, but publish no travel while the capsule is held.
@@ -1536,14 +1546,16 @@ func _resolve_target() -> CharacterBody3D:
 	var nearest := INF
 	var best: CharacterBody3D = null
 	for candidate in targets:
-		if not is_instance_valid(candidate) or candidate.get("alive") == false:
+		if not MobSenses.can_target(candidate) or candidate.get("alive") == false:
 			continue
 		var offset := candidate.global_position - global_position
 		var planar := offset.x * offset.x + offset.z * offset.z
 		if planar < nearest:
 			nearest = planar
 			best = candidate
-	return best if is_instance_valid(best) else player
+	if best != null:
+		return best
+	return player if MobSenses.can_target(player) else null
 
 
 ## Players this mob could hunt, including its current quarry.
@@ -1587,7 +1599,7 @@ func _eye_height() -> float:
 	return maxf(0.7, float(profile.get("height", 1.8)) * MobSenses.EYE_HEIGHT_FRACTION)
 
 
-## Huntable rangers: alive and outside the town's safe ring.
+## Hostility also gates incidental hits. Ambush only affects target selection.
 func _is_hostile(candidate: Node3D) -> bool:
 	if not is_instance_valid(candidate) or candidate == self or candidate.get("alive") == false:
 		return false
@@ -1912,7 +1924,7 @@ func note_attacker(attacker: Node3D) -> void:
 func _respond_to_attack() -> void:
 	var attacker: Node3D = _attacker if is_instance_valid(_attacker) else null
 	_attacker = null
-	if attacker != null and not _is_hostile(attacker):
+	if attacker != null and (not MobSenses.can_target(attacker) or not _is_hostile(attacker)):
 		return
 	if attacker == null:
 		# Unattributed damage (no shooter named): the nearest ranger will do.
@@ -1929,7 +1941,7 @@ func _respond_to_attack() -> void:
 func hear_alert(attacker: Node3D, at: Vector3) -> void:
 	if not alive or replica:
 		return
-	if is_instance_valid(attacker) and not _is_hostile(attacker):
+	if is_instance_valid(attacker) and (not MobSenses.can_target(attacker) or not _is_hostile(attacker)):
 		return
 	# A pack answers its own cry: the hunt is the gameplay, so the body comes
 	# back for it and parks again when the pursuit clock runs out.

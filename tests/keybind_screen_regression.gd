@@ -19,7 +19,7 @@ const SettingsScript = preload("res://scripts/ui/settings_menu.gd")
 ## The keys the campaign actually reads. Every one of them must be washed blood:
 ## a controls sheet that leaves a live key as dead bone is the one lie it can tell.
 const BOUND := ["W", "A", "S", "D", "SHIFT", "SPACE", "C", "F", "X", "CTRL",
-	"LMB", "RMB", "WHEEL", "T", "Q", "E", "G", "K", "I", "Z", "V", "ESC"]
+	"LMB", "RMB", "WHEEL", "R", "Q", "E", "G", "K", "I", "Z", "V", "ESC"]
 
 var checks := 0
 var failures := 0
@@ -54,16 +54,18 @@ func _check_board() -> void:
 	await process_frame
 
 	var labels: Array[String] = page.action_labels()
-	for wanted in ["MOVE", "SPRINT", "JUMP", "CROUCH", "COVER", "SHOULDER", "ATTACK",
-			"GUARD / CUT", "STAB", "OVERHEAD", "SKILL", "STRAFE", "BANDAGE", "POTION",
+	check(page.leaders().any(func(line): return line.key == "R" and line.label == "USE · LATCH"),
+		"R points to the interaction control")
+	for wanted in ["MOVE", "SPRINT", "JUMP", "CROUCH", "SHOULDER", "ATTACK",
+			"GUARD / CUT", "STAB", "OVERHEAD", "SKILLS", "STRAFE", "BANDAGE", "POTION",
 			"USE · LATCH", "TAKE", "GEAR", "MENU"]:
 		check(labels.has(wanted), "the sheet names %s (%s)" % [wanted, str(labels)])
 
 	var movement := page.get_node("Movement") as Label
 	var foot := page.get_node("Footnote") as Label
 	var hint := movement.text.to_lower()
-	check(page.leaders().any(func(line): return line.key == "T" and line.label == "SKILL")
-		and foot.text.contains("Armory skill"), "T points to the chosen Armory skill, not a weapon-specific action")
+	check(not labels.has("COVER") and foot.text.contains("F / G: Armory skills"),
+		"the controls sheet drops cover and keeps both Armory skills")
 	check(movement.is_visible_in_tree() and hint.contains("hold q to strafe left")
 		and hint.contains("hold e to strafe right"), "the sheet teaches both held directions")
 	check(hint.contains("hold q or e and press shift + space to dive"),
@@ -77,7 +79,7 @@ func _check_board() -> void:
 	var lit: Array[String] = page.lit_keys()
 	for token in BOUND:
 		check(lit.has(token), "%s is one of the lit keys (%s)" % [token, str(lit)])
-	for unbound in ["TAB", "F1", "F5", "[", "]", "B", "R", "1", "5", "9", "0"]:
+	for unbound in ["T", "TAB", "F1", "F5", "[", "]", "B", "1", "5", "9", "0"]:
 		check(not lit.has(unbound), "%s must not advertise a removed control" % unbound)
 
 	_check_layout(page)
@@ -134,6 +136,7 @@ func _check_layout(page: PageScript) -> void:
 		labels.append(child)
 
 	var strafe := {}
+	var skills := {}
 	var leaders := page.leaders()
 	check(leaders.size() == page.arrow_count(), "every drawn thread is listed")
 	for run in leaders:
@@ -144,6 +147,10 @@ func _check_layout(page: PageScript) -> void:
 			"%s's arrow ends on its label at %s (%s vs %s)" % [label, page.size, tip, rect])
 		if label == "STRAFE":
 			strafe[run["key"]] = tip
+		if label == "SKILLS":
+			skills[run["key"]] = tip
+	check(skills.has("F") and skills.has("G") and skills.F != skills.G,
+		"F and G have distinct arrows to SKILLS at %s" % page.size)
 	check(strafe.has("Q") and strafe.has("E") and strafe["Q"] != strafe["E"],
 		"Q and E have distinct arrows to STRAFE at %s" % page.size)
 

@@ -8,7 +8,7 @@ extends Node3D
 ## Around the fire stand the quartermaster, three trading counters, the Armory
 ## and the Start Run Portal.
 ##
-## Behind every counter stands a keeper, and each is a `G` away: there is no board of
+## Behind every counter stands a keeper, and each is a `R` away: there is no board of
 ## orders and no arrow over a head, because the town sells, buys and forges and
 ## has nothing to ask of anybody. Three archers of the watch hold the gate and
 ## shoot what comes up the road at it.
@@ -290,7 +290,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if _panel_open():
 				_hide_panels()
 				get_viewport().set_input_as_handled()
-		KEY_G:
+		KEY_R:
 			_try_interact()
 			get_viewport().set_input_as_handled()
 
@@ -747,13 +747,13 @@ func _town_inventory_action(verb: String, kind: String, key: String, expected: S
 
 # --- the keepers' business -------------------------------------------------
 
-## Every counter a `G` opens is a panel here; nothing in the town is a board of
+## Every counter a `R` opens is a panel here; nothing in the town is a board of
 ## orders, so there is no mouth to build and no arrow to hang. The keepers are
 ## nodes (`town_folk.gd`) and `interact_at` resolves which one is in reach.
 
 # --- interaction -----------------------------------------------------------
 
-## The one `G` handler: which service the standing body is next to.
+## The one `R` handler: which service the standing body is next to.
 func _try_interact() -> void:
 	var actor = controller.body_for_peer(1)
 	if actor == null or not is_instance_valid(actor):
@@ -940,15 +940,15 @@ func prompt_line(actor, service := "") -> String:
 		return armory.prompt_line(actor)
 	match service:
 		"quartermaster":
-			return "G - quartermaster"
+			return "R - quartermaster"
 		"vendor_orla":
-			return "G - Storekeeper Orla"
+			return "R - Storekeeper Orla"
 		"vendor_brann":
-			return "G - Smith Brann"
+			return "R - Smith Brann"
 		"vendor_vey":
-			return "G - Quartermaster Vey"
+			return "R - Quartermaster Vey"
 		"roguelite_portal":
-			return "G - START RUN PORTAL"
+			return "R - START RUN PORTAL"
 	return ""
 
 

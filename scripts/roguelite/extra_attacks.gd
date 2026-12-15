@@ -57,7 +57,7 @@ func advance(run, _delta: float) -> void:
 	var body = run.body
 	var rig = body.rig
 	if active:
-		if rig.weapon == "bow" and rig.phase == "HOLDING" and not rig.charge_frozen:
+		if rig.weapon == "bow" and rig.phase == "HOLDING":
 			body.combat.release_draw()
 		if body.ability.active or rig.phase != "READY" or rig.is_melee():
 			return
@@ -65,7 +65,6 @@ func advance(run, _delta: float) -> void:
 		rig.extra_attack_rate = 1.0
 	if pending == 0 or body.ability.active or not rig.hands_ready_for_action() or rig.is_melee():
 		return
-	body.update_combat_cover_side()
 	rig.extra_attack_rate = RATE
 	pending -= 1
 	active = true

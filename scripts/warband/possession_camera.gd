@@ -303,7 +303,7 @@ func _present(delta: float, fraction: float) -> void:
 func _update_framing(delta: float) -> void:
 	var travel := Vector3.ZERO
 	if _has_physics_sample and _target._last_running and _target.is_on_floor() \
-			and _target.alive and not _target.downed and not _target.cover.active \
+			and _target.alive and not _target.downed \
 			and not (_target.roll.active or _target.slide.active or _target.ability.locks_actions()):
 		# Actual ground covered, not requested velocity: holding sprint into a
 		# wall, climbing back from a teleport, or running on the spot adds no FOV.

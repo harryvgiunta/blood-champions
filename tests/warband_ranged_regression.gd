@@ -16,7 +16,7 @@ extends SceneTree
 ##   4. **The shoulder.** `X` crosses the eye to the other side of the body (the
 ##      frontier's 0.70 m, eased), and the reticle ray still resolves its own aim
 ##      point afterwards.
-##   5. **Thrown steel.** T pressed spawns a real thrown blade.
+##   5. **Thrown steel.** F pressed spawns a real thrown blade.
 ##   6. **The endless quiver.** Arrows are unlimited: a shot spends no shaft, an
 ##      empty quiver does not keep the string down, and the HUD carries no count.
 ##   7. **Archers carry arrows.** A trail archer's corpse is a resupply: the bow
@@ -284,12 +284,12 @@ func check_throw() -> void:
 	# Booking the throw also prunes expired bolts from the preceding burst.
 	var before: Array = game.projectiles.duplicate()
 	var keys := InputEventKey.new()
-	keys.keycode = KEY_T
+	keys.keycode = KEY_F
 	keys.pressed = true
 	controller._command(keys)
 	check(not game.projectiles.is_empty() and not before.has(game.projectiles.back()), "town throw launches before key-up")
 	var release := InputEventKey.new()
-	release.keycode = KEY_T
+	release.keycode = KEY_F
 	release.pressed = false
 	controller._input(release)
 	await physics_frame
@@ -321,7 +321,7 @@ func check_throw() -> void:
 		for post: Vector3 in [town_post, recipient.global_position + Vector3.RIGHT]:
 			body.teleport_to(post, 0)
 			game.sync_field_access(body)
-			game._on_body_thrown(post + Vector3.UP, Vector3.FORWARD, 12, 1, "dagger", int(State.ITEMS.dagger_ironwood.index), body)
+			game._on_body_thrown(post + Vector3.UP, Vector3.FORWARD, 12, 1, "dagger", int(State.ITEMS.dagger_ironwood.index), false, body)
 			var issued = game.projectiles.back()
 			check(issued.piece_id.is_empty() and not recipient.lodge_weapon(issued, issued.piece_id),
 				"practice throws can deal damage but never mint transferable equipment")
@@ -364,7 +364,7 @@ func check_field_interactions(patient) -> void:
 	check(game.hud.status_line().contains("Pulled"), "the host can confirm recovery without a replica copy")
 
 	var key := InputEventKey.new()
-	key.keycode = KEY_G
+	key.keycode = KEY_R
 	key.pressed = true
 	game._input(key)
 	var first: int = game._revive_hold.get("id", 0)
@@ -393,7 +393,7 @@ func check_field_interactions(patient) -> void:
 	body.view_tick = 440
 	game._tick_revive(6.0)
 	check(game._reviving and game.prompt_text().contains("99%") and patient.downed,
-		"even past five seconds the guest awaits a host outcome and G release still works")
+		"even past five seconds the guest awaits a host outcome and R release still works")
 	game.interaction_reply({"kind":"revive", "id":start.id, "target_peer":117,
 		"state":"cancelled", "reason":"hurt"})
 	check(not game._reviving and game.prompt_text().is_empty() and game.hud.status_line().contains("interrupted"),

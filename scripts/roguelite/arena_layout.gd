@@ -3,8 +3,6 @@ extends Node3D
 ## Physics, placement and navigation read the same Blender-authored surfaces.
 
 const IDS := ["open_bowl", "ring", "twin_islands", "terraces", "crossroads"]
-## Separate wire value: this fixed Cave finale never enters the shuffle bag.
-const SANCTUARY := 5
 const Sanctuary := preload("res://scripts/roguelite/black_sanctuary.gd")
 const DIR := "res://assets/world/arenas/"
 const Navigation = preload("res://scripts/roguelite/arena_navigation.gd")
@@ -85,7 +83,7 @@ static func vector(value: Array) -> Vector3:
 
 
 static func asset_id(biome: String, variation: int) -> String:
-	if biome == "caves" and variation == SANCTUARY:
+	if biome == "sanctuary":
 		return Sanctuary.ID
 	var shape: String = IDS[posmod(variation, IDS.size())]
 	return "cave_" + shape if biome == "caves" else shape

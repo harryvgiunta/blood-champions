@@ -1,7 +1,7 @@
 extends "res://scripts/skills/skill_forms.gd"
 ## Large-scale signatures and their reusable casting marks. Footprints are unit
 ## XZ disks, heights are in metres (except the servant and wall, sized by height).
-const FLAME := ["meteor", "fire_tornado", "fire_nova", "flame_wall", "phoenix", "ember_edge"]
+const FLAME := ["meteor", "fire_tornado", "fire_nova", "flame_wall", "phoenix", "ember_edge", "pyromancer"]
 const GRAVE := ["bone_prison", "bone_shrapnel", "raise_dead", "soul_harvest", "corpse_explosion"]
 const STONE := ["earthsplitter", "earthquake"]
 
@@ -9,20 +9,25 @@ const STONE := ["earthsplitter", "earthquake"]
 static func shadow(id: String) -> Color:
 	if id in FLAME: return Color("b20921")
 	if id == "corpse_explosion": return Color("a1114b")
-	if id in GRAVE: return Color("27135e")
+	if id in GRAVE or id == "ambush": return Color("27135e")
 	if id in STONE: return Color("6e2816")
+	if id == "grapple_hook": return Color("075c62")
 	if id in ["whirling_axe", "throw"]: return Color("813220")
 	return Color("072c59")
 
 
 static func profile(id: String, kind: String) -> String:
 	match kind:
-		"bolt": return id if id in ["meteor", "whirling_axe", "shield_ricochet", "impale", "fan_of_knives", "barrage", "bone_shrapnel"] else "throw"
+		"bolt":
+			return id if id in ["meteor", "whirling_axe", "shield_ricochet", "impale", "fan_of_knives",
+				"barrage", "bone_shrapnel", "big_arrow", "grapple_hook"] else "throw"
 		"slash": return "whirl" if id == "bladestorm" else "sear" if id in FLAME else "cut"
 		"tell": return "sigil" if id in GRAVE else "target" if id == "arrow_rain" else "sun"
-		"impact": return "flare" if id in FLAME else "shatter" if id in GRAVE or id in STONE else "spark"
+		"impact":
+			if id == "ambush": return "ambush"
+			return "flare" if id in FLAME else "shatter" if id in GRAVE or id in STONE else "spark"
 		"storm":
-			if id in ["arrow_rain", "phoenix", "bone_prison", "fire_tornado"]: return id
+			if id in ["arrow_rain", "phoenix", "bone_prison", "fire_tornado", "pyromancer", "fly"]: return id
 			if id == "meteor": return "crater"
 			return "faults" if id in STONE else "spiral"
 		"ring":
@@ -35,8 +40,13 @@ static func profile(id: String, kind: String) -> String:
 func build(form: String) -> ArrayMesh:
 	match form:
 		"spark", "flare", "shatter": _burst(form)
+		"ambush": _ambush()
 		"cut", "whirl", "sear": _cut(form)
 		"beam": _thread()
+		"chain": _grapple(false)
+		"mortar": _comet()
+		"pyromancer": _fire_patch()
+		"fly": _wings(false)
 		"line": _split()
 		"wall": _wall()
 		"summon": _servant()
@@ -54,6 +64,20 @@ func build(form: String) -> ArrayMesh:
 				"crater", "faults": _eruption(form == "crater")
 		_: _bolt(form)
 	return _finish()
+
+
+## Two tapered cuts flare toward the attacker, clear of the victim's silhouette.
+func _ambush() -> void:
+	for side: float in [-1.0, 1.0]:
+		var cut := Vector3(0.64 * side, 0.84, 0.0)
+		var across := cut.cross(Z).normalized()
+		var centre := -Z * 0.48
+		_pen(BURST, 0.5 + side * 0.25, SOFT)
+		_stroke(centre - cut, across * 0.01, 0.0, 0.42, 0.15)
+		_stroke(centre, across * 0.19, 0.5, 0.63)
+		_stroke(centre + cut, across * 0.01, 1.0, 0.5, 0.1)
+		_pen(BURST, 0.2)
+		_blade(centre - cut * 0.8, centre + cut, across * 0.041, 1.0, 0.45)
 
 
 func _band(channel: int, radius: float, width: float, heat: float, lift := 0.0, alpha := 1.0) -> void:
@@ -158,7 +182,7 @@ func _rain(fire: bool) -> void:
 				_face(foot + Y * 0.68, foot + Y * 0.96, foot + Y * 0.99 + side * 0.54 * s, 0.93)
 
 
-func _wings() -> void:
+func _wings(fire := true) -> void:
 	# Fan of sickle feathers hinged above the field; each primary lags the
 	# previous on the downstroke. Keep the centre clear of the leaping caster.
 	for s: float in [-1.0, 1.0]:
@@ -167,13 +191,33 @@ func _wings() -> void:
 			var root := X * s * 0.084 + Y * 1.53
 			var joint := X * s * 0.34 + Y * (2.49 - u * 0.79)
 			var tip := X * s * (0.97 - u * 0.48) + Y * (3.21 - 2.16 * u) + Z * 0.44 * u
-			_pen(PLUME, u, FIRE)
+			_pen(PLUME if fire else PINION, u, FIRE if fire else SOFT)
 			_stroke(root, Y * 0.07, 0.0, 0.96)
 			_stroke(joint, Y * 0.21, 0.42, 0.82)
 			_stroke(joint.lerp(tip, 0.62) + Y * 0.09, Y * 0.146, 0.77, 0.72)
 			_stroke(tip, Y * 0.018, 1.0, 0.47)
-			_pen(PLUME, u)
+			_pen(PLUME if fire else PINION, u)
 			_face(joint, joint - Y * 0.051, tip, 0.98)
+
+
+func _fire_patch() -> void:
+	# A glowing coal bed between broken tongues. Keep the perimeter fixed
+	# through the burn, even as the tips fold and the sparks drift away.
+	_band(SEAL, 0.975, 0.033, 0.89)
+	_band(SEAL, 0.49, 0.5, 0.38, 0.008, 0.59)
+	for i in 46:
+		var phase := i * 2.39996
+		var out := _radial(phase)
+		var foot := out * (0.91 * sqrt(i / 45.0))
+		var side := out.cross(Y)
+		var rise := 0.74 + 0.31 * sin(phase * 4.3)
+		_pen(CINDER, phase, FIRE)
+		for j in 6:
+			var u := j * 0.2
+			var curl := side * (0.094 * u * sin(phase + u * TAU))
+			_stroke(foot + curl + Y * (rise * u - 0.08), side * (0.21 - 0.19 * u), u, 0.96 - u * 0.68, 0.95 - u * u * 0.65)
+		_pen(CINDER, phase)
+		_face(foot, foot + side * 0.021, foot + Y * (0.08 + 0.06 * cos(phase)), 0.98)
 
 
 func _vortex(fire: bool) -> void:

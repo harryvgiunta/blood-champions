@@ -60,6 +60,7 @@ func run() -> void:
 	var quarry := WarbandBody.new()
 	world_root.add_child(quarry)
 	quarry.configure(1, "Quarry", Vector3(0, 0, -6))
+	await _check_ambush(quarry)
 	await _check_wolf_trunk_pursuit(quarry)
 	await _check_watcher_low_flowstone_pursuit(quarry)
 	await _check_blood_spire_edge_pursuit(quarry)
@@ -297,6 +298,33 @@ func _check_safe_ring(player: CharacterBody3D) -> void:
 	check(not bool(mob._senses.aggressive()), "a ranger inside the safe ring is never hunted")
 	check(str(mob.state) in ["IDLE", "RETURN"], "the mob stays peaceful in town")
 	_clear(mob)
+
+
+## Unlike cover, Ambush breaks pursuit. A hidden nearest body cannot mask
+## the other ranger, but is still physically present for incidental hits.
+func _check_ambush(quarry: WarbandBody) -> void:
+	var mob = _spawn("hell_goat", Vector3(0, 0.05, 0), quarry)
+	mob.hunt(quarry)
+	await _frames(8)
+	check(mob.hunting() and mob._target == quarry, "a visible quarry starts a real chase")
+	quarry.skill_effects.activate(quarry, "ambush")
+	mob.hunt(quarry)
+	mob.hear_alert(quarry, quarry.global_position)
+	await _frames(10)
+	check(not mob.hunting() and mob._target == null and not mob._senses.aggressive(),
+		"Ambush breaks sight, orders and pursuit memory despite a pack alarm")
+	mob.rotation.y = 0.0 # Face down the lane again after the idle patrol.
+	var other := _player(Vector3(1, 0, -9))
+	mob.targets.append(other)
+	await _frames(10)
+	check(mob._target == other and mob._senses.seen, "the other visible ranger is still hunted")
+	check(mob.fire_targets().has(quarry), "an ambushing ranger remains exposed to fire in the area")
+	quarry.skill_effects.reveal(quarry)
+	await _frames(10)
+	check(mob._target == quarry and mob._senses.seen, "sight reacquires the nearer ranger after reveal")
+	_clear(other)
+	_clear(mob)
+	await _frames(2)
 
 
 ## One seeded ironoak from the woodland kit, including its actual flared footprint.

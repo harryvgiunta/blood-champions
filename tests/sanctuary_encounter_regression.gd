@@ -1,5 +1,5 @@
 extends SceneTree
-## Real floor-20 constructors and colliders. Hold the rest of the escort still
+## Real final-floor constructors and colliders. Hold the rest of the escort still
 ## while a ranger answers each attack. IRONWOOD_SANCTUARY_PROOF saves these beats.
 const Body := preload("res://scripts/warband/warband_body.gd")
 const Art := preload("res://scripts/sanctuary_mob_visual.gd")
@@ -52,8 +52,8 @@ func play() -> void:
 	hero = game.controller.active_body(1)
 	Body.god_mode = false
 	seed(41777)
-	if not run.start_run().ok or not run.admin_goto_level(20).ok:
-		check(false, "the last Cave stage opens")
+	if not run.start_run().ok or not run.admin_goto_level(RunDirector.FINAL_LEVEL).ok:
+		check(false, "the Sanctuary boss stage opens")
 		quit(1); return
 	game.set_physics_process(false)
 	game.controller.input_enabled = false

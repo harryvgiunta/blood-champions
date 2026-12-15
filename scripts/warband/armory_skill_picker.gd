@@ -3,7 +3,7 @@ extends CanvasLayer
 ## even a click on the highlighted row only previews that skill.
 
 signal dismissed
-signal equipped(id: String)
+signal equipped(id: String, secondary: bool)
 
 const Skills = preload("res://scripts/skills/skill_rules.gd")
 const Icons = preload("res://scripts/skills/skill_icons.gd")
@@ -22,8 +22,10 @@ var _details: ScrollContainer
 var _description: Label
 var _growth: Label
 var _equip: Button
+var _equip_secondary: Button
 var _selected := -1
 var _current := ""
+var _current_secondary := ""
 var _reveal: Tween
 
 
@@ -38,7 +40,7 @@ func _ready() -> void:
 	add_child(veil)
 	veil.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_frame = Frame.new()
-	_frame.configure("Skill Lectern", "scroll", "T")
+	_frame.configure("Skill Lectern", "scroll", "F/G")
 	veil.add_child(_frame)
 	var page := VBoxContainer.new()
 	page.add_theme_constant_override("separation", 12)
@@ -68,7 +70,7 @@ func _ready() -> void:
 		option.icon = Icons.icon(id)
 		option.expand_icon = true
 		option.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		option.custom_minimum_size = Vector2(0, 51)
+		option.custom_minimum_size = Vector2(0, 43)
 		option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		option.add_theme_constant_override("h_separation", 9)
 		option.add_theme_font_size_override("font_size", 18)
@@ -79,7 +81,7 @@ func _ready() -> void:
 	var footer := HBoxContainer.new()
 	footer.add_theme_constant_override("separation", 12)
 	page.add_child(footer)
-	var hint := _label(footer, "Arrow keys to browse   ·   Enter to equip", 18, Ledger.INK_MUTED)
+	var hint := _label(footer, "Arrows to browse   ·   Enter equips F", 18, Ledger.INK_MUTED)
 	hint.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var cancel := Button.new()
 	cancel.text = "Close   [Esc]"
@@ -87,13 +89,19 @@ func _ready() -> void:
 	cancel.add_theme_font_size_override("font_size", 18)
 	cancel.pressed.connect(dismissed.emit)
 	footer.add_child(cancel)
-	_equip = Button.new()
-	_equip.theme_type_variation = &"PrimaryButton"
-	_equip.custom_minimum_size = Vector2(216, 49)
-	_equip.add_theme_font_size_override("font_size", 20)
-	_equip.pressed.connect(_confirm)
-	footer.add_child(_equip)
+	_equip = _equip_button(footer, false)
+	_equip_secondary = _equip_button(footer, true)
 	get_viewport().size_changed.connect(_fit)
+
+
+func _equip_button(parent: Control, secondary: bool) -> Button:
+	var button := Button.new()
+	button.theme_type_variation = &"PrimaryButton"
+	button.custom_minimum_size = Vector2(166, 49)
+	button.add_theme_font_size_override("font_size", 20)
+	button.pressed.connect(_confirm.bind(secondary))
+	parent.add_child(button)
+	return button
 
 
 func _build_detail(parent: Control) -> void:
@@ -127,7 +135,7 @@ func _build_detail(parent: Control) -> void:
 	copy.add_theme_constant_override("separation", 9)
 	copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_details.add_child(copy)
-	_label(copy, "ON CAST   /   PRESS T", 16, Ledger.BLOOD)
+	_label(copy, "ON CAST   /   PRESS F OR G", 16, Ledger.BLOOD)
 	_description = _label(copy, "", 22, Ledger.INK)
 	_description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_label(copy, "LEVEL UP SKILL   /   MAX. %d" % Skills.MAX_LEVEL, 16, Ledger.BLOOD)
@@ -168,19 +176,30 @@ func _fit() -> void:
 		_scroll_to_preview.call_deferred()
 
 
-func sync_binding(current: String) -> void:
-	if current == _current: return
+static func binding_text(current: String, secondary_id: String) -> String:
+	return "F: %s   ·   G: %s" % [_bound_title(current), _bound_title(secondary_id)]
+
+
+static func _bound_title(id: String) -> String:
+	return Skills.title(id) + ("" if Skills.lectern_ids.has(id) else " (retired)")
+
+
+func sync_binding(current: String, secondary_id: String) -> void:
+	if current == _current and secondary_id == _current_secondary: return
 	_current = current
-	_binding.text = "Equipped on T:  %s" % Skills.title(current) if Skills.lectern_ids.has(current) \
-		else "Your equipped skill is no longer offered."
+	_current_secondary = secondary_id
+	_binding.text = "Equipped    " + binding_text(current, secondary_id)
 	for i in _buttons.size():
 		var id: String = Skills.lectern_ids[i]
-		_buttons[i].text = Skills.title(id) + ("   [T]" if current == id else "")
+		var tag := ""
+		if id == current: tag = "   [F/G]" if id == secondary_id else "   [F]"
+		elif id == secondary_id: tag = "   [G]"
+		_buttons[i].text = Skills.title(id) + tag
 	if visible: _preview(_selected)
 
 
-func open(current: String) -> void:
-	sync_binding(current)
+func open(current: String, secondary_id: String) -> void:
+	sync_binding(current, secondary_id)
 	show()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	_fit()
@@ -209,20 +228,22 @@ func _preview(index: int) -> void:
 	_growth.text = Skills.growth(id)
 	_details.scroll_vertical = 0
 	_equip.disabled = id == _current
-	_equip.text = "Equipped on T" if _equip.disabled else "Equip on T"
+	_equip.text = "Equipped on F" if _equip.disabled else "Equip on F"
+	_equip_secondary.disabled = id == _current_secondary
+	_equip_secondary.text = "Equipped on G" if _equip_secondary.disabled else "Equip on G"
 	if _reveal != null: _reveal.kill()
 	_picture.modulate.a = .45
 	_reveal = create_tween()
 	_reveal.tween_property(_picture, "modulate:a", 1.0, .15).set_trans(Tween.TRANS_SINE)
 
 
-func _confirm() -> void:
-	if visible and not _equip.disabled:
-		equipped.emit(Skills.lectern_ids[_selected])
+func _confirm(secondary: bool) -> void:
+	if visible and not (_equip_secondary if secondary else _equip).disabled:
+		equipped.emit(Skills.lectern_ids[_selected], secondary)
 
 
 func _input(event: InputEvent) -> void:
-	# Own keyboard events before the world's G/revive handler. Leave pointer
+	# Own keyboard events before the world's R/revive handler. Leave pointer
 	# events to the full-screen Control and its scrollable children.
 	if not visible or not event is InputEventKey: return
 	get_viewport().set_input_as_handled()
@@ -230,8 +251,8 @@ func _input(event: InputEvent) -> void:
 	match event.keycode:
 		KEY_ESCAPE:
 			if not event.echo: dismissed.emit()
-		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
-			if not event.echo: _confirm()
+		KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_F, KEY_G:
+			if not event.echo: _confirm(event.keycode == KEY_G)
 		KEY_RIGHT: _preview(_selected + 1)
 		KEY_LEFT: _preview(_selected - 1)
 		KEY_UP: _preview(_selected - _grid.columns)

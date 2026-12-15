@@ -5,7 +5,7 @@ extends SceneTree
 ## Builds the town's real scene and the wood's own builder headless and holds the
 ## dressing to the contract the brief sets: known groups with known child counts,
 ## kit-textured materials plus the flame shader exactly where fire belongs, no
-## collider anywhere a body can reach, nothing standing on a spawn or a `G` point,
+## collider anywhere a body can reach, nothing standing on a spawn or a `R` point,
 ## and no prop floating outside the floor the scene actually built.
 ##
 ## The spawns and interaction points come from the scene scripts' own constants -

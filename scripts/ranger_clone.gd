@@ -32,7 +32,6 @@ const HitFeedback = preload("res://scripts/vfx/hit_feedback.gd")
 const CorpseHold = preload("res://scripts/corpse_hold.gd")
 const CorpsePhysics = preload("res://scripts/corpse_physics.gd")
 const DodgeStep = preload("res://scripts/dodge_step.gd")
-const CoverMovement = preload("res://scripts/cover_movement.gd")
 const Stamina = preload("res://scripts/stamina.gd")
 const State = preload("res://scripts/player_state.gd")
 const MobSenses = preload("res://scripts/mob_senses.gd")
@@ -315,10 +314,6 @@ func _ready() -> void:
 		if not ability.finished_normally and (AbilityRules.Traits.of(AbilityRules.by_id(id)) & AbilityRules.Traits.Trait.MOVEMENT) != 0:
 			velocity.x = 0.0
 			velocity.z = 0.0)
-	var cover := CoverMovement.new()
-	add_child(cover)
-	cover.setup(self,_collider)
-	combat.cover = cover
 	dodge = DodgeStep.new()
 	add_child(dodge)
 	_query.collision_mask = 1
@@ -380,7 +375,7 @@ func hold_elite_rite(active: bool) -> void:
 
 func _set_rite_stance(active: bool) -> void:
 	# A planted half-crouch, not a guard or a second weapon action.
-	rig.set_cover(false, Vector3.ZERO, 0.45 if active else 0.0, false, Vector3.ZERO)
+	rig.set_crouch(0.45 if active else 0.0)
 
 
 func _step_rite_hold(delta: float) -> bool:
@@ -455,7 +450,7 @@ func configure(id: int, next_depth: int, is_authoritative: bool, mode: String = 
 	rig.set_roll(-1.0,Vector3.FORWARD)
 	rig.set_step(-1.0,Vector3.FORWARD)
 	rig.set_slide(-1.0,Vector3.FORWARD)
-	rig.set_cover(false,Vector3.ZERO,0.0,false,Vector3.ZERO)
+	rig.set_crouch(0.0)
 	_net_position = global_position
 	_received_pose = false
 	_steering.reset()
@@ -719,7 +714,7 @@ func apply_difficulty(life: float, _rate: float = 1.0) -> void:
 ## that hands it a quarry seats it in the roster the brain walks and wakes the
 ## body: from there the chase, the guard and the swing are the brain's own.
 func hunt(target: Node3D) -> void:
-	if replica or not authoritative or not alive or not _target_alive(target):
+	if replica or not authoritative or not alive or not MobSenses.can_target(target) or not _target_alive(target):
 		return
 	if wave_pursuit and not targets.has(target):
 		return
@@ -885,6 +880,10 @@ func _step_ai(delta: float, candidates: Array) -> void:
 	_step_cooldown = maxf(0.0,_step_cooldown - delta)
 	_retarget -= delta
 	_senses.age(delta)
+	if _target != null and not MobSenses.can_target(_target):
+		_target = null
+		if rig.phase in ["DRAWING", "HOLDING"]:
+			rig.cancel_draw()
 	stamina = minf(Stamina.MAX,stamina + Stamina.REGEN_PER_SECOND * delta)
 	combat.advance(delta)
 	# Travelling and jumping skills advance with the physical capsule, never
@@ -1214,7 +1213,7 @@ func _on_melee_sweep(hand: String, _a: Vector3, _b: Vector3, _c: Vector3, _d: Ve
 
 func _resolve_melee() -> void:
 	var victim = _swing_victim
-	if not _target_alive(victim):
+	if not MobSenses.can_target(victim) or not _target_alive(victim):
 		return
 	var to_target: Vector3 = victim.global_position - global_position
 	if wave_pursuit and (not targets.has(victim) or not _wave_melee_lane(victim, float(rig.melee_reach("right")) + 0.45)):
@@ -1875,7 +1874,7 @@ func _nearest(candidates: Array):
 
 
 func _within_aggro(candidate) -> bool:
-	if not is_instance_valid(candidate):
+	if not MobSenses.can_target(candidate):
 		return false
 	if wave_pursuit:
 		return targets.has(candidate)
@@ -1964,7 +1963,7 @@ func _steer(direction: Vector3, goal := Vector3.INF) -> Vector3:
 ## A landed blow names its striker before it applies damage. The clone takes up
 ## the fight wherever the ranger runs to, exactly like every wilderness mob.
 func note_attacker(attacker: Node3D) -> void:
-	if not alive or replica or not is_instance_valid(attacker):
+	if not alive or replica or not MobSenses.can_target(attacker):
 		return
 	_senses.notice(attacker,attacker.global_position)
 	_target = attacker
@@ -1975,14 +1974,13 @@ func note_attacker(attacker: Node3D) -> void:
 
 ## A neighbour woke or was struck within earshot: take up the same hunt.
 func hear_alert(attacker: Node3D, at: Vector3) -> void:
-	if not alive or replica:
+	if not alive or replica or not MobSenses.can_target(attacker) or not attacker is CharacterBody3D:
 		return
 	mob_wake()
-	if is_instance_valid(attacker) and attacker is CharacterBody3D:
-		_target = attacker
-		_senses.hear(attacker, at)
-		if _target_alive(_target):
-			_woke = true
+	_target = attacker
+	_senses.hear(attacker, at)
+	if _target_alive(_target):
+		_woke = true
 
 
 func _floor_height(point: Vector3) -> float:

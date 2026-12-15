@@ -207,7 +207,7 @@ func _dance(c, dt: float) -> bool:
 # capsule sweep, never a teleport, second move_and_slide or velocity override.
 func _advance(c, distance: float) -> void:
 	var actor = c.actor
-	if not actor.is_on_floor() or actor.cover.active or actor.roll.active or actor.slide.active \
+	if not actor.is_on_floor() or actor.skill_effects.root_left > 0.0 or actor.roll.active or actor.slide.active \
 			or actor.combat.stagger_time > 0.0 or actor.downed or not actor.alive:
 		return
 	while distance > 0.0001:

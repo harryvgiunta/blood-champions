@@ -125,8 +125,7 @@ func run() -> void:
 	controller.active_actor = actor
 	_check_input_and_medicine(controller, actor)
 	_check_hud(world, actor)
-	_check_peek(controller, actor)
-	_check_peek_side(controller, actor, world)
+	_check_guard_and_view(controller, actor, world)
 	await _check_ability_node(world, actor, controller)
 	await _check_staff_wire(world)
 
@@ -226,13 +225,26 @@ func _check_hud(world: Node3D, actor) -> void:
 		"HUD shows the dagger starter and the earned shield bash rank: %s" % ranks)
 	var thrower := fighter(world, 2, Vector3(4, 0, 0))
 	thrower.rig.apply_loadout(State.build_loadout("axe_makeshift", "", ARMOR))
+	thrower.skill_f_id = "ember_edge"
 	hud.set_body(thrower)
-	check(hud._skill_icon.is_visible_in_tree() and hud._skill_name.text == Skills.title("throw")
-		and hud._skill_level.text == "Lv 1", "switching bodies restores the new champion's skill and level")
+	var primary := hud._skill_slots[0]
+	var secondary := hud._skill_slots[1]
+	check(primary.find_child("Key", true, false).text == "F" and secondary.find_child("Key", true, false).text == "G",
+		"the skill HUD identifies the two hotkeys in slot order")
+	check(primary.art.is_visible_in_tree() and primary.title.text == Skills.title("throw")
+		and secondary.art.is_visible_in_tree() and secondary.title.text == Skills.title("ember_edge")
+		and primary.level.text == "Lv 1" and secondary.level.text == "Lv 1",
+		"switching bodies restores both of the new champion's skills and levels")
 	var duration := Skills.cooldown("throw")
+	var ember_duration := Skills.cooldown("ember_edge")
+	check(thrower.combat.begin_throw(true), "the secondary skill starts independently")
+	hud._refresh_body()
+	check(primary.timer.text == "READY" and primary.sweep.remaining == 0.0
+		and secondary.timer.text.to_float() == ember_duration and secondary.sweep.remaining == 1.0,
+		"G opens its shutter without putting F on cooldown")
 	check(thrower.combat.begin_throw(), "the thrower launches on press")
 	hud._refresh_body()
-	check(hud._skill_timer.text.to_float() == duration and hud._skill_sweep.remaining == 1.0,
+	check(primary.timer.text.to_float() == duration and primary.sweep.remaining == 1.0,
 		"Throw counts down immediately with a full shutter")
 	var guest := Actor.new()
 	world.add_child(guest)
@@ -241,36 +253,48 @@ func _check_hud(world: Node3D, actor) -> void:
 	thrower.rig.apply_loadout(State.build_loadout("bow_short", "", ARMOR))
 	guest.apply_snapshot(thrower.snapshot(), 1)
 	hud.set_body(guest)
-	check(hud._skill_timer.is_visible_in_tree() and hud._skill_timer.text.to_float() == duration - 1.5
-		and is_equal_approx(hud._skill_sweep.remaining, 1.0 - 1.5 / duration),
-		"a joining guest sees the remaining Throw time and partial sweep after a weapon swap")
+	check(primary.timer.is_visible_in_tree() and primary.timer.text.to_float() == duration - 1.5
+		and secondary.timer.text.to_float() == ember_duration - 1.5
+		and is_equal_approx(primary.sweep.remaining, 1.0 - 1.5 / duration)
+		and is_equal_approx(secondary.sweep.remaining, 1.0 - 1.5 / ember_duration),
+		"a joining guest sees each partial sweep at its own rate after a weapon swap")
 	thrower.combat.advance(duration)
 	guest.apply_snapshot(thrower.snapshot(), 2)
 	hud._refresh_body()
-	check(hud._skill_timer.text == "READY" and hud._skill_sweep.remaining == 0.0, "the guest clears the timer and sweep at expiry")
+	check(primary.timer.text == "READY" and primary.sweep.remaining == 0.0 and secondary.sweep.remaining > 0.0,
+		"the guest clears only the expired timer and sweep")
 	check(ProcFixture.prepare(thrower, "bow_short", "barrage"), "the archer has a separate starter")
 	hud.set_body(thrower)
 	var designs := {}
 	for id: String in Skills.IDS:
 		thrower.skill_id = id
 		hud._refresh_body()
-		var icon := hud._skill_icon.texture
-		check(hud._skill_name.text == Skills.title(id) and icon != null and not designs.has(icon),
+		var icon := primary.art.texture
+		check(primary.title.text == Skills.title(id) and icon != null and not designs.has(icon),
 			"changing the equipped skill updates the name and shows distinct art: " + id)
 		designs[icon] = true
 	thrower.roguelite.engine.add_mod("level_up_skill", 2)
 	hud._refresh_body()
-	check(hud._skill_level.text == "Lv 3", "a live rank change appears independently of passive ranks")
+	check(primary.level.text == "Lv 3" and secondary.level.text == "Lv 3",
+		"a live rank change applies to both bindings independently of passive ranks")
+	thrower.skill_id = "fly"
+	thrower.ember_edge.activate(thrower, 3, 1)
+	hud._refresh_body()
+	check(not primary.active.visible and secondary.active.is_visible_in_tree()
+		and secondary.active.text.contains("7.0s") and secondary.sweep.remaining > 0.0,
+		"Ember Edge on G shows its live effect alongside its recharge without lighting Fly on F")
+	thrower.skill_f_id = "fly"
 	thrower.skill_id = "ember_edge"
 	thrower.ember_edge.activate(thrower, 3, 1)
 	hud._refresh_body()
-	check(hud._skill_active.is_visible_in_tree() and hud._skill_active.text.to_float() > 0.0,
-		"the active enchantment reports its own remaining time")
+	check(primary.active.is_visible_in_tree() and not secondary.active.visible,
+		"the live badge follows the skill when the two bindings trade places")
 	thrower.ember_edge.clear(thrower)
 	hud._refresh_body()
-	check(not hud._skill_active.visible, "clearing Ember Edge removes its timer")
+	check(not primary.active.visible, "clearing Ember Edge removes its timer")
 	hud.set_body(null)
-	check(not hud._skill_icon.is_visible_in_tree(), "a spectator has no equipped action")
+	check(not primary.art.is_visible_in_tree() and not secondary.art.is_visible_in_tree(),
+		"a spectator has no equipped actions")
 	guest.free()
 	thrower.free()
 	check(hud.passive_tiles().is_empty(), "removing the body clears its emblems")
@@ -335,48 +359,31 @@ func _check_defense_notice(world: Node3D, hud: HudScript) -> void:
 	guard.free()
 
 
-## RMB in cover is a guard that also leans out; outside cover it is only a
-## guard, and releasing either one settles the body back.
-func _check_peek(controller, actor) -> void:
-	actor.cover.active = true
+func _check_guard_and_view(controller, actor, world: Node3D) -> void:
 	controller._unhandled_input(mouse_event(MOUSE_BUTTON_RIGHT, true))
-	check(bool(actor.peek_requested), "RMB in cover asks for a peek")
-	check(bool(actor.combat.blocking), "RMB in cover keeps the guard up")
+	check(bool(actor.combat.blocking), "RMB raises the guard")
 	controller._input(mouse_event(MOUSE_BUTTON_RIGHT, false))
-	check(not bool(actor.peek_requested), "releasing RMB ends the peek")
 	check(not bool(actor.combat.blocking), "releasing RMB drops the guard")
 
-	actor.cover.active = false
-	controller._unhandled_input(mouse_event(MOUSE_BUTTON_RIGHT, true))
-	check(not bool(actor.peek_requested), "RMB outside cover does not peek")
-	check(bool(actor.combat.blocking), "RMB outside cover still guards")
-	controller._input(mouse_event(MOUSE_BUTTON_RIGHT, false))
-	check(not bool(actor.combat.blocking), "the outside guard is released too")
-
-
-## The peek side follows the shoulder: `_drive` writes the camera right vector
-## into the body, and the same wall is leaned out of on the other side when the
-## eye crosses.
-func _check_peek_side(controller, actor, world: Node3D) -> void:
 	var rig := CameraRig.new()
 	rig.name = "Sight"
 	world.add_child(rig)
 	controller.camera_rig = rig
-	actor.cover.active = true
-	actor.cover.normal = Vector3(-1.0, 0.0, 0.0)
 	rig.yaw = PI * 0.5
+	rig.follow(actor, true)
 	controller._drive(actor)
-	check(actor.peek_view_right.distance_to(Vector3(0.0, 0.0, -1.0)) < 0.01,
-		"the peek view follows the camera right, got %s" % str(actor.peek_view_right))
-	check(int(actor.combat.cover_side) == 1,
-		"the peek side is the shoulder side, got %d" % int(actor.combat.cover_side))
+	check(actor.view_right.is_equal_approx(Vector3.FORWARD), "strafe follows camera yaw")
+	var before: Dictionary = rig.aim_ray()
+	controller._unhandled_input(key_event(KEY_X, true))
+	rig.update(1.0)
+	controller._drive(actor)
+	var after: Dictionary = rig.aim_ray()
+	check((after.origin - before.origin).dot(Vector3.FORWARD) < -0.5 and after.direction.is_equal_approx(before.direction),
+		"X moves the eye across the body without turning the aim ray")
+	check(actor.view_right.is_equal_approx(Vector3.FORWARD), "swapping shoulders does not reverse strafe")
 	rig.yaw = -PI * 0.5
 	controller._drive(actor)
-	check(actor.peek_view_right.distance_to(Vector3(0.0, 0.0, 1.0)) < 0.01,
-		"the peek view crosses with the shoulder, got %s" % str(actor.peek_view_right))
-	check(int(actor.combat.cover_side) == -1,
-		"the peek side crosses with the shoulder, got %d" % int(actor.combat.cover_side))
-	actor.cover.active = false
+	check(actor.view_right.is_equal_approx(Vector3.BACK), "turning the camera turns strafe")
 	controller.camera_rig = null
 	rig.queue_free()
 

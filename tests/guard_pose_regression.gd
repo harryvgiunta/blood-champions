@@ -157,12 +157,12 @@ func check_staff_attacks() -> void:
 			bind_surface(shell, surface)
 			for kind in 2:
 				dress("sword", kind, true)
-				rig.set_cover(false, Vector3.ZERO, setup[4], false, Vector3.ZERO)
+				rig.set_crouch(setup[4])
 				rig.set_locomotion(setup[3], true, Vector3.FORWARD)
 				rig.advance_animation(0.3)
 				for variant in ["diagonal_right", "diagonal_left", "overhead", "spin_slash"]:
 					check_staff_stroke(variant, surface, setup[2], "%s %.2f staff %d %s" % [setup[0], setup[2], kind, variant])
-	rig.set_cover(false, Vector3.ZERO, 0.0, false, Vector3.ZERO)
+	rig.set_crouch(0.0)
 
 func check_staff_stroke(variant: String, surface: int, height: float, label: String) -> void:
 	var duration: float

@@ -114,13 +114,20 @@ func build(id: String, kind: String, chest_tier: String, index: int, count: int,
 	_inscription.add_child(plate)
 	_stamp(str(piece.name) if gear else str(row.get("name", id)), Ledger.FONT_DISPLAY, 0.27, 0.0, Ledger.BONE)
 	var family := Equipment.slot_label(str(piece.slot)) if gear else (Skills.family_label(row) if skill else Mods.family_label_of(id))
-	var grade := "LV %d" % int(piece.level) if gear else "RANK %d/%d" % [
-		rank, Skills.MAX_PROC_LEVEL if skill else Mods.max_stacks(id)]
+	var grade: String
+	if skill:
+		grade = "%s %d/%d" % ["NEW" if rank == 1 else "LEVEL UP", rank, Skills.MAX_PROC_LEVEL]
+	elif gear:
+		grade = "LV %d" % int(piece.level)
+	elif id == "level_up_skill":
+		grade = "F/G LV %d/%d" % [rank + 1, Mods.max_stacks(id) + 1]
+	else:
+		grade = "RANK %d/%d" % [rank, Mods.max_stacks(id)]
 	_stamp("%s  /  %s  ·  %s  ·  %d OF %d" % [tier.to_upper(), family, grade, index + 1, count], Ledger.FONT_BODY, 0.148, -0.24, colour)
 	_stamp(lines, Ledger.FONT_BODY, BODY_EM, below + text_lines * LINE_HEIGHT * 0.5, Ledger.BONE, text_lines)
 	if status_lines > 0:
 		_stamp(status, Ledger.FONT_BODY, BODY_EM, below - status_lines * LINE_HEIGHT * 0.5, tint, status_lines)
-	_stamp("G / LMB / A  TAKE     ·     ESC / B  BACK", Ledger.FONT_BODY, 0.13, prompt_y, colour)
+	_stamp("R / LMB / A  TAKE     ·     ESC / B  BACK", Ledger.FONT_BODY, 0.13, prompt_y, colour)
 
 
 func _ready() -> void:

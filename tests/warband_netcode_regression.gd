@@ -484,27 +484,24 @@ func prediction_checks() -> void:
 	check(guest.prediction_corrections == 1 and guest.prediction_drift < 0.001,
 		"the next ack does not apply the same shove twice")
 
-	# A host-driven stance still takes input. On leaving it, predict from the
-	# current authoritative pose rather than the delayed cover timeline.
-	var cover_state: Dictionary = guest.snapshot()
-	cover_state.cover = guest.cover.snapshot()
-	cover_state.cover.active = true
-	cover_state.position = guest.position + Vector3.RIGHT
-	guest.apply_snapshot(cover_state, 13)
-	var cover_seq: int = guest.latest_prediction_seq()
+	# The host drives a grapple pull, but the guest keeps numbering input.
+	var pull: Dictionary = guest.snapshot()
+	pull.grapple = true
+	pull.position = guest.position + Vector3.RIGHT
+	guest.apply_snapshot(pull, 13)
+	var pull_seq: int = guest.latest_prediction_seq()
 	for index in 3:
 		guest.update_input(Vector2.RIGHT, false)
 		guest.predicted_step(STEP, [guest])
-	check(guest.latest_prediction_seq() == cover_seq + 3 and guest.position == cover_state.position,
-		"cover steering has fresh frame numbers without a second local simulation")
+	check(not guest.prediction_active() and guest.latest_prediction_seq() == pull_seq + 3 and guest.position == pull.position,
+		"grapple steering has fresh frame numbers without a second local simulation")
 	state = guest.snapshot()
-	state.cover = guest.cover.snapshot()
-	state.cover.active = false
+	state.grapple = false
 	state.position = guest.position + Vector3.FORWARD
 	guest.apply_snapshot(state, 14)
-	guest.apply_snapshot(cover_state, 13)
+	guest.apply_snapshot(pull, 13)
 	check(guest.prediction_active() and guest.position == state.position,
-		"a reordered pose cannot drag the guest back into cover")
+		"prediction resumes at the release pose even if a late pull arrives")
 	# A received channel locks prediction (including jump replay), not just
 	# presentation. The local body never spends a dose or drives its clock.
 	guest.velocity = Vector3.ZERO
@@ -708,16 +705,12 @@ func remote_view_checks() -> void:
 	var id: int = controller.player_of(guest)
 	var origin := guest.global_position + Vector3.UP
 	for forward: Vector3 in [Vector3.FORWARD, Vector3.BACK, Vector3.LEFT, Vector3.RIGHT]:
-		guest.cover.normal = -forward
 		var right := forward.cross(Vector3.UP)
 		var point := origin + forward * 24.0 + Vector3.UP * 4.0
-		controller.apply_move(id, Vector2.ZERO, false, point, origin, guest.ack_seq + 1, 0, [], 0, 1)
-		var tangent: Vector3 = guest.cover.normal.cross(Vector3.UP)
-		check(guest.cover.view_right.is_equal_approx(right) and tangent * guest.combat.cover_side == right,
-			"Remote firing corridor follows the camera on wall %s" % forward)
-		controller.apply_action(id, "stop", point, origin, -1, -1)
-		check(tangent * guest.combat.cover_side == -right, "Swapping shoulder reverses the same cover edge")
-	guest.cover.normal = Vector3.ZERO
+		controller.apply_move(id, Vector2(right.x, right.z), false, point, origin, guest.ack_seq + 1, 0, [], 0, true)
+		check(guest.rig.strafing and guest.view_right.is_equal_approx(right),
+			"Remote strafe follows the camera's horizontal right when looking %s" % forward)
+	controller.apply_move(id, Vector2.ZERO, false)
 	var session := WarbandSession.new()
 	session._role = "host"
 	session.controller = controller

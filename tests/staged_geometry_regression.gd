@@ -303,7 +303,7 @@ func _cancel() -> void:
 func _run() -> void:
 	await _case("wilderness", RUN_SEED, 2, 1)
 	await _case("caves", RUN_SEED, 3, 2)
-	await _case("caves", RUN_SEED, 1, ArenaLayout.SANCTUARY)
+	await _case("sanctuary", RUN_SEED, 2, 0)
 	await _case("arena", RUN_SEED + 1, 4, 0)
 	await _cancel()
 	print("STAGED_GEOMETRY_REGRESSION failures=", failures)
