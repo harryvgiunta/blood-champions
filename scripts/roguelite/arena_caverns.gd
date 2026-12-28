@@ -26,7 +26,7 @@ const LOOKS := {
 const CHIPS := ["BoulderA", "BoulderB", "BoulderC", "Slab"]
 const FAUNA := ["Bat", "Rat", "Spider", "Moth"]
 const MAP_SIZE := 192
-const MAP_SPAN := 72.0
+const MAP_SPAN := 125.0
 
 var _layout # ArenaLayout preloads this script.
 var _root := Node3D.new()
@@ -91,7 +91,7 @@ func _compose(pace: Callable) -> Environment:
 	var crests: Array = _layout.metadata.dressing_points
 	# Even coverage of every loop (including the central spire and both
 	# inter-causeway holes) with a hard cap independent of rim tessellation.
-	var count := mini(feet.size(), 40)
+	var count := mini(feet.size(), 64)
 	for i in count:
 		var index := floori(float(i * feet.size()) / count)
 		_rim(_layout.vector(feet[index]), _layout.vector(crests[index]), i)
@@ -258,9 +258,10 @@ func _column(root: Vector3, roof: Vector3, width: float) -> void:
 func _organ(spire: TriangleMesh) -> void:
 	# An uneven circle of pipes joining the actual impassable centre to the
 	# vault. Only the annulus has this much solid rock inside the play lanes.
+	var s: float = _layout.XZ_SCALE
 	for i in 13:
 		var dir := Vector3.BACK.rotated(Vector3.UP, TAU * i / 13.0)
-		var site := dir * _rng.randf_range(3.1, 5.6)
+		var site := dir * _rng.randf_range(3.1, 5.6) * s
 		var hit := spire.intersect_ray(site + Vector3.UP * 18, Vector3.DOWN)
 		if hit.is_empty(): continue
 		var base: Vector3 = hit.position - Vector3.UP * 0.8
@@ -280,7 +281,8 @@ func _passage(spec: Dictionary, shell: TriangleMesh) -> void:
 	var face := _facing(axis)
 	var half_width := float(spec.width_m) * 0.5
 	var clear := float(_layout.metadata.layout.tunnel_min_full_width_headroom_m)
-	_lamp(centre + Vector3.UP * 4.9, _look.gills, 2.7, 12.0)
+	var s: float = _layout.XZ_SCALE
+	_lamp(centre + Vector3.UP * 4.9, _look.gills, 3.0, 12.0 * s)
 	for sign_x: float in [-1.0, 1.0]:
 		var side := face.x * sign_x
 		# Small floor chips OUTSIDE each mouth. Leave the whole width, not
@@ -325,31 +327,32 @@ func _hang(piece: String, site: Vector3, face: Basis, width: float, drop: float)
 
 
 func _ceiling(pace: Callable) -> void:
+	var s: float = _layout.XZ_SCALE
 	for i in 24:
 		var angle := TAU * i / 24.0
 		var dir := Vector3.BACK.rotated(Vector3.UP, angle)
-		var at := dir * _rng.randf_range(19, 28)
+		var at := dir * _rng.randf_range(19, 28) * s
 		var length := _rng.randf_range(3.0, 6.4)
 		var piece := "StalactiteCarrot"
 		match _area:
 			"rooted":
-				at = dir * _rng.randf_range(12, 23)
+				at = dir * _rng.randf_range(12, 23) * s
 				length *= 0.72
 			"gallery":
-				at = dir * _rng.randf_range(9, 11)
+				at = dir * _rng.randf_range(9, 11) * s
 				piece = "Curtain"
 			"workings":
 				# Two ragged seams along the guarded gaps between bridges.
-				at = Vector3((i % 12 - 5.5) * 1.8, 0, 7.65 if i < 12 else -7.65)
+				at = Vector3((i % 12 - 5.5) * 1.8 * s, 0, (7.65 if i < 12 else -7.65) * s)
 				piece = "StalactiteRibbed"
 				length *= 1.45
 			"ring":
-				at = dir * (10.0 if i % 2 == 0 else 11.6)
+				at = dir * (10.0 if i % 2 == 0 else 11.6) * s
 				length = 10.4 if i % 2 == 0 else 6.9
 				if i % 2 == 1: piece = "Curtain"
 			"ossuary":
 				# Six pairs of ribs down each arm of the cross.
-				at = Vector3(6 if i % 2 == 0 else -6, 0, (i % 12 - 5.5) * 4.5)
+				at = Vector3((6 if i % 2 == 0 else -6) * s, 0, (i % 12 - 5.5) * 4.5 * s)
 				if i >= 12: at = at.rotated(Vector3.UP, PI * 0.5)
 				length *= 1.45
 		var frame := _facing(dir)
@@ -374,19 +377,21 @@ func _threads(surface: TriangleMesh, site: Vector3, count: int, bottom: float) -
 # --- Air, light and small life ----------------------------------------------
 
 func _light_court() -> void:
+	var s: float = _layout.XZ_SCALE
 	for i in 4:
-		var at: Vector3 = _look.pools[i]
+		var raw_at: Vector3 = _look.pools[i]
+		var at := Vector3(raw_at.x * s, raw_at.y, raw_at.z * s)
 		if i % 2 == 0:
-			_lamp(at, _look.key, 4.5, 24.0)
+			_lamp(at, _look.key, 4.8, 24.0 * s)
 			var roof := _roof(at)
 			var drop := roof.y - _ground(at).y
-			_put("DustShaft", roof - Vector3.UP * drop * 0.5, Basis.from_scale(Vector3(1, drop, 1)))
+			_put("DustShaft", roof - Vector3.UP * drop * 0.5, Basis.from_scale(Vector3(1.35, drop, 1.35)))
 			# Tiny silhouettes high in the light, distinct from combat bats.
 			for j in (9 if _area == "workings" else 4):
 				var centre := at + Vector3.UP * _rng.randf_range(-0.2, 0.9)
 				_put("Bat", centre, _turn() * 1.2, Color(1, _rng.randf(), _rng.randf(), _rng.randf_range(1.3, 2.9)))
 		else:
-			_lamp(at, _look.fill, 3.3, 20.0)
+			_lamp(at, _look.fill, 3.6, 20.0 * s)
 		for j in (14 if _area == "rooted" else 6):
 			var moth := at - Vector3.UP * _rng.randf_range(1.2, 3.3)
 			_put("Moth", moth, _turn() * 2.45, Color(1, _rng.randf(), 1, _rng.randf_range(0.24, 0.72)))
@@ -415,7 +420,7 @@ func _air() -> Environment:
 	air.fog_enabled = true
 	air.fog_light_color = look.fog
 	air.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	air.fog_density = float(look.haze) * 0.23
+	air.fog_density = float(look.haze) * 0.23 / _layout.XZ_SCALE
 	air.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	air.tonemap_exposure = 1.12
 	air.glow_enabled = true

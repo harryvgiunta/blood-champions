@@ -71,7 +71,6 @@ TESTS = [
 ## The campaign: one world, one character and personal pack per player.
 WARBAND_TESTS = [
     "title_menu_regression",
-    "save_slots_regression",
     "warband_contract_regression",
     "possession_regression",
     "warband_traction_regression",
@@ -112,6 +111,9 @@ WARBAND_TESTS = [
     "proc_balance_regression",
     "run_spawn_placement_regression",
     "boss_outcome_regression",
+    "the_lich_regression",
+    "lectern_tree_regression",
+    "loop_overhaul_regression",
     "biome_progression_regression",
     "gate_trials_regression",
     "stage_transition_pacing_regression",
@@ -176,7 +178,6 @@ WARBAND_TESTS = [
     "warband_art_regression",
     "warband_appearance_regression",
     "armor_flair_regression",
-    "checkpoint_regression",
     "warband_abilities_regression",
     "warband_menu_regression",
     "keybind_screen_regression",
@@ -287,7 +288,7 @@ def run_one(test: str, engine: str, retry: bool = False) -> tuple:
     if test in FIXED_FPS:
         args += ["--fixed-fps", "240"]
     elif test in ATTACK_TESTS or test in ("elite_rites_regression", "enemy_spell_vfx_regression", "brood_matriarch_regression", "blood_spawn_regression",
-                  "attack_proc_regression", "run_spawn_placement_regression", "boss_outcome_regression",
+                  "attack_proc_regression", "run_spawn_placement_regression", "boss_outcome_regression", "the_lich_regression",
                   "arena_pathing_regression", "biome_progression_regression", "gate_trials_regression",
                   "ability_chest_regression", "gear_chest_regression", "proc_balance_regression", "chest_inventory_regression", "chest_promise_regression", "watcher_motion_regression",
                   "held_attack_regression", "ocular_mobs_regression", "sanctuary_encounter_regression",

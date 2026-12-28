@@ -7,7 +7,7 @@ extends SceneTree
 const MenuScript = preload("res://scripts/warband/warband_menu.gd")
 
 const TEST_SAVE := "user://warband_menu_state.json"
-const ROW_KEYS := ["resume", "save", "load", "settings", "exit", "quit"]
+const ROW_KEYS := ["resume", "settings", "keys", "exit", "quit"]
 
 var checks := 0
 var failures := 0
@@ -81,7 +81,8 @@ func run() -> void:
 			"action_buttons() carries a Button for '%s'" % key)
 	check(str(buttons["exit"].text) == "LEAVE THE CAMPAIGN",
 		"the exit row wears the label the world configured")
-	check(buttons["load"].disabled, "LOAD is disabled while no save file exists")
+	check(not buttons.has("save") and not buttons.has("load"),
+		"session-only menu exposes no save or load buttons")
 
 	# --- open --------------------------------------------------------------
 	menu.open({"notice": "The camp is not ready."})
@@ -89,28 +90,10 @@ func run() -> void:
 	check(menu.visible, "open() shows the menu")
 	check(not paused, "opening the menu never pauses the tree")
 
-	warband.lend(warband.to_dict(), warband.gold())
-	buttons["save"].pressed.emit()
-	check(_saved.is_empty() and not FileAccess.file_exists(TEST_SAVE),
-		"a guest cannot write the host's campaign to their own disk")
-	check(menu.status_text().contains("host"), "the menu explains who can save")
-	warband.end_loan()
-
-	# --- save --------------------------------------------------------------
-	buttons["save"].pressed.emit()
-	check(FileAccess.file_exists(TEST_SAVE), "SAVE writes the warband to the autoload's path")
-	check(_saved.size() == 1, "SAVE emits `saved` exactly once")
-	check(_saved.size() == 1 and _saved[0] == TEST_SAVE,
-		"`saved` carries the real file path")
-	check(not menu.status_text().is_empty(), "SAVE sets a status line")
-	check(not buttons["load"].disabled, "LOAD enables once a save file exists")
-	warband.lend(warband.to_dict(), warband.gold())
-	menu.open()
-	check(buttons["load"].disabled, "a guest cannot load a local save over the host's campaign")
-	buttons["load"].pressed.emit()
-	check(_loads == 0, "the guest's LOAD row does not request a scene change")
-	warband.end_loan()
-	menu.open()
+	# Calling save_game() directly writes nothing to disk.
+	check(not menu.save_game() and not FileAccess.file_exists(TEST_SAVE),
+		"save_game() never writes a gameplay file to disk")
+	check(_saved.is_empty(), "save_game() does not emit saved")
 
 	# --- settings page -----------------------------------------------------
 	buttons["settings"].pressed.emit()
@@ -130,20 +113,12 @@ func run() -> void:
 	check(_resumed == 1, "close emits `resumed` once")
 	check(not paused, "closing the menu never pauses the tree")
 
-	# --- load without a file ----------------------------------------------
-	_remove_save()
+	# --- keys page and exit row --------------------------------------------
 	menu.open()
 	check(menu.is_open(), "the menu opens again")
-	check(buttons["load"].disabled, "LOAD is disabled again without a file")
-	buttons["load"].pressed.emit()
-	check(_loads == 0, "a disabled LOAD row never asks for a load")
-
-	# --- load with a file, and the leave rows ------------------------------
-	buttons["save"].pressed.emit()
-	check(FileAccess.file_exists(TEST_SAVE), "SAVE writes again")
-	check(not buttons["load"].disabled, "LOAD enables on the written file")
-	buttons["load"].pressed.emit()
-	check(_loads == 1, "LOAD emits `load_requested`")
+	buttons["keys"].pressed.emit()
+	check(menu.page() == "keys", "KEYS opens the controls sheet")
+	check(menu.back(), "BACK returns from KEYS to the index")
 	buttons["exit"].pressed.emit()
 	check(_exits == 1, "the exit row emits `exit_requested`")
 	check(menu.page() == "menu", "the exit row leaves the menu open for the scene to decide")

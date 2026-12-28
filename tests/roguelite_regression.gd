@@ -1,14 +1,15 @@
 extends SceneTree
 ## Blood Champions end to end: the player ledger, the armory, the upgrade engine,
 ## the town's two fixtures, and a fixed run from level one through a market,
-## a shop, a boss, and the island after it.
+## a boss, and the island after it.
 ##
 ## What this owns: that a new player has no keys and only the starters, that the
 ## rack opens a named weapon for its price and wears it out of the inventory, that
 ## the run carries the kit the town shows, that the stacking rules
 ## still answer, that a run writes its level and island, that a boss is the only
-## key drop, that levels 3 and 6 are markets and level 9 the shop, that the portal
-## carries the party on, and that closing back onto the square restores the body.
+## key drop, that the market is its own uncounted floor with the same next-level
+## portals, that the portal carries the party on, and that closing back onto the
+## square restores the body.
 
 const WORLD = "res://scenes/warband_world.tscn"
 const TEST_STATE := "user://roguelite_regression_state.json"
@@ -107,14 +108,14 @@ func execute() -> void:
 		_check_speed_shelf()
 		await _open_world()
 		var player_id := int(game.controller.player_of(body))
-		game.warband.fit_armory(player_id, "main", "xbow_heavy", true)
+		game.warband.fit_armory(player_id, "main", "bow_twig", true)
 		game.controller.refresh_gear(player_id)
 		seed(414)
 		_check_run()
 		run.admin_kill_all()
 		run.tick(0.2)
 		await _check_rewards()
-		_check_kept_offers()
+		_check_starter_armor_replacement()
 		game.queue_free()
 		await process_frame
 		_finish()
@@ -137,7 +138,7 @@ func execute() -> void:
 	await _check_ability_in_hand()
 	await _check_waves()
 	await _check_rewards()
-	_check_kept_offers()
+	_check_starter_armor_replacement()
 	_check_prop_models()
 	_check_run_kit()
 	await _check_portal()
@@ -160,34 +161,31 @@ func _check_ledger() -> void:
 	check(meta.keys == 0, "a new player carries no keys")
 	for id in Weapons.armory_ids():
 		check(meta.is_unlocked(id), "a fresh player can select " + id + " without keys")
-	check(meta.locked_ids().is_empty(), "the shared development build has no locked practice pieces")
-	for id in ["missing_weapon", "armor_plate_chest", "healing_potion"]:
-		check(not meta.is_unlocked(id), "default access does not authorize a non-armory item: " + id)
-	# Existing purchased rights and keys survive development access and reload.
+	# Town Armory exposes strictly the 6 starter kits; all other weapons are earned in runs.
+	check(Weapons.armory_ids().size() == 6 and meta.locked_ids().is_empty(),
+		"starter armory exposes strictly 6 free starter kits with no key locks")
+	for id in ["missing_weapon", "armor_plate_chest", "healing_potion", "xbow_heavy"]:
+		check(not meta.is_unlocked(id), "default access does not authorize non-starter item: " + id)
 	meta.keys = 10
-	meta.unlocked.assign(["xbow_heavy", "shield_tower", "armor_plate_chest"])
-	check(meta.save_meta(), "an existing personal ledger can be saved")
-	meta.unlocked.clear()
-	meta.keys = 0
+	check(not meta.save_meta() and not FileAccess.file_exists(TEST_META),
+		"roguelite meta is strictly session-only and never writes to disk")
 	meta.load_meta()
-	check(meta.keys == 10 and meta.unlocked.has("xbow_heavy") and meta.unlocked.has("shield_tower"),
-		"development defaults preserve the paid ledger instead of erasing it")
-	check(not meta.unlocked.has("armor_plate_chest"), "stale non-armory entitlements remain rejected")
+	check(meta.keys == 0, "load_meta resets to fresh session state without reading disk")
+	meta.keys = 10
 	for id in Weapons.armory_ids():
-		check(meta.is_unlocked(id), "an existing profile can also select " + id)
-	var repeat: Dictionary = meta.unlock_weapon("xbow_heavy")
-	check(not repeat.get("ok", false) and meta.keys == 10, "an already available weapon cannot charge the player again")
-	meta.save_meta()
-	meta.load_meta()
-	check(meta.keys == 10 and meta.unlocked.has("xbow_heavy"), "normal saves retain keys and purchased rights")
+		check(meta.is_unlocked(id), "a session profile can select starter " + id)
+	var repeat: Dictionary = meta.unlock_weapon("bow_twig")
+	check(not repeat.get("ok", false) and meta.keys == 10, "an already available starter cannot charge keys")
 	check(meta.best_level == 0, "a fresh record is level zero")
 	meta.note_run(12, 4)
-	check(meta.best_level == 12 and meta.runs == 1, "a run books its deepest level")
+	check(meta.best_level == 12 and meta.runs == 1, "a run books its deepest level in session memory")
+	check(not FileAccess.file_exists(TEST_META), "note_run writes nothing to disk")
 
 
 func _check_armory() -> void:
-	check(Weapons.has("bow_long") and Weapons.has("hatchet_makeshift"), "both starters are in the registry")
-	check(Weapons.class_of("bow_long") == "ranged", "the starter bow is ranged")
+	check(Weapons.has("bow_twig") and Weapons.has("hatchet_makeshift") and Weapons.has("sword_makeshift"),
+		"starter weapons are in the registry")
+	check(Weapons.class_of("bow_twig") == "ranged", "the starter Twig Bow is ranged")
 	check(Weapons.class_of("hatchet_makeshift") == "melee", "the hatchet is melee")
 	check(Weapons.class_of("staff_fire") == "staff", "staff and ranged are distinct classes")
 	var heavy: Dictionary = Weapons.get_weapon("xbow_heavy")
@@ -196,10 +194,10 @@ func _check_armory() -> void:
 	var auto: Dictionary = Weapons.get_weapon("xbow_auto")
 	check(float(auto.get("proc", 0.0)) == 0.5, "the repeater carries a 0.5 proc coefficient")
 	check(float(auto.get("spread", 0.0)) > 0.0, "and a spread")
-	check(Weapons.all_ids().size() >= 12, "every catalog blade and bow is registered (%d)" % Weapons.all_ids().size())
+	check(Weapons.all_ids().size() >= 14, "every catalog blade, staff and bow is registered (%d)" % Weapons.all_ids().size())
 	check(Weapons.has("sword_great") and Weapons.has("bow_long") and Weapons.has("staff_fire"),
 		"the world's own weapons are in the pool")
-	check(Weapons.unlock_pool().is_empty(), "development access leaves no weapon to sell as an unlock")
+	check(Weapons.unlock_pool().is_empty(), "no mid-tier weapon is locked behind town keys")
 	check(Mods.all().size() >= 20, "the upgrade pool is broad enough to draft from (%d)" % Mods.all().size())
 	for rarity in Mods.RARITIES:
 		var found := false
@@ -711,8 +709,8 @@ func _check_starter_ability() -> void:
 		check(AbilityRules.starter_options_for_item(item).has(entry[1]) and AbilityRules.fits_gear(
 			AbilityRules.by_id(entry[1]), item, {}), "the equipped class can perform its starter: " + entry[0])
 	var base := AbilityRules.damage_for(ball, null)
-	check(is_equal_approx(base, 36.0) and is_equal_approx(ball.effect.radius, 3.0),
-		"the starter pays 36 damage per body in a three-metre blast")
+	check(is_equal_approx(base, 18.0) and is_equal_approx(ball.effect.radius, 3.0),
+		"the starter pays 18 damage per body in a three-metre blast")
 	# The family is the staff's: the spell fits a staff and nothing else.
 	var staff_row: Dictionary = State.ITEMS["staff_fire"]
 	var bow_row: Dictionary = State.ITEMS["bow_short"]
@@ -899,33 +897,24 @@ func _check_town() -> void:
 		"nothing answers where the totem stood")
 	check(game.town.service_point("altar") == Vector3.ZERO, "the square has no annoint altar")
 	var player_id := int(game.controller.player_of(body))
-	check(game.warband.roster.equipped_of(player_id).main == "bow_long", "the player's initial weapon is the bow")
+	check(game.warband.roster.equipped_of(player_id).main == "bow_twig", "the player's initial weapon is the Twig Bow")
 	check(str(body.rig.weapon) == "bow", "the square holds the kit's own bow")
-	check(int(body.rig.bow_index) == 2, "and it is the longbow's own piece")
+	check(int(body.rig.bow_index) == 5, "and it is the Twig Bow's own piece")
+	check(is_zero_approx(body.rig.armor_reduction()), "starter armor grants 0%% defense")
 	check(not game.warband.grant_gear(player_id, "sword_arming").ok and game.warband.pack_of(player_id).counts().is_empty(),
 		"the town cannot mint a wearable or hold an earned pack")
-	_use_armory_item("bow_long")
-	# The stands are town services, accessible without an entry interaction.
-	_use_armory_item("xbow_heavy")
-	check(meta.is_unlocked("xbow_heavy") and game.warband.is_armory_issue(player_id, "main")
-		and game.warband.pack_of(player_id).counts().is_empty(), "a training unlock issues no physical copy")
-	check(game.warband.roster.equipped_of(player_id).main == "xbow_heavy", "the pedestal replaces the held weapon")
-
-	var banked: int = meta.keys
-	_use_armory_item("xbow_heavy")
-	check(meta.keys == banked and game.warband.pack_of(player_id).count("xbow_heavy") == 0,
-		"equipping an opened weapon twice neither charges keys nor produces a spare")
-	# A free piece is arming, not a purchase: the staff and the makeshift dagger
-	# are the player's from level one, so a body takes one up with no key spent
-	# and no copy waiting on a shelf.
 	var keys_before_free: int = int(meta.keys)
+	_use_armory_item("sword_makeshift")
+	check(game.warband.is_armory_issue(player_id, "main") and game.warband.pack_of(player_id).counts().is_empty(),
+		"a starter selection issues no physical copy")
+	check(game.warband.roster.equipped_of(player_id).main == "sword_makeshift", "the pedestal replaces the held weapon")
 	_use_armory_item("staff_fire")
 	check(int(meta.keys) == keys_before_free, "and spends no key opening it")
-	check(game.warband.roster.equipped_of(player_id).main == "staff_fire", "the staff replaces the crossbow")
+	check(game.warband.roster.equipped_of(player_id).main == "staff_fire", "the staff replaces the makeshift sword")
 	_use_armory_item("dagger_ironwood")
-	check(game.warband.roster.equipped_of(player_id).main == "dagger_ironwood", "the dagger replaces the staff")
+	check(game.warband.roster.equipped_of(player_id).main == "dagger_ironwood", "the shiv replaces the staff")
 	check(int(meta.keys) == keys_before_free, "with no key spent on either")
-	_use_armory_item("xbow_heavy")
+	_use_armory_item("bow_twig")
 	body.global_position = saved_at
 
 
@@ -968,11 +957,11 @@ func _check_run() -> void:
 	check(run.players.size() >= 1, "the body has a run runtime")
 	var player = run.players.get(1)
 	check(player != null and is_instance_valid(player), "the runtime is bound to peer 1")
-	check(player.weapon_id == "xbow_heavy", "the run carries exactly the weapon held at the portal")
-	check(int(body.rig.bow_index) == int(State.ITEMS.xbow_heavy.index), "the heavy crossbow is in the rig's hand")
+	check(player.weapon_id == "bow_twig", "the run carries exactly the starter weapon held at the portal")
+	check(int(body.rig.bow_index) == int(State.ITEMS.bow_twig.index), "the Twig Bow is in the rig's hand")
 	game.paperdoll.open(player.player_id)
 	check(game.paperdoll.slot_rows.main.item_id == player.weapon_id and game.paperdoll.slot_rows.off.item_id == "",
-		"the inventory matches the equipped two-handed crossbow")
+		"the inventory matches the equipped starter bow")
 	game.paperdoll.close()
 	check(body.bounds > 1000.0, "the island lifts the world's bound")
 	check(body.global_position.y > 600.0, "the body stands on the island, not in the wood")
@@ -1098,13 +1087,13 @@ func _check_ability_in_hand() -> void:
 				ball = missile
 		check(is_instance_valid(ball), "the half-second cast cue launches a new orb")
 		if is_instance_valid(ball):
-			check(is_equal_approx(ball.damage, 72.0) and is_equal_approx(ball.blast_radius, 3.0),
+			check(is_equal_approx(ball.damage, 36.0) and is_equal_approx(ball.blast_radius, 3.0),
 				"the staff channel doubles the payload without doubling its radius")
 			for _tick in 60:
 				if not ball.flying:
 					break
 				ball._physics_process(1.0 / 60.0)
-			check(not ball.flying and is_equal_approx(target.max_health - target.health, 72.0),
+			check(not ball.flying and is_equal_approx(target.max_health - target.health, 36.0),
 				"the authoritative projectile lands and its blast spends the doubled damage once")
 		body.ability.advance((float(def.duration) - body.ability.elapsed + 0.001) / body.ability.playback_rate)
 		check(body.combat.begin_staff(), "the next primary can cast after the first finishes")
@@ -1117,16 +1106,23 @@ func _check_ability_in_hand() -> void:
 
 func _check_waves() -> void:
 	var gold_before: int = run.gold()
-	# The pit still meters its crowd from a queue, and the queue's rhythm is the
-	# tuned ten-to-one ramp at half scale: five seconds before the opening body,
-	# four and a half before the next, down to half a second. The wood below fights
-	# its level all at once, but the clock a pit's wave rides is unchanged.
-	var rhythm: Array[float] = [5.0, 4.5, 4.0, 3.5, 3.0, 2.5, 2.0, 1.6, 1.1, 0.5]
+	# The pit still meters its crowd from a queue, and the queue's rhythm follows
+	# `SPAWN_STEPS` scaled by `LEVEL_LENGTH`.
+	var rhythm: Array[float] = []
+	var early_mult := DirectorScript.early_spawn_interval_mult(run.level)
+	check(is_equal_approx(early_mult, DirectorScript.EARLY_SPAWN_INTERVAL_MULT)
+		and is_equal_approx(DirectorScript.early_spawn_interval_mult(4), 3.5)
+		and is_equal_approx(DirectorScript.early_spawn_interval_mult(6), 2.2)
+		and is_equal_approx(DirectorScript.early_spawn_interval_mult(8), 1.5)
+		and is_equal_approx(DirectorScript.early_spawn_interval_mult(10), 1.0),
+		"early floors slow spawn intervals strongly and ease smoothly to 1.0x by floor 10")
+	for step_sec in DirectorScript.SPAWN_STEPS:
+		rhythm.append(float(step_sec) * DirectorScript.LEVEL_LENGTH * early_mult)
 	for step in rhythm.size():
 		check(absf(run.spawn_interval(step) - rhythm[step]) < 0.001,
 			"wait %d is %.1f s (%0.2f)" % [step + 1, rhythm[step], run.spawn_interval(step)])
-	check(absf(run.spawn_interval(40) - DirectorScript.SPAWN_TAIL) < 0.001,
-		"every body past the tenth comes at the half-second tail")
+	check(absf(run.spawn_interval(40) - DirectorScript.SPAWN_TAIL * early_mult) < 0.001,
+		"every body past the tenth comes at the configured spawn tail")
 	# The first tick meets the map's faction roster, not a trickle of watchers.
 	run.tick(0.05)
 	check(not run._mobs.is_empty(), "the director stood the level's wave on the map")
@@ -1134,12 +1130,12 @@ func _check_waves() -> void:
 	var wave_total: int = run._roster.size()
 	print("ROGUELITE_WAVE level=%d bodies=%d budget=%.1f" % [run.level, wave_total,
 		run.wave_budget()])
-	var opening_budget := DirectorScript.LEVEL_BUDGET * 0.5
+	var opening_budget: float = DirectorScript.LEVEL_BUDGET * float(run._floor_population(1))
 	var spent := 0.0
 	for spec in run._roster:
 		spent += float(spec.cost)
 	check(spent >= opening_budget and spent - float(run._roster.back().cost) < opening_budget,
-		"the opening wave stops as soon as it spends half the normal budget")
+		"the opening wave stops as soon as it spends the opening budget")
 	check(run.live_mobs().size() - run._blood_live() == wave_total,
 		"the whole faction wave is on the field, not queued")
 	var listed := 0
@@ -1223,6 +1219,7 @@ func _check_waves() -> void:
 	check(float(second.get("health")) < chain_before or second.get("alive") == false,
 		"a chain arc spends damage on the next body")
 	check(player.kills >= 1, "and the kill is booked to the shooter")
+	check(run.admin_give_weapon(player.peer_id, "xbow_heavy").ok, "equip the heavy crossbow in the field for pierce check")
 	player.take_mod("split_shot")
 	# Arrows are unlimited in this game: no quiver is read and no shaft is spent.
 	var arrows_before: int = game.projectiles.size()
@@ -1238,6 +1235,7 @@ func _check_waves() -> void:
 	check(absf(float(newest.get("proc_coeff")) - 1.5) < 0.001, "and its proc coefficient")
 	check(run.admin_give_weapon(player.peer_id, "hatchet_makeshift").ok, "equip the throwing hatchet in the field")
 	check(player.take_mod("melee_shockwave").ok, "the equipped hatchet accepts Crescent Wave")
+	body.skill_id = "throw"
 	var throw_before: int = game.projectiles.size()
 	var charged_before := int(player.skill_charges.x)
 	var thrown_ok: bool = run.throw_weapon(body, body.global_position + Vector3.UP * 1.4,
@@ -1249,7 +1247,7 @@ func _check_waves() -> void:
 	var swing: Dictionary = player.melee_swing(Vector3.FORWARD)
 	check(swing.has("crit"), "a swing answers its crit")
 	check(_wave_count() == waves_before, "Crescent Wave stays inactive until a landed hit activates it")
-	run.admin_give_weapon(player.peer_id, "xbow_heavy")
+	run.admin_give_weapon(player.peer_id, "bow_twig")
 	# A level is not clear while a body is still owed. The pit is the gate that
 	# queues its crowd, but the rule is the director's and this is the wood
 	# reading it: one queued spec over an empty field, and the queue gives that
@@ -1269,8 +1267,12 @@ func _check_waves() -> void:
 	# level still owes a fight, never an early chest. Drain it through tick,
 	# not admin kill (which intentionally cancels all unfielded bodies).
 	var brood = run._brood
-	check(brood != null and brood.total == 12 and brood.cap == 6,
-		"the first solo floor halves both nest arrivals and simultaneous attackers")
+	var expected_brood_total: int = roundi(24.0 * float(run._floor_population(1)))
+	var expected_brood_cap: int = roundi(12.0 * float(run._floor_population(1)))
+	check(brood != null and brood.total == expected_brood_total and brood.cap == expected_brood_cap
+		and brood.pack == DirectorScript.EARLY_BROOD_PACK
+		and is_equal_approx(brood.interval, DirectorScript.Brood.BEAT * DirectorScript.EARLY_SPAWN_INTERVAL_MULT),
+		"the first solo floor scales nest arrivals, cap, reduced pack size, and slowed hatch interval")
 	var forms := {}
 	var speeds := {}
 	var fuses := {}
@@ -1315,7 +1317,7 @@ func _check_waves() -> void:
 	run._rng.state = elite_rng
 	var elite = run._mobs[run._mobs.size() - 1]
 	var rank_tag = elite.get_node_or_null(CorpseHold.RANK_TAG)
-	check(rank_tag is Label3D and str(rank_tag.text) == "ELITE",
+	check(rank_tag is Label3D and str(rank_tag.text) in ["ELITE", "RAMPAGING", "VIBRANT", "SPELLTWISTER", "ARMORED"],
 		"a forced elite wears its rank over the body")
 	elite.take_damage(1.0e7, 1)
 	await process_frame
@@ -1340,12 +1342,30 @@ func _prop_of(kind: String) -> Node3D:
 
 
 
-## Every gate standing on the ground, in the order the director stood them.
+## Every next-level gate standing on the ground, in the order the director stood
+## them. The small market door is not a level gate.
 func _gates() -> Array[Node3D]:
 	var out: Array[Node3D] = []
 	for prop in run._props:
-		if is_instance_valid(prop) and Props.prop_kind(prop) == "portal":
+		if is_instance_valid(prop) and Props.prop_kind(prop) == "portal" \
+				and not bool(Props.payload_of(prop).get("market", false)) \
+				and not bool(Props.payload_of(prop).get("blood_arena", false)):
 			out.append(prop)
+	return out
+
+
+func _market_portal() -> Node3D:
+	for prop in run._props:
+		if is_instance_valid(prop) and Props.prop_kind(prop) == "portal" \
+				and bool(Props.payload_of(prop).get("market", false)):
+			return prop
+	return null
+
+
+func _gate_contracts_list() -> Array:
+	var out: Array = []
+	for gate in _gates():
+		out.append(Props.payload_of(gate).get("contract", {}))
 	return out
 
 
@@ -1358,9 +1378,13 @@ func _gate(biome: String) -> Node3D:
 
 
 func _check_rewards() -> void:
+	check(_contracted_chests().is_empty() and _gates().size() == 1 and run._opened.has("chest"),
+		"non-milestone floor 1 clear stands 0 reward chests and reveals the single forward gate immediately")
+	check(bool(run.admin_stand_chests(false).get("ok", false)),
+		"host admin_stand_chests deals the opener's personal PoE gear chest on demand")
 	var primaries := _contracted_chests()
-	check(primaries.size() == 1 and run._owed_chests.size() == 2,
-		"the opener owes one contracted chest and one bonus chest")
+	check(primaries.size() == 1 and run._owed_chests.size() == 1,
+		"the opener owes one personal PoE gear chest")
 	if primaries.size() != 1: return
 	var chest := primaries[0]
 	check(_prop_of("pedestal") == null,
@@ -1396,8 +1420,6 @@ func _check_rewards() -> void:
 		Mods.RARITY_LEGENDARY)),
 		"a surface with no legendary row is never promised at legendary")
 	check(bare.is_empty(), "an empty promised shelf never receives unrelated filler")
-	var exhausted: Dictionary = run._chest_offers(Mods.CHEST_CRITICAL, Mods.RARITY_LEGENDARY)
-	check(exhausted.is_empty(), "no player's empty shelf creates a cross-category draft")
 	var player = run.players.get(1)
 	body.teleport_to(chest.global_position + Vector3.BACK * 2.5, 0.0)
 	game.controller.camera_rig.follow(body, true)
@@ -1407,142 +1429,36 @@ func _check_rewards() -> void:
 	check(not run._opened.has(chest_serial), "the chest waits for its pick")
 	check(_gates().is_empty(), "opening a draft without choosing still leaves the field gate-free")
 	var chest_offers: Array = run._offers_for(chest_serial, 1)
-	check(chest_offers.size() == 3, "the chest offers three promised rows")
+	check(chest_offers.size() == 3, "the chest offers three rolled PoE gear pieces")
 	var chest_payload := Props.payload_of(chest)
-	var promised := str(chest_payload.get("surface", ""))
-	var promised_tier := str(chest_payload.get("tier", ""))
-	# The primary opener is the island's promised technique.
-	check(promised == Mods.CHEST_ABILITY and promised_tier == Mods.RARITY_COMMON,
-		"level one opens on the island's first ABILITY chest, commons (%s/%s)"
-			% [promised, promised_tier])
-	check(str(chest_payload.get("payout", "")) == Mods.PAYOUT_SKILLS,
-		"an ability surface pays a skill")
-	check(str(chest_payload.get("offer_kind", "")) == "skill",
-		"and its draft is drawn as a skill")
-	for id in chest_offers:
-		check(player.can_gain_ability(id) and AbilityRules.fits_gear(AbilityRules.by_id(id),
-			State.ITEMS[player.weapon_id], {}), "the crossbow can use and improve the offered technique: " + str(id))
-	var pick := str(chest_offers[0])
-	var rank_before := int(player.ability_level(pick))
+	check(str(chest_payload.get("payout", "")) == Mods.PAYOUT_GEAR,
+		"floor chests pay PoE gear + gold + supplies")
+	check(str(chest_payload.get("offer_kind", "")) == "gear",
+		"and their choice opens as PoE gear")
+	var pick_idx := 1
+	var pick := str(chest_offers[pick_idx])
+	var chosen_piece: Dictionary = chest_payload.get("gear", {}).get(pick, {})
 	body.global_position += Vector3.BACK * 6.0
-	check(not bool(run.choose_draft(1, chest_serial, 0, pick).ok), "a chooser out of reach spends nothing")
+	check(not bool(run.choose_draft(1, chest_serial, pick_idx, pick).ok), "a chooser out of reach spends nothing")
 	body.teleport_to(chest.global_position + Vector3.BACK * 2.5, 0.0)
-	game.controller.camera_rig.follow(body, true)
-	# Above, exercise the authority directly: a client could ask despite
-	# being out of reach. The successful claim must come from the actual eye.
-	if await RewardAim.aim(game, 0):
-		RewardAim.key(game, KEY_R)
-	check(run.prop_for_serial(chest_serial) == null, "confirming the aimed skill spends the chest")
-	check(player.ability_level(pick) == rank_before + 1 and player.ability_levels.has(pick),
-		"claiming the observed technique grants one rank to its owner")
-	check(run._opened.has(chest_serial), "the chest opens on its pick")
-	check(_gates().is_empty() and not run._opened.has("chest") and run._owed_chests.size() == 1,
-		"the skill alone does not reveal a route past the unpaid Damage chest")
-	if run._owed_chests.size() != 1: return
-	var damage_serial := int(run._owed_chests.keys()[0])
-	var damage: Node3D = run.prop_for_serial(damage_serial)
-	var bonus := Props.payload_of(damage)
-	check(bonus.get("owner") == 1 and bonus.get("surface") == Mods.CHEST_DAMAGE
-		and bonus.get("tier") == Mods.RARITY_COMMON and bonus.get("payout") == Mods.PAYOUT_CARDS
-		and bonus.get("contract", {}).is_empty(), "the bonus is a personal common Damage card chest without a gate contract")
-	var cards: Array = run._offers_for(damage_serial, 1)
-	check(cards.size() == 3, "the opener's Damage chest offers three cards")
-	if cards.is_empty(): return
-	for id in cards:
-		check(Mods.rarity_of(id) == Mods.RARITY_COMMON and Mods.in_chest_surface(id, Mods.CHEST_DAMAGE),
-			"the bonus offers a common Damage card: " + str(id))
-	var stacks_before := int(player.engine.stacks_of(cards[0]))
-	_claim_test_chest(damage, 1)
-	check(player.engine.stacks_of(cards[0]) == stacks_before + 1 and run._opened.has("chest"),
-		"claiming the Damage card adds its stack and unseals the portal")
+	check(bool(run.choose_draft(1, chest_serial, pick_idx, pick).ok), "claiming within reach equips the offered PoE gear")
+	game.roguelite_hud.close_all()
+	check(run.prop_for_serial(chest_serial) == null, "confirming spends the chest")
+	check(player.armor_piece(str(chosen_piece.slot)) == chosen_piece,
+		"claiming the gear equips it onto its slot")
+	check(run._opened.has(chest_serial) and run._opened.has("chest"), "claiming the personal chest unseals the forward gate")
 	var gates := _gates()
-	check(gates.size() == 3, "three gates stand on the cleared level (%d)" % gates.size())
+	check(gates.size() == 1, "one single forward gate stands on the cleared level (%d)" % gates.size())
+	check(_market_portal() == null, "no separate market portal stands beside the forward gate")
+	var saved_forward: Array = run._board_contracts.filter(func(c: Dictionary): return not bool(c.get("blood_arena", false)))
+	check(_gate_contracts_list() == saved_forward,
+		"the standing gate matches the saved next-level contract")
 	var biomes: Array[String] = []
-	var factions: Array[String] = []
 	for gate in gates:
 		var payload := Props.payload_of(gate)
 		biomes.append(str(payload.get("biome", "")))
-		factions.append(str(payload.get("faction", "")))
-	check(not biomes.has("caves") and biomes.count("arena") <= 1,
-		"Forest gates cannot skip the biome; at most one is Blood Pit")
-	check(factions.count("demons") == 0 and factions.count("clones") == biomes.count("arena"),
-		"each destination fields its own faction")
-	var trials: Array[String] = []
-	var surfaces: Array[String] = []
-	var doubles := 0
-	var unpaid := 0
-	var wrongly_elite := 0
-	var broken_hands := 0
-	var off_contract := 0
-	var promise_rng := RandomNumberGenerator.new()
-	promise_rng.seed = 8181
-	for gate in gates:
-		var contract: Dictionary = Props.payload_of(gate).get("contract", {})
-		check(not contract.is_empty(), "the gate carries its contract")
-		trials.append(str(contract.get("trial", "")))
-		var contract_chest: Dictionary = contract.get("chest", {})
-		var surface := str(contract_chest.get("surface", ""))
-		var tier := str(contract_chest.get("tier", ""))
-		surfaces.append(surface)
-		if not Mods.CHEST_SURFACES.has(surface):
-			unpaid += 1
-		elif not Mods.keeps_promise(Mods.promise(surface, tier), run._party_hands()):
-			unpaid += 1
-		if str(Mods.surface_payout(surface)) == Mods.PAYOUT_CARDS \
-				and not tier.is_empty():
-			# The promise is dealt body by body: each body in the run gets a whole
-			# hand of the promised surface and tier out of the rows it has left, so
-			# a gate can only price a shelf the whole party can still use.
-			for hand in run._party_hands():
-				var dealt := Mods.deal(promise_rng, Mods.promise(surface, tier), 3,
-					hand["taken"], hand["tags"])
-				if dealt.size() < 3:
-					broken_hands += 1
-				for id in dealt:
-					if Mods.rarity_of(str(id)) != tier or not Mods.in_chest_surface(str(id), surface):
-						off_contract += 1
-		if str(contract.get("trial", "")) == "elite" and tier == Mods.RARITY_COMMON:
-			wrongly_elite += 1
-		if int(contract_chest.get("mult", 1)) > 1:
-			doubles += 1
-	trials.sort()
-	check(trials == ["double", "elite", "open"],
-		"one gate each of open, elite and double (%s)" % str(trials))
-	check(unpaid == 0,
-		"every gate promises a real surface at a tier it can pay (%s)" % str(surfaces))
-	check(not surfaces.has(Mods.CHEST_KEY), "no combat gate promises the boss's keys")
-	check(surfaces[0] != surfaces[1] and surfaces[1] != surfaces[2]
-		and surfaces[0] != surfaces[2],
-		"the three gates promise three different chests (%s)" % str(surfaces))
-	check(wrongly_elite == 0, "and an elite trial never promises a common chest")
-	check(broken_hands == 0,
-		"every body a gate's chest is dealt to draws a whole hand (%d short)"
-			% broken_hands)
-	check(off_contract == 0,
-		"and every card in it is the rarity the gate promised (%d off)" % off_contract)
-	check(doubles == 1, "exactly one gate promises a 2X chest (%d)" % doubles)
-	check(str(Props.payload_of(gates[0]).get("title", "")) == str(StageScript.biome(biomes[0]).name),
-		"a gate's lintel carries its own biome")
-	var first_label := str(Props.payload_of(gates[0]).get("label", ""))
-	check(not first_label.is_empty(), "and the contract line under it")
-	var first_surface := str((Props.payload_of(gates[0]).get("contract", {}) as Dictionary)
-		.get("chest", {}).get("surface", ""))
-	check(first_label.find(Mods.surface_label(first_surface)) >= 0,
-		"the lintel names the chest it promises (%s)" % first_label)
-	var first_contract: Dictionary = Props.payload_of(gates[0]).contract
-	var first_trial := str(first_contract.trial_params.get("label", first_contract.trial))
-	check(first_label.find(first_trial.to_upper()) >= 0,
-		"and the trial that prices it (%s)" % first_label)
-	var closest := INF
-	for first in gates.size():
-		for second in range(first + 1, gates.size()):
-			closest = minf(closest, gates[first].global_position.distance_to(gates[second].global_position))
-	check(closest > 3.2, "the three gates stand apart (%.1f m)" % closest)
-	# An ability chest pays no armour: a piece is the Gear chest's surface, and
-	# its tier is the set floor.
+	check(biomes == ["wilderness"], "Forest floor 1 leads cleanly to Forest floor 2")
 	var opener = run.players.get(1)
-	check(opener != null and opener.armor.is_empty() and opener.packed_armor.is_empty(),
-		"an ability chest hands out no armour")
 	var gear_payload := {"surface": Mods.CHEST_GEAR, "tier": Mods.RARITY_LEGENDARY,
 		"payout": Mods.PAYOUT_GEAR, "style": "chest", "mult": 1}
 	var gear_chest = run._stand_reward_chest(gear_payload, 1, run.stage.rim_point(2, 6))
@@ -1560,18 +1476,16 @@ func _check_rewards() -> void:
 	check(run.prop_for_serial(gear_serial) == gear_chest,
 		"the Gear chest waits for its owner's selection")
 	if gear_offers.size() != 3: return
-	check(run.choose_draft(1, gear_serial, 0, str(gear_offers[0])).get("ok", false),
-		"the owner chooses one of the actual gear offers")
+	var armor_idx := 1
+	check(run.choose_draft(1, gear_serial, armor_idx, str(gear_offers[armor_idx])).get("ok", false),
+		"the owner chooses an armor piece from the gear offers")
 	game.roguelite_hud.close_all()
-	check(opener.armor.size() == 1 and opener.packed_armor.is_empty() and hand_pack.counts() == hands_before
+	check(opener.armor.size() >= 1 and opener.packed_armor.is_empty() and hand_pack.counts() == hands_before
 		and game.warband.roster.equipped_of(opener.player_id) == worn_before,
 		"only the selected armor is equipped, without granting bonus hand gear")
 	if opener.armor.is_empty(): return
-	var floor_rank := ArmorLoot.quality_rank(ArmorData.NONE) + Mods.tier_rank(
-		Mods.RARITY_LEGENDARY)
-	var gear_piece: Dictionary = opener.armor.values()[0]
-	check(ArmorLoot.quality_rank(int(gear_piece.set)) >= floor_rank, "the equipped piece clears the tier floor")
-	check(gear_piece.uid == gear_offers[0] and not gear_piece.stats.is_empty(), "a worn piece retains its identity and stats")
+	var gear_piece: Dictionary = Props.payload_of(gear_chest).gear[gear_offers[armor_idx]]
+	check(gear_piece.uid == gear_offers[armor_idx] and not gear_piece.stats.is_empty(), "a worn piece retains its identity and stats")
 	check(opener.engine.stacks == ranks_before, "gear cannot train or cap a card")
 	check(not run._props_by_serial.has(gear_serial),
 		"the Gear chest is spent only after its choice")
@@ -1585,9 +1499,10 @@ func _check_rewards() -> void:
 		check(drawn.has(line), "the card shows the rolled value: " + line)
 	card.free()
 	var packed_before: Dictionary = opener.packed_armor.duplicate(true)
+	var armor_count_before: int = opener.armor.size()
 	run._open_chest(gear_serial, body)
 	run.refresh_runner_gear(body)
-	check(opener.packed_armor == packed_before and opener.armor.size() == 1 and opener.armor_piece(gear_piece.slot) == gear_piece,
+	check(opener.packed_armor == packed_before and opener.armor.size() == armor_count_before and opener.armor_piece(gear_piece.slot) == gear_piece,
 		"a spent chest and gear refresh neither grant nor equip another piece")
 	# Two copies can change stats even when their visual set never changes.
 	var probe = RunPlayerScript.new()
@@ -1745,185 +1660,80 @@ func _check_portal() -> void:
 	check(lying == 0, "a new level clears the old corpses (%d still lying)" % lying)
 	check(run.corpses.is_empty(), "and the director forgets them")
 	await physics_frame
-	run.tick(0.6)
+	run.tick(1.5)
+	check(run._blood_live() == 0, "early floor 2 holds initial brood delay past 1.5s")
+	run.tick(2.5)
 	check(run._blood_live() >= 2 and run._brood.posts.size() >= 4,
-		"the ordinary Forest fields its own brood pack")
+		"the ordinary Forest fields its own brood pack after the slowed opening wait")
 
 
-## Walk up, read the real market's small print, step away. None of those UI
-## verbs grants a perk, spends a coin or opens the exits instead of the chest.
+## Inspect the entry camp Peddler & Lectern: opening and closing never spends gold,
+## stale/altered/out-of-reach quotes are refused, and gentle reroll caps cleanly.
 func _check_unsigned_ledger() -> void:
-	var stall := _prop_of("shop")
+	var stall := _prop_of(Props.PEDDLER)
+	var lectern := _prop_of(Props.LECTERN)
+	check(stall != null and lectern != null, "entry camp stands both Peddler and Arcane Lectern")
 	if stall == null:
 		return
 	var serial := int(stall.get_meta("serial"))
 	var wares: Array = run.shop_wares_for(serial, 1)
-	var index := wares.find_custom(func(w): return w.get("compact", false))
-	check(index >= DirectorScript.MARKET_WARES, "compacts supplement the ordinary wares")
-	if index < 0:
+	check(wares.size() >= 10, "Peddler stocks weapons, gear and supplies (%d)" % wares.size())
+	if wares.is_empty():
 		return
 	var before := int(run.gold())
-	var runner = run.player_of_peer(1)
-	var held := int(runner.engine.total_stacks())
-	body.global_position = stall.global_position + Vector3.BACK * 0.8
-	# Aim the playing eye across the real counter without moving the body. R is
-	# still the stall menu, but only the ware the reticle inspects gets a price.
-	var eye := root.get_camera_3d()
-	var previous := eye.global_transform
-	var first := stall.get_node("Samples/" + str(wares[0].id)) as Node3D
-	var second := stall.get_node("Samples/" + str(wares[1].id)) as Node3D
-	var a := first.get_node("FocusDetail") as Node3D
-	var b := second.get_node("FocusDetail") as Node3D
-	var from := stall.global_position + Vector3(0, 1.6, 1.15)
-	eye.look_at_from_position(from, first.global_position)
-	game._update_prompt()
-	check(a.is_visible_in_tree() and not b.is_visible_in_tree(), "only the first sample has its quote")
-	eye.look_at(second.global_position)
-	game._update_prompt()
-	check(not a.is_visible_in_tree() and b.is_visible_in_tree(), "aim crosses to the second quote")
-	eye.look_at(from + Vector3.BACK)
-	game._update_prompt()
-	check(not a.is_visible_in_tree() and not b.is_visible_in_tree(), "looking off the wares clears the quote")
-	eye.global_transform = previous
 	var hud = game.roguelite_hud
-	check(run.interact(body) and hud._shop_open, "R opens a shop, not a purchase")
-	var turn: Button = hud._overlay_body.get_node_or_null("TurnLedger")
-	check(is_instance_valid(turn), "the stall offers its optional second page")
-	if not is_instance_valid(turn):
-		return
-	turn.pressed.emit()
-	check(hud._overlay_body.get_node("Cards").get_child_count() == DirectorScript.COMPACTS_PER_STOP, "the ledger has a bounded choice")
-	var ware: Dictionary = wares[index]
-	var terms := Mods.get_mod(str(ware.id))
-	var copy := _card_labels(hud._shop_buttons[0])
-	check("\n".join(copy).contains(str(terms.benefit)) and "\n".join(copy).contains(str(terms.cost)),
-		"the actual purchase button shows both terms without relying on hover")
-	check(hud.close_top() and run.gold() == before and runner.engine.total_stacks() == held
-		and _gates().is_empty(), "declining a compact keeps purse, build and reward gates unchanged")
+	body.global_position = stall.global_position + Vector3.BACK * 0.8
+	check(run.interact(body) and hud._shop_open, "R opens the Peddler panel without purchasing")
+	check(hud.close_top() and run.gold() == before, "closing the Peddler spends zero gold")
+	var ware: Dictionary = wares[0]
 	var quote: Dictionary = run.shop_quote(ware, 1)
 	for stale in [{"id": ""}, {"price": 0}, {"field": -1}, {"player_id": -1}]:
-		check(not run.buy(serial, index, 1, quote.merged(stale, true)).ok, "reject stale terms: %s" % stale)
+		check(not run.buy(serial, 0, 1, quote.merged(stale, true)).ok, "reject stale terms: %s" % stale)
 	game.warband.spend_gold(before)
-	check(not run.buy(serial, index, 1, quote).ok and run.gold() == 0
-		and runner.engine.total_stacks() == held, "an empty party purse cannot sign on credit")
+	check(not run.buy(serial, 0, 1, quote).ok and run.gold() == 0, "an empty party purse cannot buy on credit")
 	game.warband.award_gold(before)
 	body.global_position += Vector3.RIGHT * 10.0
-	check(not run.buy(serial, index, 1, quote).ok and run.gold() == before
-		and runner.engine.total_stacks() == held, "walking away or replaying a stale price cannot seal the deal")
+	check(not run.buy(serial, 0, 1, quote).ok and run.gold() == before,
+		"walking away cannot seal a Peddler purchase")
 
 
 func _check_shop_and_boss() -> void:
-	# Level six is the second market: no wave,
-	# a stall and a reward chest, no rack, and gates back to combat rather than a boss.
-	# A market jump still replaces the ground and retires the previous corpses.
-	var market_rng: int = run._rng.state
-	run._spawn_spec(run._pick_spec(false), body.global_position + Vector3(0.0, 0.0, 4.0))
-	run._rng.state = market_rng
-	var market_corpse = run._mobs[run._mobs.size() - 1]
-	market_corpse.take_damage(1.0e7, 1)
-	run.admin_goto_level(6)
-	# The free is queued for the end of the frame, so the corpse's own flag is
-	# the evidence here: this function runs on the caller's frame.
-	check(not is_instance_valid(market_corpse)
-			or (market_corpse as Node).is_queued_for_deletion(),
-		"a level begun on the same island clears the old corpse")
-	check(run.market_level and run.shop_level and run.level == 6,
-		"level 6 is the market level")
-	check(not run.wave_active, "the market sends no wave")
-	await _check_perimeter()
-	check(_prop_of("shop") != null, "the market stall stands")
+	# Floor 2 has its entry camp Peddler + Lectern ready immediately.
 	_check_unsigned_ledger()
-	check(_prop_of("rack") == null, "the market has no weapon rack")
-	var market_chest := _prop_of("chest")
-	check(market_chest != null, "the market stands a reward chest")
-	var market_payload := Props.payload_of(market_chest)
-	var market_surface := str(market_payload.get("surface", ""))
-	check(Mods.CHEST_SURFACES.has(market_surface) and market_surface != Mods.CHEST_KEY,
-		"the market rolls a non-Key reward (%s)" % market_surface)
-	check(Mods.keeps_promise(Mods.promise(market_surface, str(market_payload.get("tier", ""))), run._party_hands()),
-		"the market's advertised surface can pay its advertised grade")
-	check(not str(market_payload.get("label", "")).is_empty(),
-		"and says so on its lid (%s)" % str(market_payload.get("label", "")))
-	check(str(run.state().get("kind", "")) == "market"
-		and bool(run.state().get("market_level", false)),
-		"the state names the market")
-	check(_gates().is_empty(), "no exit exists before collecting the market reward")
-	# Safe levels still pay the reward promised at their entrance.
-	var market_serial := int(market_chest.get_meta("serial"))
-	body.global_position = market_chest.global_position + Vector3.BACK * 1.6
-	var market_player = run.players.get(1)
-	var market_payout := str(market_payload.get("payout", ""))
-	if market_payout == Mods.PAYOUT_CARDS:
-		var market_table: Dictionary = run.draft_offers.get(market_serial, {})
-		check(market_table.size() == 1 and market_table.has(1),
-			"the market's box carries one row, for the soul it stands for (%s)" % str(
-				market_table.keys()))
-		run._open_chest(market_serial, body)
-		var market_offers: Array = run._offers_for(market_serial, 1)
-		check(market_offers.size() == 3,
-			"the market's chest lays out three cards a body")
-		var market_stacks: int = market_player.engine.total_stacks()
-		check(run.choose_draft(1, market_serial, 0, str(market_offers[0])).get("ok", false),
-			"the market's first card is taken")
-		check(market_player.engine.total_stacks() == market_stacks + 1,
-			"and it lands on the body")
-	elif market_payout == Mods.PAYOUT_SKILLS:
-		run._open_chest(market_serial, body)
-		var skill_offers: Array = run._offers_for(market_serial, 1)
-		var held_before := int(market_player.ability_level(str(skill_offers[0])))
-		check(skill_offers.size() == 3,
-			"the market's box lays out three skills a body (%d)" % skill_offers.size())
-		check(run.choose_draft(1, market_serial, 0, str(skill_offers[0])).get("ok", false),
-			"the market's first skill is taken")
-		check(market_player.ability_level(str(skill_offers[0])) == held_before + 1,
-			"the market awards a rank in the skill actually selected")
-	else:
-		check(market_payout == Mods.PAYOUT_GEAR, "the remaining market reward is a Gear choice")
-		var packed_before: int = market_player.packed_armor.size()
-		run._open_chest(market_serial, body)
-		var gear_offers: Array = run._offers_for(market_serial, 1)
-		check(gear_offers.size() == 3 and market_player.packed_armor.size() == packed_before,
-			"the market Gear chest offers three pieces without granting on open")
-		if gear_offers.size() != 3: return
-		var chosen: Dictionary = Props.payload_of(run.prop_for_serial(market_serial)).gear[gear_offers[0]]
-		check(run.choose_draft(1, market_serial, 0, str(gear_offers[0])).get("ok", false)
-			and market_player.armor_piece(chosen.slot) == chosen and market_player.packed_armor.size() == packed_before,
-			"the market equips only the chosen piece")
-	var market_gates := _gates()
-	check(run._opened.has("chest") and market_gates.size() == 3, "the spent market box reveals all three gates")
-	var all_combat := true
-	for gate in market_gates:
-		if str(Props.payload_of(gate).get("kind", "")) != "combat":
-			all_combat = false
-	check(all_combat, "the market's gates lead back to combat")
-	check(not run._props_by_serial.has(market_serial), "and the market's chest is spent")
-	run._take_portal(int(market_gates[0].get_meta("serial")), body)
+	run.admin_kill_all()
+	run.tick(0.2)
+	for serial in run._owed_chests.keys():
+		_claim_test_chest(run.prop_for_serial(serial), 1)
+	check(run.level == 2 and run.level_cleared and run._opened.has("chest"),
+		"the settled floor 2 reveals its single forward gate")
+	var board_gates := _gates()
+	check(board_gates.size() == 1, "one single forward gate stands after floor 2 (%d)" % board_gates.size())
+	check(_market_portal() == null, "no separate market portal stands when camp is on every floor")
+	if board_gates.is_empty():
+		return
+	var chosen := board_gates[0]
+	var chosen_contract: Dictionary = Props.payload_of(chosen).contract
+	body.global_position = chosen.global_position + Vector3.BACK * 2.0
+	check(run.nearest_prop(body.global_position) == chosen, "the forward gate is in reach")
+	run._take_portal(int(chosen.get_meta("serial")), body)
 	if not await _gate_ready(): return
-	check(run.level == 7 and run.wave_active and not run.shop_level
-		and not run.market_level,
-		"the market's gate opens level 7's wave")
-	# The full shop has a larger stall and a reward chest, never replacement weapons.
+	check(run.level == 3 and run.wave_active and not run.shop_level
+		and not run.market_level, "the forward gate opens level 3's wave")
+	check(run.active_contract == chosen_contract, "entering honors the exact contract")
+	# Level nine leads directly to the Forest boss on floor 10.
 	run.admin_goto_level(9)
-	check(run.shop_level and not run.market_level and run.level == 9,
-		"level 9 is the full shop level")
-	check(not run.wave_active, "the shop level sends no wave")
-	await _check_perimeter()
-	check(_prop_of("shop") != null, "the shop stall stands")
-	check(_prop_of("rack") == null, "the full shop has no weapon rack")
-	var shop_chest := _prop_of("chest")
-	check(shop_chest != null and Props.payload_of(shop_chest).get("surface") != Mods.CHEST_KEY,
-		"the shop stands an ordinary reward, never the boss's Key chest")
-	check(_gates().is_empty(), "the full shop also waits for its reward")
-	_claim_test_chest(shop_chest, 1)
+	check(not run.shop_level and not run.market_level and run.wave_active
+		and run.level == 9, "level 9 is an ordinary counted match")
+	run.admin_kill_all()
+	run.tick(0.2)
+	for serial in run._owed_chests.keys():
+		_claim_test_chest(run.prop_for_serial(serial), 1)
 	var gates := _gates()
-	check(gates.size() == 1, "the shop reveals one current-biome boss gate")
-	var all_boss := true
-	for gate in gates:
-		if str(Props.payload_of(gate).get("kind", "")) != "boss":
-			all_boss = false
-	check(all_boss, "and every one of them leads to the boss")
-	# The Forest boss cannot be replaced with a Cave or Blood Pit encounter.
-	run._take_portal(int(_gate("wilderness").get_meta("serial")), body)
+	check(gates.size() == 1, "the ninth match reveals one boss gate (%d)" % gates.size())
+	check(str(Props.payload_of(gates[0]).get("kind", "")) == "boss", "the gate leads to the boss")
+	check(_market_portal() == null, "no separate market portal stands beside the boss gate")
+	if gates.is_empty(): return
+	run._take_portal(int(gates[0].get_meta("serial")), body)
 	if not await _gate_ready(): return
 	check(run.level == 10 and run.boss_level, "level 10 is the boss")
 	check(run.biome_id == "wilderness", "the boss closes the locked Forest biome")
@@ -1951,38 +1761,25 @@ func _check_shop_and_boss() -> void:
 		run.tick(0.2)
 		if run._brood_pending() == 0 and run._blood_live() == 0:
 			break
-	check(mothers == 1 and reserved_young > 0 and boss_blood + reserved_young == roundi(18 * 0.25),
-		"the matriarch and her unhatched young share the reduced Forest boss allowance")
+	check(mothers == 1 and reserved_young > 0 and boss_blood + reserved_young == roundi(18 * run._floor_population(10)),
+		"the matriarch and her unhatched young share the Forest boss allowance")
 	check(not run.level_cleared and int(meta.keys) == keys_before, "the brood is not the floor boss")
-	check(run.live_mobs().size() > 1, "the boss still has an escort")
+	check(run.live_mobs().size() >= 1, "the boss is still standing")
 	for mob in run.live_mobs():
 		if run._mob_specs[mob.get_instance_id()].get("boss", false):
 			mob.take_damage(4096.0, 1)
 			break
 	run.tick(0.2)
 	check(run.level_cleared and run.live_mobs().is_empty(), "the boss alone clears its level")
-	check(int(meta.keys) == keys_before, "the boss's death does not bank its keys")
-	var key_serial := 0
+	check(int(meta.keys) == keys_before, "the boss's death does not bank legacy keys")
+	check(not run._owed_chests.is_empty() and not run._owed_chests.values().has(0),
+		"the boss stands personal Legendary Warden's Hoards with no legacy shared Key chest")
 	for serial in run._owed_chests.keys():
 		var reward: Node3D = run.prop_for_serial(serial)
-		var payload := Props.payload_of(reward)
-		if payload.get("surface") == Mods.CHEST_KEY:
-			check(key_serial == 0 and int(run._owed_chests[serial]) == 0 and int(payload.get("owner", 0)) <= 0
-				and payload.get("tier") == Mods.RARITY_LEGENDARY and not run.draft_offers.has(serial),
-				"the boss stands one legendary party Key chest with no draft")
-			key_serial = serial
-		else:
-			_claim_test_chest(reward, 1)
-	check(key_serial > 0 and _gates().is_empty() and int(meta.keys) == keys_before,
-		"the unclaimed Key still seals the Cave after all personal rewards are spent")
-	if key_serial == 0: return
-	var earned_before: int = run.keys_earned
-	_claim_test_chest(run.prop_for_serial(key_serial), 1)
-	run._open_chest(key_serial, body)
-	check(run.prop_for_serial(key_serial) == null and int(meta.keys) == keys_before + 3
-		and run.keys_earned == earned_before + 3, "opening the boss Key chest banks three keys exactly once")
+		_claim_test_chest(reward, 1)
 	var out := _gate("caves")
-	check(out != null and _gates().size() == 1, "one Cave gate stands past the Forest boss")
+	check(out != null and _gates().size() == 1 and _market_portal() == null,
+		"one single Cave gate stands past the Forest boss")
 	run._take_portal(int(out.get_meta("serial")), body)
 	if not await _gate_ready(): return
 	check(run.level == 11 and run.stage_index == 1, "level 11 stands on island 2")
@@ -1995,52 +1792,6 @@ func _check_shop_and_boss() -> void:
 	check(not run.stage.floor_bodies().is_empty() and run.stage.contains(body.global_position),
 		"Cave arrival has physical ground under the party")
 	check(run.stage.air() != null, "the Cave carries its enclosed atmosphere")
-	# Exercise the Blood Pit through an actual paid combat board, not the boss transition.
-	run.admin_kill_all()
-	run.tick(0.05)
-	for serial in run._owed_chests.keys():
-		_claim_test_chest(run.prop_for_serial(serial), 1)
-	for _roll in 64:
-		if _gate("arena") != null:
-			break
-		run.admin_stand_gates(true)
-	var blood_gate := _gate("arena")
-	check(blood_gate != null, "a combat board can offer Blood Pit")
-	if blood_gate == null:
-		return
-	run._take_portal(int(blood_gate.get_meta("serial")), body)
-	if not await _gate_ready(): return
-	check(run.level == 12 and run.biome_id == "arena" and run.run_biome_id == "caves",
-		"Blood Pit does not replace Cave progression")
-	# The pit's brain performs item skills from `Medium` up, and the session stands
-	# on `Hard`: every clone this island lands carries one skill of its own, fit to
-	# the hand that will fire it.
-	await physics_frame
-	await physics_frame
-	for _round in 14:
-		run.tick(2.5)
-		if run.live_mobs().size() > run._blood_live():
-			break
-	var pit: Array = []
-	for mob in run.live_mobs():
-		if mob.has_method("ai_tier_name"):
-			pit.append(mob)
-	check(pit.size() == 1 and run._blood_live() > 0,
-		"the pit fields its duellist without spending its place on the brood")
-	var armed := 0
-	var fit := 0
-	for mob in pit:
-		check(str(mob.ai_tier_name()) == CloneAi.name_of(CloneAi.current_tier),
-			"a pit body fights on the session's tier (%s)" % str(mob.ai_tier_name()))
-		var skill := str(mob.get("ability_id"))
-		if skill.is_empty():
-			continue
-		armed += 1
-		if AbilityRules.fits_rig(AbilityRules.by_id(skill), mob.rig):
-			fit += 1
-	check(armed == pit.size(), "every pit body carries a skill of its own (%d of %d)"
-		% [armed, pit.size()])
-	check(armed == fit, "and each is one their own hand can fire (%d of %d)" % [fit, armed])
 	run.queue_clear()
 	run._free_mobs()
 
@@ -2050,8 +1801,11 @@ func _check_shop_and_boss() -> void:
 ## inside the sanctuary even on the Hollow's offset and settled floor.
 func _check_perimeter() -> void:
 	var hatch = run._brood
-	check(hatch != null and hatch.total >= 3 and hatch.total <= 5 and hatch.cap == 2,
-		"the Forest trading perimeter has a quarter-sized brood")
+	var population: float = run._floor_population(run.level) * run._party_multiplier(0.5)
+	check(hatch != null and hatch.total >= roundi(12.0 * population)
+			and hatch.total <= roundi(18.0 * population)
+			and hatch.cap == mini(6, roundi(6.0 * population)),
+		"the market perimeter scales with the settled floor")
 	if hatch == null:
 		return
 	await physics_frame
@@ -2062,13 +1816,12 @@ func _check_perimeter() -> void:
 		check(hatch.sheltered(prop.global_position, -3.4),
 			"the entire interaction area of %s is protected" % Props.prop_kind(prop))
 	for mob in run.live_mobs():
-		check(not hatch.sheltered(mob.global_position, 3.4),
-			"even a volatile perimeter spawn cannot burst into the shop")
+		var spawn_at: Vector3 = run._mob_events.get(str(mob.name), {}).get("at", mob.global_position)
+		check(not hatch.sheltered(spawn_at, 3.4),
+			"even a volatile perimeter spawn arrives outside the shop")
 
 
-## A double contract promises a 2X chest, and a chest is stood one a soul: a 2X
-## promise under a party of two is four boxes, two for each player, each with its
-## own three offers and its owner's name on the plate.
+## Multi-player chest ownership, downed-player revive on first lid, and clean gate release on departure.
 func _check_double_chest() -> void:
 	run.queue_clear()
 	run._free_mobs()
@@ -2076,15 +1829,11 @@ func _check_double_chest() -> void:
 	run.level_cleared = false
 	run._clear_stage_props()
 	run.active_contract = {
-		"kind": "combat", "biome": run.biome_id, "faction": "clones",
-		"trial": "double",
-		"trial_params": {"id": "swarm", "label": "Swarm", "budget_mult": 1.5, "live_cap_add": 6},
-		"chest": {"surface": Mods.CHEST_ATTACK, "tier": Mods.RARITY_COMMON,
-			"mult": 2},
-		"label": "ATTACK  ·  COMMON  ·  2X  ·  SWARM",
+		"kind": "combat", "biome": run.biome_id, "faction": "demons",
+		"trial": "open", "trial_params": {},
+		"chest": {"surface": "", "tier": Mods.RARITY_UNCOMMON, "mult": 1, "payout": Mods.PAYOUT_GEAR},
+		"label": "REWARD CHEST",
 	}
-	# A spectator still has a seat. Neither initial seating nor a late ready
-	# receipt may give a dead character a chest the party cannot claim.
 	var guest_peer := 1_203_456_789
 	var second := int(game.warband.enlist_player("Brine"))
 	var spectator = game.controller.spawn_player(guest_peer, second, body.global_position + Vector3.RIGHT * 2.0, true)
@@ -2092,47 +1841,37 @@ func _check_double_chest() -> void:
 	run._spawn_runners()
 	run.peer_field_ready(guest_peer)
 	check(not run.players.has(guest_peer), "A dead spectator has no run rewards")
+	var saved_level: int = int(run.level)
+	run.level = 11
 	run._clear_level()
-	var contracted := _contracted_chests()
-	check(contracted.size() == 2,
-		"a 2X contract stands two boxes for the one soul in the run (%d)"
-			% contracted.size())
-	check(_chest_owners(contracted) == [1, 1],
-		"both of them that soul's (%s)" % str(_chest_owners(contracted)))
-	check(_chest_drafts(contracted) == 2,
-		"each with the owner's full promised draft (%d)" % _chest_drafts(contracted))
-	# A second soul joins the run. The promise doubles again, and neither player
-	# can spend the other's box.
+	check(_contracted_chests().is_empty() and _gates().size() == 1 and run._opened.has("chest"),
+		"non-milestone floor 11 clear stands 0 reward chests and opens the forward gate immediately")
+	run.level = 15
+	run.level_cleared = false
+	run._clear_stage_props()
+	run._clear_level()
+	var solo_chests := _contracted_chests()
+	check(solo_chests.size() == 1 and _chest_owners(solo_chests) == [1],
+		"one personal PoE gear chest stands for the one living player on milestone floor 15")
 	spectator.alive = true
 	run.peer_field_ready(guest_peer)
 	check(run.players.has(guest_peer), "Seating a late guest adds it to the live run")
 	run._clear_stage_props()
 	run._clear_level()
-	contracted = _contracted_chests()
-	check(contracted.size() == 4,
-		"a 2X contract under two players stands four boxes (%d)" % contracted.size())
-	var owners := _chest_owners(contracted)
-	check(owners.count(1) == 2 and owners.count(guest_peer) == 2,
-		"two for each soul (%s)" % str(owners))
-	check(_chest_drafts(contracted) == 4,
-		"and every box deals the hand bought by its own opener (%d)"
-			% _chest_drafts(contracted))
-	# A press on somebody else's box spends nothing at all.
-	var foreign = null
-	for chest in contracted:
+	var party_chests := _contracted_chests()
+	var owners := _chest_owners(party_chests)
+	check(party_chests.size() == 2 and owners.count(1) == 1 and owners.count(guest_peer) == 1,
+		"two players stand one personal chest each (%s)" % str(owners))
+	var foreign: Node3D = null
+	for chest in party_chests:
 		if int(Props.payload_of(chest).get("owner", 0)) == guest_peer:
 			foreign = chest
 			break
 	if foreign != null:
-		var stacks_before: int = run.players.get(1).engine.total_stacks()
 		run._open_chest(int(foreign.get_meta("serial")), body)
-		check(run.players.get(1).engine.total_stacks() == stacks_before,
+		check(run._owed_chests.has(int(foreign.get_meta("serial"))),
 			"a player cannot open another player's chest")
-		check(run.draft_offers.has(int(foreign.get_meta("serial"))),
-			"and the box keeps its own owner's draft")
-	check(_gates().is_empty(), "neither soul's unopened reward can reveal a gate")
-	# A standing soul opens its own chest; the party member still on the
-	# ground is raised by that first lid, before they claim their own.
+	check(_gates().is_empty(), "neither player's unopened chest can reveal the forward gate")
 	var fallen = run.players[guest_peer].body
 	fallen.health = 0.0
 	fallen.enter_downed(1)
@@ -2147,16 +1886,14 @@ func _check_double_chest() -> void:
 			_claim_test_chest(run.prop_for_serial(serial), 1)
 	check(not fallen.downed and is_equal_approx(fallen.health, fallen.max_health * 0.5),
 		"a living opener's first lid raises the downed guest at half health")
-	check(_gates().is_empty(), "the host cannot reveal the gates past a guest's boxes")
-	# Disconnect partway through a two-box contract: keep the guest's first
-	# purchase, retire only its outstanding personal box, never pay the host.
-	_claim_test_chest(foreign, guest_peer)
-	check(_gates().is_empty(), "an unclaimed second copy still seals the route")
+	check(_gates().is_empty(), "the host cannot reveal the gate past an unclaimed guest chest")
 	var purse: int = run.gold()
 	run.peer_departed(guest_peer)
 	game.controller.remove_player(guest_peer)
-	check(_gates().size() == 1 and Props.payload_of(_gates()[0]).kind == "market" and run.gold() == purse,
-		"a departed chooser releases the level 13 market gate without paying the party again")
+	var released := _gates()
+	check(released.size() == 1 and _market_portal() == null and run.gold() == purse,
+		"a departed chooser releases the single forward gate without paying the party again")
+	run.level = saved_level
 
 
 func _claim_test_chest(chest: Node3D, peer: int) -> void:
@@ -2212,72 +1949,26 @@ func _chest_drafts(chests: Array[Node3D]) -> int:
 	return count
 
 
-## Faulty Chests: the cards a body walks away from do not vanish. Each stack
-## keeps one, laid at the box's own feet as a one-card pickup with that soul's
-## name on it. A chest with no stack behind it still spends what it was not
-## asked for, so the two halves are checked against each other.
-func _check_kept_offers() -> void:
+## Starter armor grants 0% defense until replaced by real looted gear.
+func _check_starter_armor_replacement() -> void:
 	var hand = run.players.get(1)
 	check(hand != null and is_instance_valid(hand), "the soul has a runtime")
-	if hand == null or not is_instance_valid(hand) or run.stage == null:
+	if hand == null or not is_instance_valid(hand):
 		return
-	var offered: Array[String] = ["steady_draw", "rapid_fire", "heavy_caliber"]
-	# Without the row, the two cards the body did not take are only spent.
-	var stale_hand := offered.duplicate()
-	stale_hand.append("fleet_roll")
-	var plain := _stand_test_chest(1, stale_hand)
-	body.global_position = run.prop_for_serial(plain).global_position + Vector3.BACK
-	run._open_chest(plain, body)
-	var props_before: int = run._props.size()
-	var unavailable: Dictionary = run.choose_draft(1, plain, stale_hand.size() - 1, str(stale_hand.back()))
-	check(not bool(unavailable.ok) and hand.engine.stacks_of("fleet_roll") == 0,
-		"even a stale pending draft card is refused; the valid choice remains")
-	check(not (unavailable.get("offers", []) as Array).has("fleet_roll") and run._offers_for(plain, 1).has("steady_draw"),
-		"the host withdraws only the ineligible plaque")
-	var answer: Dictionary = run.choose_draft(1, plain, 0, str(offered[0]))
-	check(bool(answer.get("ok", false)),
-		"a card chest takes the choice (%s)" % str(answer.get("message", "")))
-	check(_kept_cards() == 0 and run._props.size() == props_before - 1,
-		"and a chest with no Faulty Chests behind it leaves nothing (%d props)" % run._props.size())
-	# One stack, and the card walked past waits on the ground.
-	hand.engine.add_mod("faulty_chests", 1)
+	var saved_armor: Dictionary = hand.armor.duplicate(true)
+	hand.armor.clear()
 	hand.apply_stats()
-	var kept := _stand_test_chest(1, offered)
-	body.global_position = run.prop_for_serial(kept).global_position + Vector3.BACK
-	run._open_chest(kept, body)
-	var picked: Dictionary = run.choose_draft(1, kept, 0, str(offered[0]))
-	check(bool(picked.get("ok", false)),
-		"the chest takes the choice (%s)" % str(picked.get("message", "")))
-	var cards := _kept_cards()
-	check(cards == 1, "one Faulty Chests stack keeps one card (%d)" % cards)
-	var left := ""
-	for prop in run._props:
-		if not is_instance_valid(prop) or Props.prop_kind(prop) != "chest":
-			continue
-		var payload := Props.payload_of(prop)
-		if str(payload.get("label", "")) != "AN UNCHOSEN CARD":
-			continue
-		check(int(payload.get("owner", 0)) == 1, "the kept card is the chooser's own")
-		var row: Variant = (payload.get("offers", {}) as Dictionary).get(1, [])
-		check(row is Array and (row as Array).size() == 1,
-			"and it carries the one card it kept")
-		if row is Array and (row as Array).size() == 1:
-			left = str((row as Array)[0])
-	check(not left.is_empty() and left != str(offered[0]),
-		"the card kept is one the body did not take (%s)" % left)
-	# Clean up: the shelf's own numbers belong to other checks.
-	for id in offered + ["faulty_chests"]:
-		hand.engine.stacks.erase(id)
-	hand.engine._dirty = true
+	run._dress_weapon(body, hand.player_id, hand.weapon_id)
+	check(is_zero_approx(body.rig.armor_reduction()), "unreplaced starter garb grants 0%% defense during a run")
+	var chest_piece := {"uid": "check_plate_chest", "slot": "chest", "set": ArmorData.SET_IDS.find("plate"),
+		"item_id": "armor_plate_chest", "name": "Plate Cuirass", "rarity": "rare",
+		"level": 1, "stats": {"max_hp_flat": 20}}
+	check(hand.pack_armor(chest_piece) and run.inventory_action(1, "equip", "run_pack", chest_piece.uid, "").ok,
+		"real plate chest equips in run")
+	check(body.rig.armor_reduction() > 0.0, "equipping real chest armor replaces starter garb and grants real defense")
+	hand.armor = saved_armor
 	hand.apply_stats()
-	for prop in run._props.duplicate():
-		if not is_instance_valid(prop) or Props.prop_kind(prop) != "chest":
-			continue
-		if str(Props.payload_of(prop).get("label", "")) != "AN UNCHOSEN CARD":
-			continue
-		run._props.erase(prop)
-		run._props_by_serial.erase(int(prop.get_meta("serial")))
-		prop.queue_free()
+	run._dress_weapon(body, hand.player_id, hand.weapon_id)
 
 
 ## A box standing on the level with a hand of cards for one soul.
@@ -2451,8 +2142,10 @@ func _check_close() -> void:
 			"the town rig has no field armor in " + slot)
 	check(is_instance_valid(page) and page.is_visible_in_tree() and not hud.open_panels(),
 		"the same receipt is visible and non-modal on return")
-	check(int(meta.keys) == keys_before and int(run.gold()) == gold_before
-		and int(meta.lifetime_kills) == kills_before + kills, "the receipt records kills without repaying keys or gold")
+	check(int(meta.keys) == keys_before and int(run.gold()) == State.STARTING_CREDITS
+		and game.warband.supply_count("bandage") == 0 and game.warband.supply_count("potion") == 0
+		and int(meta.lifetime_kills) == kills_before + kills,
+		"the receipt records kills and resets run gold and supplies cleanly on wipe")
 	check(not run.is_running(), "the run closes")
 	check(run.stage == null, "the island is gone")
 	# The chest's kit went with the run: the page is the wardrobe's again.

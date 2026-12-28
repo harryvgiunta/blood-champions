@@ -3116,7 +3116,6 @@ func _on_peer_disconnected(peer_id: int) -> void:
 	var was_fielded := _fielded.has(peer_id)
 	_log_net("peer_disconnected", {"role": _role, "peer": peer_id, "was_fielded": was_fielded}, true)
 	armory_wire.seen.erase(peer_id)
-	armory_wire.offers.erase(peer_id)
 	_fielded.erase(peer_id)
 	_players.erase(peer_id)
 	_remove_peer(peer_id)

@@ -27,6 +27,7 @@ var activation_serial := 0
 ## cleared when presentation listeners retire its held beam.
 var finished_normally := false
 var active_id := ""
+var active_level := 1
 var active_definition: Dictionary = {}
 var elapsed := 0.0
 var duration := 0.0
@@ -94,9 +95,16 @@ func _resolve_proc(seconds: float, draw: float, shield_block: bool) -> bool:
 				or not Stamina.spend(actor, float(winner.stamina_cost), true):
 			return false
 		best = clampi(int(owned.get(primary_cast, 0)), 1, AbilityRules.MAX_PROC_LEVEL)
+		if run != null and run.has_method("effective_skill_level"):
+			best = clampi(maxi(best, int(run.effective_skill_level(primary_cast))), 1, AbilityRules.MAX_PROC_LEVEL)
 		_begin(winner, best, cast_rate, 1.0, true)
+	var live_run: bool = run != null and is_instance_valid(run.director) and bool(run.director.run_active)
 	for definition: Dictionary in AbilityRules.ABILITIES:
 		var id := str(definition.id)
+		# In a live ARPG roguelite run without explicitly granted legacy ability ranks,
+		# starter weapon procs never hijack ordinary attacks or active Lectern skills.
+		if live_run and owned.is_empty() and not roll_sample.is_valid():
+			continue
 		# Clamp before winner selection too: excess ranks cannot break a tie.
 		var level := clampi(int(owned.get(id, 0)), int(id == starter), AbilityRules.MAX_PROC_LEVEL)
 		if level <= 0 or (staff_cast and (id == primary_cast or not AbilityRules.is_spell(definition))):
@@ -176,6 +184,7 @@ func _begin(definition: Dictionary, level: int, rate: float, draw: float, mobile
 	activation_serial += 1
 	active = true
 	active_id = str(definition.id)
+	active_level = maxi(1, level)
 	active_definition = definition
 	casting_spell = mobile_spell
 	_staff_cast = rig.staff_active

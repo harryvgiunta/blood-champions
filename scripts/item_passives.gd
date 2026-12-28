@@ -39,7 +39,12 @@ const AXE_INDEX := 5
 ## has no passive vocabulary yet; add its key here and in `PASSIVES` together.
 ## `stab` is the wheel-up forward lunge, `diagonal_*` the left-mouse cuts and
 ## `overhead` the wheel-down chop.
-const VARIANT_KEYS := {"stab": "stab_speed", "overhead": "overhead_speed"}
+const VARIANT_KEYS := {
+	"stab": "stab_speed",
+	"overhead": "overhead_speed",
+	"diagonal_right": "diagonal_speed",
+	"diagonal_left": "diagonal_speed",
+}
 ## Melee variant → the weapon-side key that scales its damage. Only the heavy
 ## blow has a damage channel today; a cut is the base the tables author.
 const VARIANT_DAMAGE_KEYS := {"overhead": "overhead_damage"}
@@ -73,9 +78,12 @@ const PASSIVES := {
 	# A staff's second, waist-height sweep carries the first cut's momentum.
 	# Only physical diagonals read combo_speed; right-click casts do not.
 	"staff": {"name": "Rolling sweep", "combo_speed": 0.30},
-	# A one-handed sword answered in each hand: the pair is quicker than either
-	# blade alone, and the off blade turns a quarter of what reaches the body.
-	"sword": {"name": "Twin edge", "dual_speed": 0.20, "dual_block": 0.25},
+	# A one-handed sword slices briskly off its keen edge; paired swords gain
+	# extra speed and turn a quarter of incoming blows.
+	"sword": {"name": "Keen edge", "diagonal_speed": 0.15, "dual_speed": 0.20, "dual_block": 0.25},
+	# Axes implicitly grant the Throw skill and have a 10% chance on melee hit
+	# to hurl the axe at a random nearby opponent using the Throw skill.
+	"axe": {"name": "Axe hurler", "axe_throw_chance": 0.10, "grants_throw": true},
 }
 
 
@@ -190,6 +198,11 @@ static func stagger_hold(weapon_class: String) -> float:
 	return maxf(0.0, float(definition(weapon_class).get("stagger_hold", 0.0)))
 
 
+## Chance this weapon class hurls itself at a random nearby opponent on melee hit.
+static func axe_throw_chance(weapon_class: String) -> float:
+	return clampf(_row_value(weapon_class, "axe_throw_chance"), 0.0, 1.0)
+
+
 ## Label/value rows for the item card. Percent-only on purpose: the resolved
 ## seconds are the rig's (`Archer.melee_seconds`), and a card that guessed the
 ## trinkets and welds on the body would disagree with the hand holding it.
@@ -214,6 +227,14 @@ static func effect_rows(weapon_class: String) -> Array:
 	var combo := float(row.get("combo_speed", 0.0))
 	if combo > 0.0:
 		rows.append({"label": "SECOND CUT", "value": "+%d%%" % int(round(combo * 100.0))})
+	var diag := float(row.get("diagonal_speed", 0.0))
+	if diag > 0.0:
+		rows.append({"label": "SLASH SPEED", "value": "+%d%%" % int(round(diag * 100.0))})
+	var axe_throw := float(row.get("axe_throw_chance", 0.0))
+	if axe_throw > 0.0:
+		rows.append({"label": "AXE THROW", "value": "%d%% on hit (random foe)" % int(round(axe_throw * 100.0))})
+	if bool(row.get("grants_throw", false)):
+		rows.append({"label": "GRANTS SKILL", "value": "Throw (Lv1)"})
 	var dual := float(row.get("dual_speed", 0.0))
 	if dual > 0.0:
 		rows.append({"label": "TWIN BLADES", "value": "+%d%% speed" % int(round(dual * 100.0))})

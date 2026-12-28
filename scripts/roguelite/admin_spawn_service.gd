@@ -8,6 +8,7 @@ const InfernalMirror = preload("res://scripts/roguelite/infernal_mirror.gd")
 const Blood = preload("res://scripts/roguelite/blood_spawn.gd")
 const Flying = preload("res://scripts/flying_mob.gd")
 const Ocular = preload("res://scripts/ocular_mob.gd")
+const Lich = preload("res://scripts/warband/the_lich.gd")
 const MAX_LIVE := 24
 const MAX_ISSUED := 64 # Includes every Matriarch birth. Bounds corpses and terminal stamps, too.
 const SESSION_SECONDS := 180.0
@@ -127,7 +128,7 @@ func _stand(spec: Dictionary, at: Vector3):
 			mob.ruptured.connect(_burst)
 		"watcher", "caster", "archer":
 			mob = director._build_watcher(spec, at, life, 1.0, 1.0, spec.kind == "archer", spec.kind == "caster", stage)
-		"devil", "native", "flying", "ocular": mob = director._build_devil(spec, at, life, 1.0, 1.0, stage)
+		"devil", "native", "flying", "ocular", "lich": mob = director._build_devil(spec, at, life, 1.0, 1.0, stage)
 		"clone":
 			mob = director._build_clone(spec, at, life, 1.0, stage)
 			spec.ai_tier = mob.ai_tier
@@ -138,12 +139,14 @@ func _stand(spec: Dictionary, at: Vector3):
 	if mob is Ocular:
 		if spec.get("egg_sac", false): _litters[label] = 50
 		mob.brood_released.connect(_ocular_birth.bind(mob, _floor_serial))
+	if mob is Lich:
+		mob.thrall_born.connect(_lich_thrall.bind(mob, _floor_serial))
 	mob.defeated.connect(_defeated)
 	if mob.has_signal("attacked"): mob.attacked.connect(_attack)
 	if mob.has_signal("fire_stage"): mob.fire_stage.connect(_fire.bind(label))
 	if ranked:
 		director._mark_elite(mob, boss)
-		if not mob is Blood and not mob is Flying and not mob is Ocular: elite_rites.register(mob, str(spec.school), boss, maxi(1, director.level), run_seed)
+		if not mob is Blood and not mob is Flying and not mob is Ocular and not mob is Lich: elite_rites.register(mob, str(spec.school), boss, maxi(1, director.level), run_seed)
 	# First pose and pool arrive with the reliable constructor; ordinary lossy
 	# snapshots take over from there, using the same name in world.guards.
 	_send("spawn", event.merged({"snapshot": mob.snapshot()}))
@@ -163,13 +166,20 @@ func _birth(spec: Dictionary, at: Vector3, mother: Blood, epoch: int) -> void:
 	_litters[label] -= 1
 	_stand(spec.duplicate(true), at)
 
-func _ocular_birth(specs: Array[Dictionary], mother, epoch: int) -> void:
+func _ocular_birth(specs: Array, mother, epoch: int) -> void:
 	if is_client() or epoch != _floor_serial or not rites_open() or not _owns(mother): return
 	var label := str(mother.name)
 	if int(_litters.get(label, 0)) < specs.size(): return
 	_litters[label] = 0
 	for spec in specs:
 		_stand(spec.duplicate(true), spec.at)
+
+func _lich_thrall(spec: Dictionary, at: Vector3, master: Lich, epoch: int) -> void:
+	if is_client() or epoch != _floor_serial or not rites_open() or not at.is_finite() \
+		or count() >= MAX_LIVE or _issued >= MAX_ISSUED or not _owns(master) or not master.alive: return
+	var mob = _stand(spec.duplicate(true), at)
+	if is_instance_valid(mob):
+		master.track_thrall(mob)
 
 func _owns(mob) -> bool:
 	return is_instance_valid(mob) and _replicas.get(str(mob.name)) == mob

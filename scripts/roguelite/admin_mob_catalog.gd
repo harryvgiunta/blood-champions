@@ -98,6 +98,9 @@ static func _watchers() -> void:
 		rite = caster_rites[i]
 		_add("caster_" + species, title + " caster", "Watchers", "watchers", "Club at contact; casts " + rite.capitalize() + ".",
 			STANDARD, {"kind": "caster", "species": species, "variant_index": 0, "spell": rite}, ranged_bounds)
+	_add("the_lich", "The Lich", "Watchers", "watchers",
+		"First Watchers boss. Soul Bolt volleys, Grave Eruptions, Blight Nova, raises thralls, and enters Phase 2 at half health.",
+		RANKED, {"kind": "lich", "species": "the_lich"}, Vector2(0.85, 2.75))
 
 static func _flying() -> void:
 	for species: String in ["cursed_grimoire", "screech_bat"]:

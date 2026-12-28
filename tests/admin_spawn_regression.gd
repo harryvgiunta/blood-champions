@@ -112,7 +112,7 @@ func island() -> void:
 	d._begin_level()
 	await physics_frame
 	await physics_frame
-	# The market does not have to open its combat gate to admit a training
+	# The arena field does not have to open its gate to admit a training
 	# request. Use normal field cleanup to prevent unrelated brood arrivals.
 	d.admin_kill_all()
 	await physics_frame
@@ -167,7 +167,7 @@ func island() -> void:
 				check(mob.variant.name == row.name and mob.mob_id == spec.species, "Selected watcher rig and variant " + row.id)
 			elif spec.kind == "native":
 				check(mob.mob_id == spec.species and (not spec.has("weapon") or mob.weapon == spec.weapon), "Native loadout " + row.id)
-			if rank != "normal" and not mob is Blood and spec.kind != "flying":
+			if rank != "normal" and not mob is Blood and spec.kind != "flying" and spec.kind != "lich":
 				check(d.practice.elite_rites._members[mob].faction == spec.school, "Off-biome school " + row.id)
 			mob.take_damage(1.0e7, actor.slot)
 			if spec.get("egg_sac", false):

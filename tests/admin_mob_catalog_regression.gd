@@ -11,6 +11,7 @@ const Devil = preload("res://scripts/devil_mob.gd")
 const Native = preload("res://scripts/roguelite/bestiary_wildkin.gd")
 const Flying = preload("res://scripts/flying_mob.gd")
 const Ocular = preload("res://scripts/ocular_mob.gd")
+const Lich = preload("res://scripts/warband/the_lich.gd")
 const Clone = preload("res://scripts/ranger_clone.gd")
 const Blood = preload("res://scripts/roguelite/blood_spawn.gd")
 const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
@@ -90,6 +91,11 @@ static func mismatch(spec: Dictionary, mob) -> String:
 		if not mob is Ocular or mob.egg_sac != spec.get("egg_sac", false): return "wrong ocular species or sac variant"
 		if not mob.scale.is_equal_approx(Vector3.ONE): return "scaled ocular physics root"
 		return ""
+	if spec.kind == "lich":
+		if not mob is Lich or not is_instance_valid(mob._visual): return "wrong lich controller or visual"
+		if not is_instance_valid(mob._visual.rig) or not is_instance_valid(mob._visual.rig.scepter_node): return "missing lich Soul Crook"
+		if not mob.scale.is_equal_approx(Vector3.ONE): return "scaled lich physics root"
+		return ""
 	if spec.kind == "native" or spec.kind == "devil":
 		var visual = mob._visual
 		if not is_instance_valid(visual): return "missing creature presenter"
@@ -164,6 +170,7 @@ func run() -> void:
 	for form in ["gullet", "hook", "strider", "crown"]:
 		for suffix in ["", "_swift", "_volatile", "_swift_volatile", "_hatchling"]: check(ids.has("blood_" + form + suffix), form + suffix)
 	check(ids.has("maw_matriarch"), "missing adult")
+	check(ids.has("the_lich"), "missing the_lich")
 	check(Book.spec_for("wild_wolf", "ELITE").is_empty() and Book.spec_for("../wolf", "normal").is_empty(), "unknown rank/path allowed")
 	check(Book.spec_for("blood_crown_hatchling", "boss").is_empty() and Book.spec_for("wild_cinder_staff", "normal").is_empty(), "invalid lifecycle/role")
 	var copy := Book.rows()

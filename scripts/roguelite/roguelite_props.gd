@@ -18,6 +18,9 @@ const DISPLAY_FONT: FontFile = preload("res://assets/ui/fonts/PirataOne-Regular.
 
 const META := "roguelite_prop"
 const GEAR_STALL := "gear_stall"
+const PEDDLER := "peddler"
+const LECTERN := "lectern"
+const RISK_SHRINE := "risk_shrine"
 
 const INK := Color(0.96, 0.90, 0.74)
 const MUTED := Color(0.74, 0.68, 0.56)
@@ -176,13 +179,17 @@ static func portal(parent: Node3D, at: Vector3, biome_id: String,
 	root.global_position = at
 	# A chamber's gate turns to face the party's line; an island's payload says 0.
 	root.rotation.y = float(payload.get("yaw", 0.0))
+	# The small shopping portal is the same doorway at a smaller scale.
+	var span := float(payload.get("scale", 1.0))
+	if not is_equal_approx(span, 1.0):
+		root.scale = Vector3.ONE * span
 	# The door itself: coursed granite, black rock hung with bone, or a body
 	# turned inside out, with the promise's sheet standing in its opening.
 	var model: Node3D = GateVisual.new()
 	model.name = "Model"
 	root.add_child(model)
 	var reward := _reward_id(payload)
-	var glow: Color = REWARD_COLOURS.get(reward, REWARD_COLOURS[Mods.PAYOUT_ROLL])
+	var glow := gate_glow(payload)
 	var contract: Dictionary = payload.get("contract", {})
 	model.setup(biome_id, glow, reward, str(payload.get("kind", contract.get("kind", "combat"))))
 	# The plates hang clear above the lintel: a sign through a beam is a sign no
@@ -213,6 +220,10 @@ static func _reward_id(payload: Dictionary) -> String:
 
 
 static func gate_glow(payload: Dictionary) -> Color:
+	if bool(payload.get("blood_arena", false)) or bool((payload.get("contract", {}) as Dictionary).get("blood_arena", false)):
+		return Color(1.0, 0.72, 0.16)
+	if bool(payload.get("risk", false)):
+		return _rarity_colour(str(payload.get("tier", Mods.RARITY_COMMON)))
 	return REWARD_COLOURS.get(_reward_id(payload), REWARD_COLOURS[Mods.PAYOUT_ROLL])
 
 
@@ -265,7 +276,7 @@ static func update_stock(shop_root: Node3D, wares: Array) -> void:
 	for ware: Dictionary in wares:
 		if not gear and shown == 3:
 			break
-		if ware.get("compact", false) or ware.has("piece") != gear:
+		if ware.get("compact", false) or str(ware.get("kind", "")) in ["supply", "weapon"] or ware.has("piece") != gear:
 			continue
 		# The model and its glow can be reused across rolls. The inscription
 		# belongs to the individual roll, even when its price hasn't changed.
@@ -341,3 +352,209 @@ static func _plaque(parent: Node3D, text: String, at: Vector3, colour: Color,
 
 static func _rarity_colour(rarity: String) -> Color:
 	return Mods.RARITY_COLOUR.get(rarity, Color(0.86, 0.90, 0.82))
+
+
+# --- entry camp props & risk shrine ----------------------------------------
+
+## The wandering Peddler at the start of every floor: weapons, PoE gear & supplies.
+static func peddler(parent: Node3D, at: Vector3, payload: Dictionary = {}) -> Node3D:
+	var root := Node3D.new()
+	root.name = "PeddlerStall"
+	parent.add_child(root)
+	root.global_position = at
+	root.rotation.y = float(payload.get("yaw", 0.0))
+	var wood := Geo.material(Color(0.26, 0.17, 0.10), 0.0, 0.88)
+	var dark_wood := Geo.material(Color(0.17, 0.11, 0.07), 0.0, 0.90)
+	var brass := Geo.material(Color(0.84, 0.66, 0.30), 0.78, 0.30)
+	var iron := Geo.material(Color(0.24, 0.25, 0.28), 0.75, 0.42)
+	var cloth := Geo.material(Color(0.58, 0.22, 0.11), 0.0, 0.92)
+	var cream := Geo.material(Color(0.84, 0.76, 0.60), 0.0, 0.92)
+	var steel := Geo.material(Color(0.72, 0.76, 0.82), 0.86, 0.28)
+	# Counter slab, lower skirt, corner posts, and canopy rafters
+	Geo.box(root, Vector3(2.9, 0.14, 1.18), Vector3(0.0, 1.00, 0.0), wood)
+	Geo.box(root, Vector3(2.72, 0.84, 0.94), Vector3(0.0, 0.50, -0.02), dark_wood)
+	Geo.box(root, Vector3(2.82, 0.08, 1.06), Vector3(0.0, 0.04, -0.02), iron)
+	for side in [-1.0, 1.0]:
+		Geo.cylinder(root, 0.075, 0.085, 2.38, Vector3(side * 1.32, 1.19, -0.50), wood, 8)
+		Geo.cylinder(root, 0.06, 0.07, 2.18, Vector3(side * 1.32, 1.09, 0.50), wood, 8)
+		# Brass post finials
+		Geo.sphere(root, 0.08, Vector3(side * 1.32, 2.40, -0.50), brass)
+	# Striped pitched awning canopy + valance trim
+	var awning := Node3D.new()
+	awning.position = Vector3(0.0, 2.26, 0.02)
+	awning.rotation.x = 0.16
+	root.add_child(awning)
+	for s in 5:
+		var sx := -1.2 + float(s) * 0.60
+		Geo.box(awning, Vector3(0.58, 0.07, 1.48), Vector3(sx, 0.0, 0.0), cloth if (s % 2 == 0) else cream)
+	Geo.box(awning, Vector3(3.04, 0.14, 0.06), Vector3(0.0, -0.07, 0.72), cloth)
+	Geo.box(awning, Vector3(3.06, 0.04, 0.07), Vector3(0.0, -0.14, 0.72), brass)
+	# Counter goods: stacked coin tray, corked glass potion flasks, resting blade & crate beside counter
+	Geo.cylinder(root, 0.17, 0.19, 0.05, Vector3(-0.88, 1.10, 0.10), brass, 12)
+	for c in 3:
+		Geo.cylinder(root, 0.045, 0.045, 0.04, Vector3(-0.92 + float(c) * 0.05, 1.14, 0.08 + float(c % 2) * 0.04), brass, 8)
+	# Red healing potion flask with neck and cork
+	Geo.sphere(root, 0.10, Vector3(0.84, 1.17, 0.10), Geo.material(Color(0.84, 0.16, 0.22), 0.12, 0.22))
+	Geo.cylinder(root, 0.04, 0.035, 0.11, Vector3(0.84, 1.29, 0.10), Geo.material(Color(0.82, 0.86, 0.90), 0.1, 0.18), 8)
+	Geo.cylinder(root, 0.035, 0.03, 0.05, Vector3(0.84, 1.36, 0.10), wood, 8)
+	# Rested longsword on display stand
+	Geo.box(root, Vector3(0.05, 0.03, 1.02), Vector3(0.0, 1.11, 0.06), steel)
+	Geo.box(root, Vector3(0.28, 0.05, 0.05), Vector3(0.0, 1.11, -0.22), brass)
+	Geo.box(root, Vector3(0.04, 0.04, 0.22), Vector3(0.0, 1.11, -0.35), dark_wood)
+	Geo.box(root, Vector3(0.62, 0.56, 0.56), Vector3(-1.72, 0.28, -0.10), wood)
+	Geo.box(root, Vector3(0.66, 0.05, 0.60), Vector3(-1.72, 0.54, -0.10), iron)
+	# Hanging wrought-iron lantern
+	Geo.cylinder(root, 0.015, 0.015, 0.24, Vector3(1.12, 2.02, 0.52), iron, 6)
+	Geo.box(root, Vector3(0.16, 0.04, 0.16), Vector3(1.12, 1.90, 0.52), iron)
+	Geo.box(root, Vector3(0.12, 0.18, 0.12), Vector3(1.12, 1.79, 0.52), _emissive(Color(1.0, 0.78, 0.36), 2.6))
+	Geo.box(root, Vector3(0.16, 0.04, 0.16), Vector3(1.12, 1.68, 0.52), iron)
+	var lantern := OmniLight3D.new()
+	lantern.light_color = Color(1.0, 0.78, 0.42)
+	lantern.light_energy = 1.8
+	lantern.omni_range = 6.5
+	lantern.position = Vector3(1.12, 1.79, 0.52)
+	root.add_child(lantern)
+	_plaque(root, "WEAPONS  ·  GEAR  ·  SUPPLIES", Vector3(0.0, 2.64, 0.0), Color(0.98, 0.84, 0.56), Mods.RARITY_COMMON, 1.85)
+	_plaque(root, "PEDDLER", Vector3(0.0, 2.98, 0.0), Color(1.0, 0.78, 0.34), Mods.RARITY_LEGENDARY, 1.45)
+	tag_prop(root, PEDDLER, payload.merged({"label": "Peddler"}, true))
+	return root
+
+
+## The arcane Lectern at the start of every floor: unlock & level tiered skills/passives with gold.
+static func lectern(parent: Node3D, at: Vector3, payload: Dictionary = {}) -> Node3D:
+	var root := Node3D.new()
+	root.name = "ArcaneLectern"
+	parent.add_child(root)
+	root.global_position = at
+	root.rotation.y = float(payload.get("yaw", 0.0))
+	var stone := Geo.material(Color(0.20, 0.21, 0.27), 0.18, 0.80)
+	var dark_stone := Geo.material(Color(0.13, 0.14, 0.19), 0.22, 0.74)
+	var gilt := Geo.material(Color(0.86, 0.70, 0.34), 0.82, 0.28)
+	var leather := Geo.material(Color(0.28, 0.14, 0.34), 0.0, 0.82)
+	var page_glow := _emissive(Color(0.56, 0.74, 1.0), 2.2)
+	# Tiered octagonal stone plinth & ribbed column with gilt collar
+	Geo.cylinder(root, 0.62, 0.72, 0.14, Vector3(0.0, 0.07, 0.0), dark_stone, 8)
+	Geo.cylinder(root, 0.46, 0.56, 0.16, Vector3(0.0, 0.22, 0.0), stone, 8)
+	Geo.cylinder(root, 0.22, 0.30, 0.86, Vector3(0.0, 0.73, 0.0), stone, 8)
+	for i in 4:
+		var ang := i * PI * 0.5
+		Geo.box(root, Vector3(0.05, 0.78, 0.09), Vector3(cos(ang) * 0.26, 0.72, sin(ang) * 0.26), gilt)
+	Geo.cylinder(root, 0.38, 0.28, 0.10, Vector3(0.0, 1.20, 0.0), gilt, 8)
+	# Sloped reading desk holding an open illuminated grimoire + flanking wax candles
+	var desk := Node3D.new()
+	desk.position = Vector3(0.0, 1.32, 0.02)
+	desk.rotation.x = -0.44
+	root.add_child(desk)
+	Geo.box(desk, Vector3(1.04, 0.06, 0.68), Vector3.ZERO, dark_stone)
+	Geo.box(desk, Vector3(1.08, 0.03, 0.05), Vector3(0.0, 0.035, 0.33), gilt)
+	Geo.box(desk, Vector3(0.84, 0.07, 0.52), Vector3(0.0, 0.055, 0.0), leather)
+	Geo.cylinder(desk, 0.035, 0.035, 0.54, Vector3(0.0, 0.08, 0.0), gilt, 8).rotation.x = PI * 0.5
+	var left_page := Geo.box(desk, Vector3(0.35, 0.035, 0.44), Vector3(-0.19, 0.095, 0.0), page_glow)
+	left_page.rotation.z = -0.10
+	var right_page := Geo.box(desk, Vector3(0.35, 0.035, 0.44), Vector3(0.19, 0.095, 0.0), page_glow)
+	right_page.rotation.z = 0.10
+	for side in [-1.0, 1.0]:
+		Geo.cylinder(root, 0.04, 0.04, 0.26, Vector3(side * 0.46, 1.28, -0.18), Geo.material(Color(0.92, 0.88, 0.78), 0.0, 0.75), 8)
+		Geo.sphere(root, 0.035, Vector3(side * 0.46, 1.44, -0.18), _emissive(Color(1.0, 0.82, 0.42), 2.8))
+	var light := OmniLight3D.new()
+	light.light_color = Color(0.56, 0.72, 1.0)
+	light.light_energy = 2.0
+	light.omni_range = 6.5
+	light.position = Vector3(0.0, 1.88, 0.20)
+	root.add_child(light)
+	_plaque(root, "SKILLS  ·  PASSIVES", Vector3(0.0, 2.24, 0.0), Color(0.74, 0.86, 1.0), Mods.RARITY_COMMON, 1.55)
+	_plaque(root, "LECTERN", Vector3(0.0, 2.58, 0.0), Color(0.78, 0.62, 1.0), Mods.RARITY_EPIC, 1.38)
+	tag_prop(root, LECTERN, payload.merged({"label": "Lectern"}, true))
+	return root
+
+
+## Post-clear portal Risk Shrine: empowers the NEXT level to 2x/3x/4x/5x
+## of its entire roster (monsters, elites & bosses) for a Common, Uncommon,
+## Rare, or Legendary Risk Shrine Chest on clear.
+static func risk_shrine(parent: Node3D, at: Vector3, payload: Dictionary = {}) -> Node3D:
+	var root := Node3D.new()
+	root.name = "RiskShrine"
+	parent.add_child(root)
+	root.global_position = at
+	var mult := clampi(int(payload.get("mult", 2)), 2, 5)
+	var tier := str(payload.get("tier", Mods.RARITY_COMMON))
+	var tier_col := _rarity_colour(tier)
+	var obsidian := Geo.material(Color(0.11, 0.09, 0.13), 0.28, 0.52)
+	var brass := Geo.material(Color(0.74, 0.30, 0.22), 0.74, 0.32)
+	var gem_col := Color(0.95, 0.10, 0.12).lerp(tier_col, 0.58)
+	var crystal_mat := _emissive(gem_col, 2.8)
+	# Tiered hex plinth, fluted pillar, iron brazier bowl & curved obsidian claws
+	Geo.cylinder(root, 0.88, 0.98, 0.16, Vector3(0.0, 0.08, 0.0), obsidian, 6)
+	Geo.cylinder(root, 0.64, 0.74, 0.14, Vector3(0.0, 0.23, 0.0), brass, 6)
+	Geo.cylinder(root, 0.30, 0.44, 0.92, Vector3(0.0, 0.76, 0.0), obsidian, 6)
+	Geo.cylinder(root, 0.54, 0.36, 0.16, Vector3(0.0, 1.28, 0.0), brass, 6)
+	for i in 4:
+		var ang := i * PI * 0.5 + PI * 0.25
+		var horn := Geo.box(root, Vector3(0.08, 0.68, 0.08), Vector3(cos(ang) * 0.44, 1.56, sin(ang) * 0.44), obsidian)
+		horn.rotation.z = -cos(ang) * 0.26
+		horn.rotation.x = sin(ang) * 0.26
+		Geo.box(root, Vector3(0.04, 0.18, 0.04), Vector3(cos(ang) * 0.50, 1.82, sin(ang) * 0.50), brass)
+	# Faceted octahedron crystal tinted by promised chest rarity + dark brass halo ring
+	var gem_mesh := SphereMesh.new()
+	gem_mesh.radius = 0.22
+	gem_mesh.height = 0.66
+	gem_mesh.radial_segments = 4
+	gem_mesh.rings = 1
+	var gem := Geo.mesh_node(root, gem_mesh, crystal_mat, Vector3(0.0, 1.94, 0.0))
+	gem.name = "SigilGem"
+	gem.rotation.y = PI * 0.25
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.inner_radius = 0.36
+	ring_mesh.outer_radius = 0.41
+	var ring := Geo.mesh_node(root, ring_mesh, brass, Vector3(0.0, 1.94, 0.0))
+	ring.name = "SigilRing"
+	ring.rotation.x = PI * 0.38
+	var light := OmniLight3D.new()
+	light.name = "ShrineLight"
+	light.light_color = gem_col.lightened(0.12)
+	light.light_energy = 2.6
+	light.omni_range = 8.5
+	light.position = Vector3(0.0, 2.05, 0.0)
+	root.add_child(light)
+	var sub_text := "%d× NEXT LEVEL\n%s CHEST" % [mult, tier.to_upper()]
+	var sub_plaque := _plaque(root, sub_text, Vector3(0.0, 2.66, 0.0), tier_col, tier, 2.35)
+	sub_plaque.name = "ShrineSubPlaque"
+	var title_plaque := _plaque(root, "%d× RISK SHRINE" % mult, Vector3(0.0, 3.12, 0.0), Color(1.0, 0.28, 0.22), Mods.RARITY_GREED, 1.90)
+	title_plaque.name = "ShrineTitlePlaque"
+	tag_prop(root, RISK_SHRINE, payload.merged({"label": "%d× Risk Shrine" % mult, "mult": mult, "tier": tier}, true))
+	return root
+
+
+static func _emissive(color: Color, energy: float) -> StandardMaterial3D:
+	var mat := Geo.material(color, 0.0, 0.25)
+	mat.emission_enabled = true
+	mat.emission = color
+	mat.emission_energy_multiplier = energy
+	return mat
+
+
+static func set_shrine_spent(node: Node3D, mult: int = 0, tier: String = "") -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	var p := payload_of(node)
+	var m := mult if mult >= 2 else clampi(int(p.get("mult", 2)), 2, 5)
+	var t := tier if not tier.is_empty() else str(p.get("tier", Mods.RARITY_COMMON))
+	var col := _rarity_colour(t)
+	var light := node.get_node_or_null("ShrineLight") as OmniLight3D
+	if light != null:
+		light.light_energy = 0.75
+		light.light_color = col.darkened(0.25)
+	var gem := node.get_node_or_null("SigilGem") as MeshInstance3D
+	if gem != null:
+		gem.material_override = _emissive(col.darkened(0.35), 0.9)
+	var sub := node.get_node_or_null("ShrineSubPlaque")
+	if sub != null:
+		for child in sub.get_children():
+			if child is Label3D:
+				(child as Label3D).text = "PORTAL EMPOWERED\n%d× NEXT LEVEL" % m
+				(child as Label3D).modulate = col.lightened(0.25)
+	var title := node.get_node_or_null("ShrineTitlePlaque")
+	if title != null:
+		for child in title.get_children():
+			if child is Label3D:
+				(child as Label3D).modulate = Color(0.76, 0.54, 0.50)

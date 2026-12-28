@@ -257,6 +257,8 @@ static func mod_entry(id: String, rank: int, engine, family: String, skill_id: S
 static func _skill_details(first: String, second: String, reduction: Variant = null, level := 1) -> String:
 	var lines := PackedStringArray()
 	for id: String in [first, second]:
+		if not SkillRules.valid(id):
+			continue
 		var keys := "F/G" if first == second else ("F" if id == first else "G")
 		var heading := "[%s] %s" % [keys, SkillRules.title(id)]
 		if reduction == null:
@@ -298,6 +300,11 @@ static func carried(body) -> Array[Dictionary]:
 	var primary := AbilityRules.primary_starter(rig)
 	var manual := AbilityRules.staff_cast(rig)
 	var run = body.get("roguelite")
+	if rig.staff_active and (not is_instance_valid(run) or run.ability_levels.is_empty()) and body.get("extra_skills") is Dictionary:
+		var rmb_sk: String = str((body.extra_skills as Dictionary).get("rmb", ""))
+		if not rmb_sk.is_empty() and not AbilityRules.by_id(rmb_sk).is_empty():
+			primary = rmb_sk
+			manual = rmb_sk
 	if not primary.is_empty() and AbilityRules.primary_family(rig) != AbilityRules.TYPE_UNARMED:
 		var rank := int(run.ability_level(primary)) if is_instance_valid(run) else 1
 		entries.append(ability_entry(primary, maxi(1, rank), true, primary == manual))

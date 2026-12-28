@@ -13,7 +13,7 @@ const LIFE_RADIUS := 4.0
 const LIFE_HEAL := 35.0
 const WIND_RADIUS := 6.0
 const WIND_STAMINA := 240.0
-const CACHE_GOLD := 24
+const CACHE_GOLD := 48
 
 
 ## Both endpoints are world positions already lifted off their respective floors.

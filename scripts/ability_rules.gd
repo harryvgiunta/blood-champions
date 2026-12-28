@@ -15,6 +15,13 @@ const STARTER_BY_FAMILY := {
 	TYPE_STAFF: "fireball",
 	TYPE_UNARMED: "charge",
 }
+## Per-item default primary starter when an item carries its own signature
+## cast distinct from the generic family fallback. Single source of truth for
+## Combat, AbilityRunner, LecternTree, HUD, client prediction, and The Boys.
+const STARTER_BY_ITEM := {
+	"staff_fire": "fireball",
+	"staff_bone": "bone_spear",
+}
 ## Equipment families with a choice of starter.
 const ALTERNATE_BY_FAMILY := {
 	TYPE_BOW: "twin_nock",
@@ -156,11 +163,30 @@ static func starter_options(family: String, dual: bool = false) -> Array[String]
 	return out
 
 
+static func item_id_for_row(item: Dictionary) -> String:
+	if item.is_empty():
+		return ""
+	var kind := str(item.get("kind", ""))
+	var idx := int(item.get("index", -1))
+	if kind == "staff" and idx >= 0 and idx < STAFF_ITEMS.size():
+		return STAFF_ITEMS[idx]
+	return ""
+
+
+static func default_starter_for_item(item_id: String, family: String) -> String:
+	if STARTER_BY_ITEM.has(item_id):
+		return str(STARTER_BY_ITEM[item_id])
+	return str(STARTER_BY_FAMILY.get(family, ""))
+
+
 ## Add the specialties for this particular equipment profile in catalog order.
 ## The index is scoped to the starter family: bow 3 is a crossbow, two-hand 4 a limb.
 static func starter_options_for_item(item: Dictionary, dual: bool = false) -> Array[String]:
 	var family := starter_family_for_item(item)
-	var out := starter_options(family, dual)
+	var out: Array[String] = []
+	if ALTERNATE_BY_FAMILY.has(family):
+		out.append(default_starter_for_item(item_id_for_row(item), family))
+		out.append(_alternate(family, dual))
 	out.append_array(_specialties_for(family, item))
 	return out
 
@@ -172,6 +198,8 @@ static func _specialties_for(family: String, item: Dictionary) -> Array:
 
 static func is_valid_item_starter(item: Dictionary, id: String, dual: bool = false) -> bool:
 	var family := starter_family_for_item(item)
+	if id == default_starter_for_item(item_id_for_row(item), family):
+		return true
 	return is_valid_starter_choice(family, id, dual) \
 		or id in _specialties_for(family, item)
 
@@ -322,11 +350,13 @@ static func base_item_of(definition: Dictionary) -> String:
 
 ## Base damage per catalog item. A definition's `damage_scale` multiplies it.
 const ITEM_DAMAGE := {
+	"bow_twig": 20.0,
 	"bow_short": 30.0,
 	"bow_recurve": 38.0,
 	"bow_long": 60.0,
 	"xbow_heavy": 90.0,
 	"xbow_auto": 16.0,
+	"sword_makeshift": 16.0,
 	"sword_short": 30.0,
 	"sword_arming": 38.0,
 	"sword_great": 50.0,
@@ -340,7 +370,7 @@ const ITEM_DAMAGE := {
 	"shield_kite": 18.0,
 	"shield_tower": 18.0,
 }
-const BOW_ITEMS := ["bow_short", "bow_recurve", "bow_long", "xbow_heavy", "xbow_auto"]
+const BOW_ITEMS := ["bow_short", "bow_recurve", "bow_long", "xbow_heavy", "xbow_auto", "bow_twig"]
 const SWORD_ITEMS := ["sword_short", "sword_arming", "sword_great"]
 const STAFF_ITEMS := ["staff_fire", "staff_bone"]
 const SHIELD_ITEMS := ["shield_buckler", "shield_kite", "shield_tower"]
@@ -563,7 +593,7 @@ const ABILITIES := [
 		"element": "fire",
 		"description": "Hurl a fireball that explodes on impact.",
 		"effect": {"kind": "projectile", "projectile": "fireball",
-			"damage_scale": 0.72, "radius": 3.0, "speed": 22.0, "pierce": 0},
+			"damage_scale": 0.36, "radius": 3.0, "speed": 22.0, "pierce": 0},
 		"cues": [{"at": 0.50, "cue": "cast"}],
 	},
 	{
@@ -706,7 +736,7 @@ const ABILITIES := [
 		"element": "physical",
 		"description": "Cast a spear of bone that can hit up to four enemies in a line.",
 		"effect": {"kind": "projectile", "projectile": "bone_spear",
-			"damage_scale": 1.1, "radius": 0.0, "speed": 28.0, "pierce": 3},
+			"damage_scale": 0.77, "radius": 0.0, "speed": 28.0, "pierce": 3},
 		"cues": [{"at": 0.46, "cue": "cast"}],
 	},
 	{
@@ -1166,7 +1196,7 @@ const ABILITIES := [
 	{
 		"weapon_classes": Kit.RANGED, "families": [TYPE_BOW],
 		"id": "heron_flight", "name": "HERON FLIGHT", "item": "bow_recurve",
-		"starter_profiles": [0, 1, 2],
+		"starter_profiles": [0, 1, 2, 5],
 		"stamina_cost": 26.0, "cooldown": 0.0, "duration": BOW_SHOT_SECONDS,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "lean": 0.0,
 		"sound": "barrage", "animation": "Bow_Heron_Flight", "full_body_strike": true,
@@ -1195,7 +1225,7 @@ const ABILITIES := [
 	{
 		"weapon_classes": Kit.MELEE, "families": [TYPE_SWORD],
 		"id": "silk_reprise", "name": "SILK REPRISE", "item": "sword_arming",
-		"starter_profiles": [0, 1],
+		"starter_profiles": [0, 1, 7],
 		"stamina_cost": 22.0, "cooldown": 0.0, "duration": 0.80,
 		"travel_seconds": 0.0, "speed_scale": 0.0, "full_body_strike": true,
 		"sound": "slash", "animation": "Sword_Silk_Reprise",
@@ -1585,15 +1615,17 @@ static func staff_cast(rig) -> String:
 
 
 static func _rig_choice(rig, family: String) -> String:
+	var item_id := main_item(rig)
+	var default_id := default_starter_for_item(item_id, family)
 	var choices: Variant = rig.get("starter_choices")
 	var choice: Variant = choices.get(family) if choices is Dictionary else null
 	if choice is String and not choice.is_empty():
-		if is_valid_starter_choice(family, choice, rig.get("weapon") == "dual"):
+		if choice == default_id or is_valid_starter_choice(family, choice, rig.get("weapon") == "dual"):
 			return choice
 		var item := _rig_starter_item(rig, family)
 		if starter_family_for_item(item) == family and choice in _specialties_for(family, item):
 			return choice
-	return STARTER_BY_FAMILY.get(family, "")
+	return default_id
 
 
 ## The same selection without a pose, for the canonical run inventory.
@@ -1602,7 +1634,7 @@ static func starter_for_item(item: Dictionary, choices: Dictionary, dual: bool =
 	var choice: Variant = choices.get(family)
 	if choice is String and is_valid_item_starter(item, choice, dual):
 		return choice
-	return STARTER_BY_FAMILY.get(family, "")
+	return default_starter_for_item(item_id_for_row(item), family)
 
 
 ## A catalog item has one starter family: staff keeps its own choice even when

@@ -23,7 +23,9 @@ func expect(ok: bool, line: String) -> void:
 func gates() -> int:
 	var count := 0
 	for prop in run._props:
-		if Props.prop_kind(prop) == "portal": count += 1
+		if Props.prop_kind(prop) == "portal" \
+				and not bool(Props.payload_of(prop).get("market", false)):
+			count += 1
 	return count
 
 # Advance only the normal draw/re-nock clocks between range shots. The bow's
@@ -71,8 +73,12 @@ func fight(biome: String, peer: int) -> void:
 	var bounty := Director.CloneScript.GOLD if biome == "arena" else int(boss.profile.gold)
 	# Isolate the killer and its income: the escort is still alive, has its
 	# normal colliders and is still owed/registered when the boss falls.
-	for _beat in 150:
+	for _beat in 450:
 		if not boss.alive: break
+		# Keep the stationary test shooter standing while verifying ordinary arrows
+		# wound and kill the boosted Floor-10 boss end-to-end.
+		shooter.health = shooter.max_health
+		shooter.stamina = shooter.max_stamina
 		for mob in run.live_mobs():
 			if mob != boss: mob.set_physics_process(false)
 		var aim: Vector3 = boss.get_aim_position()
@@ -106,7 +112,12 @@ func fight(biome: String, peer: int) -> void:
 		biome + ": no stranded escort, births, or late-join constructors")
 	expect(run.total_kills == kills + 1 and int(run.players[peer].kills) == own_kills + 1, biome + ": the kill belongs only to the shooter")
 	expect(run.keys_earned == keys and int(meta.keys) == bank, biome + ": killing the boss does not bank the keys")
-	expect(run.gold() == gold_before + ceili(2.5 * bounty) + 32, biome + ": only boss casualty and floor gold; no escort income")
+	var expected_boss_gold := ceili(2.5 * bounty) * 2
+	var expected_clear_gold := 2 * (10 + 3 * run.level + 10 * run.stage_index)
+	if biome == "arena":
+		expected_boss_gold = roundi(float(expected_boss_gold) * Director.BLOOD_ARENA_KILL_GOLD_MULT)
+		expected_clear_gold = roundi(float(expected_clear_gold) * Director.BLOOD_ARENA_CLEAR_GOLD_MULT)
+	expect(run.gold() == gold_before + expected_boss_gold + expected_clear_gold, biome + ": only boss casualty and floor gold; no escort income")
 	world.roguelite_hud._refresh_level()
 	expect("Boss defeated" in world.roguelite_hud._trial_label.text, biome + ": durable visible outcome")
 	var debts := run._owed_chests.duplicate()
@@ -114,59 +125,52 @@ func fight(biome: String, peer: int) -> void:
 	run.tick(20.0)
 	expect(run.gold() == gold and run.keys_earned == keys and int(meta.keys) == bank and debts == run._owed_chests,
 		biome + ": waiting neither pays the bounty nor deals another chest")
-	expect(debts.values().count(0) == 1 and gates() == 0, biome + ": one party lid stands alongside the personal hoards")
+	expect(not debts.values().has(0) and debts.size() == run.player_peers().size() and gates() == 0,
+		biome + ": personal Warden's Hoards stand with no legacy shared Key chest")
 	run.advance_level("caves")
 	expect(run.level == 10, biome + ": travel refused while a soul is owed")
 	var claim_order := debts.keys()
-	var key_serial: Variant = debts.find_key(0)
-	if key_serial == null: return
-	claim_order.erase(key_serial)
 	if peer == GUEST:
 		expect(run.players[1].body.downed, "defeat did not bypass the first-lid revive")
-		claim_order.push_front(key_serial)
-	else:
-		claim_order.append(key_serial)
+		# Check downed host cannot open their own hoard before the living guest opens theirs.
+		var host_serial: Variant = debts.find_key(1)
+		if host_serial != null:
+			var host_box := run.prop_for_serial(host_serial)
+			var host = run.players[1].body
+			host.global_position = host_box.global_position + Vector3.RIGHT
+			run._open_chest(host_serial, host)
+			expect(run._owed_chests.has(host_serial), "a downed host cannot open their own boss hoard")
+		# Order the living guest's hoard first so opening revives the downed host.
+		var guest_serial: Variant = debts.find_key(GUEST)
+		if guest_serial != null:
+			claim_order.erase(guest_serial)
+			claim_order.push_front(guest_serial)
 	var hoards: Array[int] = []
-	var claimed_keys := 0
 	for serial: int in claim_order:
 		var owner := int(debts[serial])
 		var box := run.prop_for_serial(serial)
 		var payload := Props.payload_of(box)
-		var actor = shooter if owner == 0 else run.players[owner].body
-		if owner == 0:
-			expect(payload.surface == Director.Mods.CHEST_KEY and payload.tier == Director.Mods.RARITY_LEGENDARY
-				and payload.payout == Director.Mods.PAYOUT_KEYS and int(payload.get("owner", 0)) <= 0
-				and not payload.has("contract"), "party lid is a legendary Key chest, not a personal hoard")
-			if peer == GUEST:
-				var host = run.players[1].body
-				host.global_position = box.global_position + Vector3.RIGHT
-				run._open_chest(serial, host)
-				expect(run._owed_chests.has(serial) and int(meta.keys) == bank, "a downed host cannot spend the party chest")
-		elif peer == GUEST:
+		var actor = run.players[owner].body
+		if peer == GUEST:
 			var stranger = run.players[1 if owner == GUEST else GUEST].body
 			stranger.global_position = box.global_position + Vector3.RIGHT
 			run._open_chest(serial, stranger)
 			expect(run._owed_chests.has(serial), "another seat cannot spend the boss hoard")
-		if payload.payout == Director.Mods.PAYOUT_HOARD:
+		if payload.payout == Director.Mods.PAYOUT_GEAR or str(payload.get("style", "")) == "elite":
 			hoards.append(owner)
 		actor.global_position = box.global_position + Vector3.BACK
 		run._open_chest(serial, actor)
+		if str(payload.get("offer_kind", "")) == "gear":
+			var offers: Array = run._offers_for(serial, owner)
+			if not offers.is_empty():
+				run.choose_draft(owner, serial, 0, str(offers[0]))
 		expect(not run._owed_chests.has(serial), "one eligible opener settles this reward")
-		if owner == 0:
-			claimed_keys = 3
-			run._open_chest(serial, actor)
-			if peer == GUEST:
-				var host = run.players[1].body
-				host.global_position = box.global_position + Vector3.RIGHT
-				run._open_chest(serial, host)
-		expect(run.keys_earned == keys + claimed_keys and int(meta.keys) == bank + claimed_keys,
-			biome + ": only the first party Key claim banks three keys, not hoards or replays")
 		if peer == GUEST: expect(not run.players[1].body.downed, "the first real claim revives the host")
 		if not run._owed_chests.is_empty():
 			run.advance_level("caves")
 			expect(run.level == 10 and gates() == 0, "one unclaimed reward still seals travel")
 	hoards.sort()
-	expect(hoards == run.player_peers(), biome + ": each player gets exactly one personal hoard")
+	expect(hoards == run.player_peers(), biome + ": each player gets exactly one personal Warden's Hoard")
 	expect(gates() == 1, biome + ": one Cave transition after all claims")
 	run.advance_level("wilderness")
 	expect(run.level == 10, "arbitrary biome travel is refused")

@@ -49,41 +49,49 @@ func _spend_chest() -> void:
 	var director = game.roguelite
 	var run = director.player_of_peer(1)
 	var body = run.body
-	var starter := Rules.primary_starter(body.rig)
+	director.admin_kill_all()
+	director.tick(0.2)
+	check(director._owed_chests.is_empty() and director._opened.has("chest"),
+		"clearing floor 1 stands no reward chest and opens the forward gate immediately")
+	director.admin_goto_level(5)
 	director.admin_kill_all()
 	director.tick(0.2)
 	var chest: Node3D
 	for prop in director._props:
 		var payload := Props.payload_of(prop)
-		if Props.prop_kind(prop) == "chest" and int(payload.get("owner", 0)) == 1 and payload.get("offer_kind") == "skill":
+		if Props.prop_kind(prop) == "chest" and int(payload.get("owner", 0)) == 1 and payload.get("offer_kind") == "gear":
 			chest = prop
 			break
-	if not check(is_instance_valid(chest), "clearing the first wave stands a private ability chest"): return
+	if not check(is_instance_valid(chest), "clearing milestone floor 5 stands a private PoE gear chest"): return
 	var serial := int(chest.get_meta("serial"))
-	var offers: Array = director.offers_of(Props.payload_of(chest), 1)
-	var id := ""
-	for raw in offers:
-		var offer := str(raw)
-		check(run.can_gain_ability(offer), "offered ability fits the wielded weapon: " + offer)
-		if id.is_empty() or (id == starter and offer != starter): id = offer
-	if not check(not id.is_empty(), "the actual chest has a selectable ability"): return
+	var payload := Props.payload_of(chest)
+	var offers: Array = director.offers_of(payload, 1)
+	var gear_map: Dictionary = payload.get("gear", {})
+	if not check(offers.size() == 3 and gear_map.size() == 3, "the gear chest offers three rolled PoE pieces"): return
+	var pick_idx := -1
+	var pick_id := ""
+	for i in offers.size():
+		var uid := str(offers[i])
+		var piece: Dictionary = gear_map.get(uid, {})
+		if str(piece.get("slot", "")) != "main":
+			pick_idx = i
+			pick_id = uid
+			break
+	if not check(pick_idx >= 0 and not pick_id.is_empty(), "the chest contains an equippable armor or jewelry offer"): return
+	var chosen_piece: Dictionary = gear_map[pick_id]
+	var gold_before := int(director.gold())
 	body.global_position = chest.global_position + Vector3.BACK
 	director._open_chest(serial, body)
-	var before: int = run.ability_level(id)
-	var result: Dictionary = director.choose_draft(1, serial, offers.find(id), id)
+	check(int(director.gold()) > gold_before and game.roguelite_hud.draft_open(),
+		"opening the chest pays gold and opens the gear equip-or-sell overlay")
+	var result: Dictionary = director.choose_draft(1, serial, pick_idx, pick_id)
 	game.roguelite_hud.close_all()
 	if not check(result.get("ok", false) and director.prop_for_serial(serial) == null, "a real accepted choice spends its chest"): return
-	check(run.ability_level(id) == before + 1, "exactly one rank is granted")
-	var duplicate: Dictionary = director.choose_draft(1, serial, offers.find(id), id)
-	check(not duplicate.get("ok", false) and run.ability_level(id) == before + 1, "stale choice cannot pay the same rank twice")
-	var hud = _emblem(id)
-	if not check(hud != null and hud.is_visible_in_tree(), "the awarded passive appears on the combat HUD"): return
-	check(hud.level == before + 1 and hud.icon == Rules.icon_texture(id), "HUD shows the paid ability's exact rank and icon")
+	check(run.armor_piece(str(chosen_piece.slot)) == chosen_piece, "the claimed PoE piece is equipped in its slot")
+	var duplicate: Dictionary = director.choose_draft(1, serial, pick_idx, pick_id)
+	check(not duplicate.get("ok", false), "stale choice cannot spend the chest twice")
 	game.paperdoll.open(run.player_id)
-	if not check(game.paperdoll.ability_rows.has(id), "the earned attack is on the unified inventory"): return
-	var tile = game.paperdoll.ability_rows[id]
-	check(tile.is_visible_in_tree() and tile.level == hud.level and tile.tooltip_text == hud.tooltip_text,
-		"HUD and inventory agree on the paid ability's rank and effect")
+	check(game.paperdoll.is_open(), "paperdoll opens cleanly with run PoE gear worn")
 	game.paperdoll.close()
 	var owner := int(run.player_id)
 	var practice := str(game.warband.practice_weapon_of(owner))
@@ -101,8 +109,6 @@ func _spend_chest() -> void:
 	if not check(director.admin_goto_town().ok, "return to town closes the run"): return
 	check(game.warband.is_in_town(owner) and game.warband.pack_of(owner).counts().is_empty()
 		and body.rig.held_main_id == practice, "returning discards worn and carried field items, restoring the practice weapon")
-	var remaining = _emblem(id)
-	check(remaining == null if id != starter else remaining != null and remaining.level == 1, "returning to town releases awarded ranks")
 
 func _emblem(id: String):
 	for tile in game.hud.passive_tiles():

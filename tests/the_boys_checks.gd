@@ -32,6 +32,35 @@ static func exercise(t) -> void:
 	if crew != null:
 		_exercise_cast(t, crew)
 	Boys.clear(hero)
+	# Single-source-of-truth guard: Bone Staff copies cast Bone Spear (never Fireball),
+	# and rebound Lectern RMB spells are inherited and cast by The Boys identically!
+	t.equip("staff_bone")
+	hero.rig.starter_choices = {}
+	hero.extra_skills["rmb"] = ""
+	hero.skill_id = ""
+	hero.skill_f_id = Boys.ID
+	t.player.ability_levels.clear()
+	Boys.summon(t.world, t.world, hero, 2)
+	var bone_crew = hero.get_meta(Boys.KEY)
+	bone_crew._physics_process(DT)
+	for b in bone_crew.members:
+		t.check(b.ability.active and b.ability.active_id == "bone_spear",
+			"Bone Staff Boys cast Bone Spear, never Fireball (got %s)" % str(b.ability.active_id))
+	Boys.clear(hero)
+	hero.extra_skills["rmb"] = "bone_shrapnel"
+	Boys.summon(t.world, t.world, hero, 1)
+	var rmb_crew = hero.get_meta(Boys.KEY)
+	rmb_crew._physics_process(DT)
+	var rmb_boy = rmb_crew.members[0]
+	var saw_shrapnel := false
+	for ch in t.world.get_children():
+		if ch is Cast and ch.actor == rmb_boy and ch.id == "bone_shrapnel":
+			saw_shrapnel = true
+			ch.queue_free()
+	t.check(rmb_boy.skill_for_slot("rmb") == "bone_shrapnel" and saw_shrapnel,
+		"Boys inherit custom Lectern RMB bindings and cast that exact spell")
+	hero.extra_skills["rmb"] = ""
+	Boys.clear(hero)
 	t.player.ability_levels.assign(ranks)
 	t.equip("sword_short", "shield_buckler")
 	hero.skill_id = Boys.ID

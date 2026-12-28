@@ -108,7 +108,12 @@ static func commit(actor, opening := true) -> Strike:
 	if effects == null or not actor.authoritative or not actor.combat.damage_enabled: return null
 	if not actor.is_boy and effects.avatar_left <= 0.0 and not effects.hidden: return null
 	var strike := Strike.new()
-	if actor.is_boy: strike.power *= 0.25
+	if actor.is_boy:
+		var boy_mult := 1.0
+		var boy_owner = actor.get_parent().get("caster") if is_instance_valid(actor.get_parent()) else null
+		if is_instance_valid(boy_owner) and is_instance_valid(boy_owner.get("roguelite")):
+			boy_mult = maxf(0.1, 1.0 + float(boy_owner.roguelite.engine.stat("minion_damage_mult")))
+		strike.power *= 0.25 * boy_mult
 	if effects.avatar_left > 0.0: strike.power *= 3.0
 	if effects.hidden and opening:
 		strike.origin = actor.get_aim_position()

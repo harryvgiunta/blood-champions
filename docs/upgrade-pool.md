@@ -2,7 +2,7 @@
 
 The shipping catalog (`scripts/roguelite/mod_catalog.gd`) spans six grades. Ordinary rewards and shops draw only from implemented rows that fit the recipient's equipment. Opt-in Greed compacts expose both the benefit and the price. The original design and balance history follow these current rules.
 
-**Ten ranks.** Every live upgrade and combat skill stacks to 10, except for one-time signed compacts. Ability chests favor two rank-ups and a new technique. Look for an Ability gate after each market. The stall's Training page sells targeted ranks of compatible skills and held items. The final skill rank counts as two power steps. For current prices and progression, see [the run](run.md#one-currency-and-it-is-gold).
+**Ten ranks.** Every live upgrade and combat skill stacks to 10, except for one-time signed compacts. Ability chests favor two rank-ups and a new technique. Look for an Ability gate in the fourth and seventh fights of each biome. The market's Training page sells targeted ranks of compatible skills and held items. The final skill rank counts as two power steps. For current prices and progression, see [the run](run.md#one-currency-and-it-is-gold).
 
 Physical limits still apply: three bonus cleave targets or bounces, two bonus pierces or split shafts from skill upgrades, three Arc Split arrows and five extra air jumps. Those upgrades also raise power, speed or movement with every rank. Large chests stop at two extra choices but keep improving gold income.
 
@@ -97,7 +97,7 @@ cancel an already committed bonus bow.
 
 ## Greed compacts
 
-Markets and shops rotate two compacts per stop, through all ten in five stops. Signing costs the displayed gold. Leaving costs nothing. Each can be taken **once per body per run**. Compacts never appear as compulsory chest rewards, gear rolls, AI picks or personal card drops. These are in addition to the fourteen original Greed rows.
+The market rotates two compacts per visit, through all ten in five stops. Signing costs the displayed gold. Leaving costs nothing. Each can be taken **once per body per run**. Compacts never appear as compulsory chest rewards, gear rolls, AI picks or personal card drops. These are in addition to the fourteen original Greed rows.
 
 | Compact | Benefit | Cost |
 | --- | --- | --- |
@@ -482,7 +482,7 @@ starts at zero, rises fastest in the Forest, then tapers in the Cave. The
 bonus is `round(360 × d² / (81 + d²))` gold with `d = current level − 1`.
 Greed costs 760 plus four times that bonus and remains bound.
 
-Training adds 12 gold per rank already held beyond the first. Skills use common pricing. Ring of Value takes 4% off per stack (up to 40%) after Special Delivery halves a price. Greed prices are fixed. Each lesson buys one rank; two lessons per market and three per full shop are available to each player.
+Training adds 12 gold per rank already held beyond the first. Skills use common pricing. Ring of Value takes 4% off per stack (up to 40%) after Special Delivery halves a price. Greed prices are fixed. Each lesson buys one rank; two lessons per market visit are available to each player.
 
 ### Why the tiers still do not mean "power"
 
@@ -1005,7 +1005,7 @@ Mods.sell_price(tier, level)                       # quarter of list for tradabl
 | A cache (mini, buried, bonus, Rare Treasure) | 1 mod, +`chest_mods` | `SOURCE_CACHE`: the whole ladder | 24 + 10 an island |
 | Warden's Hoard | 2 mods | epic floor, **one legendary** | 60 + 10 an island |
 | Cache or hoard armor | 1 piece, carried | [Rolled equipment stats](run.md#the-gear-chests-armour), separate from the cards above | free |
-| Market / shop | 5 / 6 + `shop_offers` | all six grades from island 2 | by tier, see above |
+| The market | 5 + `shop_offers` | all six grades from island 2 | by tier, see above |
 
 Four consequences worth stating, because they are the design:
 

@@ -323,6 +323,7 @@ func _run_wan_scenarios(guest_peer: int) -> void:
 	actor.teleport_to(stand, 0.0)
 	host_body.teleport_to(world._grounded_post(stand + Vector3(-8.0, 0.0, 4.0)), 0.0)
 	check(await _equip_guest(guest_peer, "sword_arming"), "Host equipped sword_arming on guest")
+	actor.skill_id = "throw"
 
 	# --- Scenario 1: Frame-0 prediction (locomotion, melee, guard, throw) ---
 	reports.erase("s1_prediction")
@@ -837,7 +838,7 @@ func _guest_s1_prediction(data: Dictionary) -> void:
 	var guard_released := not bool(actor.combat.blocking)
 
 	# 4. Frame-0 Weapon Throw & duplicate-free reconciliation
-	await _wait_until(func(): return actor.combat.can_throw(), 2.0)
+	await _wait_until(func(): return actor.skill_id == "throw" and actor.combat.can_throw(), 2.5)
 	_push_key(KEY_F, true)
 	var throw_predicted := false
 	for child in world.get_children():

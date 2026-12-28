@@ -1,0 +1,386 @@
+extends SceneTree
+## Regression checks for the D2/PoE Lectern Skill & Passive Tree, Staff RMB
+## active spells, PoE local vs global item modifiers, hotkeys, and layered procs.
+
+const LecternTree = preload("res://scripts/roguelite/lectern_tree.gd")
+const Skills = preload("res://scripts/skills/skill_rules.gd")
+const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
+const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
+const AbilityRunner = preload("res://scripts/ability_runner.gd")
+const AbilityRules = preload("res://scripts/ability_rules.gd")
+const RunPlayer = preload("res://scripts/roguelite/run_player.gd")
+const WarbandBody = preload("res://scripts/warband/warband_body.gd")
+const ProcEngine = preload("res://scripts/roguelite/proc_engine.gd")
+
+var failures := 0
+var checks := 0
+
+
+func _init() -> void:
+	call_deferred("_run")
+
+
+func _check(cond: bool, msg: String) -> void:
+	checks += 1
+	if not cond:
+		failures += 1
+		printerr("FAIL: " + msg)
+
+
+func _run() -> void:
+	_check_tree_integrity()
+	_check_prereqs_and_costs()
+	_check_refunds_and_keystones()
+	_check_weapon_implicits_and_poe_stats()
+	_check_archetype_smart_rolls_and_uniques()
+	_check_forge_upgrades_and_reforge()
+	_check_hotkeys_and_staff_rmb()
+	_check_run_player_integration()
+	print("LECTERN_TREE_REGRESSION checks=%d failures=%d" % [checks, failures])
+	quit(1 if failures > 0 else 0)
+
+
+func _check_tree_integrity() -> void:
+	_check(LecternTree.BRANCHES.size() == 8 and LecternTree.BRANCHES.has("dual_wield")
+		and LecternTree.BRANCHES.has("peddler") and LecternTree.BRANCHES.has("portals"),
+		"expected 8 Lectern branches including Dual Wield, Peddler, and Portals")
+	_check(LecternTree.node_count() >= 165, "enormous skill tree has >= 165 nodes (got %d)" % LecternTree.node_count())
+	_check(LecternTree.keystone_count() >= 22, "tree has >= 22 keystones (got %d)" % LecternTree.keystone_count())
+	var by_branch: Dictionary = {}
+	for id: String in LecternTree.NODES:
+		var node: Dictionary = LecternTree.NODES[id]
+		var b := str(node.branch)
+		_check(LecternTree.BRANCHES.has(b), "node %s valid branch" % id)
+		_check(node.has("pos") and node.pos is Vector2 and node.pos.is_finite(), "node %s has finite pos" % id)
+		if not by_branch.has(b):
+			by_branch[b] = []
+		(by_branch[b] as Array).append(id)
+		if str(node.kind) == "skill":
+			_check(Skills.valid(str(node.skill)), "skill node %s exists in SkillRules" % id)
+		var prereqs: Dictionary = node.prereqs
+		for req_id: String in prereqs:
+			_check(LecternTree.NODES.has(req_id), "node %s prereq %s exists" % [id, req_id])
+	# Verify no two nodes in the same branch overlap right on top of each other.
+	for b: String in by_branch:
+		var ids: Array = by_branch[b]
+		for i in ids.size():
+			for j in range(i + 1, ids.size()):
+				var p1: Vector2 = LecternTree.NODES[ids[i]].pos
+				var p2: Vector2 = LecternTree.NODES[ids[j]].pos
+				_check(p1.distance_to(p2) >= 75.0, "branch %s nodes %s & %s well separated (%.1f)" % [b, ids[i], ids[j], p1.distance_to(p2)])
+	for sk in ["fireball", "fire_ray", "bone_spear", "summon_demon"]:
+		_check(Skills.valid(sk), "active skill %s exists in SkillRules" % sk)
+	_check(LecternTree.NODES.has("dual_wield") and LecternTree.NODES["dual_wield"].branch == "dual_wield",
+		"Dual Wield unlock node sits in the dual_wield branch")
+	_check(LecternTree.NODES.has("summon_demon") and LecternTree.NODES["summon_demon"].shape == "keystone"
+		and LecternTree.NODES["summon_demon"].kind == "skill" and LecternTree.NODES["summon_demon"].branch == "necromancy",
+		"Summon Demon is a Necromancy Keystone active skill")
+	for notable_id in ["martial_sunder", "martial_2h_whirlwind", "mark_spellshot", "pyro_meteor_proc", "necro_corpse_proc", "vit_sky_leap",
+			"peddler_haggle", "peddler_reroll_cut", "peddler_more_gear", "peddler_more_weapons", "peddler_fine_armor", "peddler_free_roll",
+			"ks_guild_charter", "ks_royal_vault", "ks_golden_anvil",
+			"portal_totem_call", "portal_arena_call", "portal_escalate", "portal_chest_grade", "portal_extra_chest",
+			"ks_shrine_keeper", "ks_rift_overlord", "ks_blood_sovereign"]:
+		_check(LecternTree.NODES.has(notable_id), "power-spike/peddler/portals node %s exists in tree" % notable_id)
+	# Knee-diminishing-return curve: exact linear below knee, smoothly bounded above knee.
+	_check(is_equal_approx(ProcEngine.diminish(0.50, 0.65, 1.25), 0.50),
+		"ProcEngine.diminish is 100%% linear below the knee")
+	_check(ProcEngine.diminish(10.0, 0.65, 1.25) < 1.90 and ProcEngine.diminish(10.0, 0.65, 1.25) > 1.70,
+		"ProcEngine.diminish smoothly caps extreme stacks below knee + extra_cap")
+	_check(ProcEngine.diminish(-0.25, 0.65, 1.25) == -0.25,
+		"ProcEngine.diminish preserves negative penalties linearly")
+	# Bone Spear cooldown rebalance (+2s CD -> 2.70s at Lv1, scales down per level)
+	_check(is_equal_approx(Skills.cooldown("bone_spear", 1), 2.70)
+		and Skills.cooldown("bone_spear", 5) < Skills.cooldown("bone_spear", 1)
+		and Skills.cooldown("bone_spear", 10) >= 0.85,
+		"Bone Spear has 2.70s base CD and scales slightly lower per level (Lv1=%.2f, Lv5=%.2f)" % [
+			Skills.cooldown("bone_spear", 1), Skills.cooldown("bone_spear", 5)])
+
+
+func _check_refunds_and_keystones() -> void:
+	var ranks := {"fireball": 1, "fire_nova": 1}
+	_check(not LecternTree.can_refund("fireball", ranks), "cannot refund fireball while fire_nova depends on it")
+	_check(LecternTree.can_refund("fire_nova", ranks), "can refund leaf node fire_nova")
+	var expected_ref := roundi(float(LecternTree.gold_cost("fire_nova", 0)) * LecternTree.REFUND_RATIO)
+	_check(LecternTree.refund_value("fire_nova", 1) == expected_ref, "refund returns 70%% of rank cost")
+	# Ember Staff satisfies fireball prereq so refunding paid fireball rank becomes legal!
+	_check(LecternTree.can_refund("fireball", ranks, {"fireball": 1}), "can refund paid fireball when Ember Staff grants Lv1")
+	_check(LecternTree.NODES["ks_glass_pyre"].shape == "keystone", "Glass Pyre is a keystone")
+	_check(LecternTree.NODES["ks_storm_shafts"].shape == "keystone", "Storm of Shafts is a keystone")
+	_check(LecternTree.NODES["ks_midas"].shape == "keystone", "Midas Touch is a keystone")
+
+
+func _check_archetype_smart_rolls_and_uniques() -> void:
+	_check(ArmorLoot.UNIQUES.size() >= 15, "at least 15 Chase Uniques authored (got %d)" % ArmorLoot.UNIQUES.size())
+	var unique_ids: Array[String] = []
+	for urow in ArmorLoot.UNIQUES:
+		unique_ids.append(str(urow.id))
+	_check("skyborn_striders" in unique_ids and "emberdraw" in unique_ids and "cyclone_cleaver" in unique_ids,
+		"Skyborn Striders, Emberdraw, and Cyclone Cleaver Uniques exist")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2026
+	# Legendary boots guarantee trigger_fly_on_jump in their rolled stats.
+	var leg_boots := {"slot": "feet", "item_id": "armor_leather_feet", "set": 0, "level": 5, "name": "Boots", "stats": {}}
+	GearStats.roll_into(leg_boots, rng, 6, 5)
+	_check(float(leg_boots.stats.get("trigger_fly_on_jump", 0.0)) >= 0.05,
+		"Legendary boots roll >=5%% chance to trigger Fly on jump (got %.3f)" % float(leg_boots.stats.get("trigger_fly_on_jump", 0.0)))
+	var fly_txt := "\n".join(GearStats.lines(leg_boots.stats, leg_boots))
+	_check("chance on jump to trigger Fly" in fly_txt, "GearStats formats trigger_fly_on_jump cleanly (%s)" % fly_txt)
+	for _i in 20:
+		var st := ArmorLoot.roll_weapon(rng, 5, 2, "staff_fire", 1)
+		_check(not st.stats.has("local_phys_flat"), "fire staff never rolls dead local_phys_flat")
+		_check(not st.stats.has("arrow_damage_mult"), "fire staff never rolls dead arrow_damage_mult")
+		if st.has("skill_bonus"):
+			for sk: String in st.skill_bonus:
+				_check(sk in GearStats.WEAPON_POOL_BY_ARCH["staff"].fire_skills, "staff_fire rolls fire skill bonus (%s)" % sk)
+		var bw := ArmorLoot.roll_weapon(rng, 5, 2, "bow_recurve", 1)
+		_check(not bw.stats.has("fire_damage_mult") and not bw.stats.has("spell_damage_mult"), "bow never rolls dead spell filler")
+	var pivot := ArmorLoot.roll_pivot_weapon(rng, 4, 1, "hatchet_makeshift", true, 2)
+	_check(GearStats.archetype_of(str(pivot.item_id)) != "melee", "pivot weapon from hatchet chooses non-melee archetype (%s)" % str(pivot.item_id))
+	_check(str(pivot.rarity) in ["epic", "legendary", GearStats.RARITY_UNIQUE], "forced high pivot is epic/legendary/unique (%s)" % str(pivot.rarity))
+
+
+func _check_forge_upgrades_and_reforge() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 555
+	var wep := ArmorLoot.roll_weapon(rng, 2, 1, "bow_short", 0)
+	var flat0 := float(wep.stats.get("local_phys_flat", 0.0))
+	for lv in GearStats.MAX_UPGRADE:
+		_check(GearStats.upgrade_cost(wep) == int(GearStats.UPGRADE_COSTS[lv]), "upgrade cost matches curve at +%d" % lv)
+		_check(GearStats.upgrade_weapon(wep), "upgrade succeeds at +%d" % lv)
+	_check(GearStats.upgrade_level(wep) == GearStats.MAX_UPGRADE, "weapon reaches +5 max")
+	_check(GearStats.upgrade_cost(wep) < 0, "maxed weapon reports no further upgrade cost")
+	_check(float(wep.stats.get("local_phys_flat", 0.0)) > flat0 + 10.0, "upgrades materially raise local phys flat")
+	_check(GearStats.display_name(wep).ends_with("+5"), "display_name appends +5")
+	_check(GearStats.reforge_weapon(wep, rng), "reforge succeeds on non-unique weapon")
+	_check(GearStats.upgrade_level(wep) == GearStats.MAX_UPGRADE, "reforge preserves +5 upgrade level")
+	var u := ArmorLoot.roll_unique(rng, 4, "", true)
+	_check(not GearStats.reforge_weapon(u, rng), "uniques cannot be reforged")
+	_check(GearStats.upgrade_weapon(u), "uniques CAN still be forged to +1!")
+
+
+func _check_prereqs_and_costs() -> void:
+	var ranks := {}
+	_check(not LecternTree.can_buy("meteor", ranks), "meteor locked initially")
+	ranks["fireball"] = 1
+	_check(LecternTree.can_buy("fire_nova", ranks), "fire_nova unlocked after fireball")
+	_check(LecternTree.can_buy("fire_ray", ranks), "fire_ray unlocked after fireball")
+	ranks["fire_nova"] = 1
+	_check(not LecternTree.can_buy("meteor", ranks), "meteor still locked with only fire_nova")
+	ranks["fire_ray"] = 1
+	_check(LecternTree.can_buy("meteor", ranks), "meteor unlocked once both fire_nova and fire_ray owned")
+
+	# Ember Staff granted Fireball satisfies Flame Nova / Fire Ray prereq!
+	var staff_granted := LecternTree.weapon_grants("staff_fire")
+	_check(LecternTree.can_buy("fire_nova", {}, staff_granted), "Ember Staff Lv1 Fireball unlocks fire_nova prereq")
+	_check(LecternTree.can_buy("fire_ray", {}, staff_granted), "Ember Staff Lv1 Fireball unlocks fire_ray prereq")
+
+	# Extra Jump Lv5 -> Fly
+	var jump_ranks := {"extra_jump": 4}
+	_check(not LecternTree.can_buy("fly", jump_ranks), "fly locked at extra_jump Lv4")
+	var missing := LecternTree.missing_prereqs("fly", jump_ranks)
+	_check(missing.size() == 1 and missing[0].contains("Lv5"), "fly missing prereq mentions Lv5")
+	jump_ranks["extra_jump"] = 5
+	_check(LecternTree.can_buy("fly", jump_ranks), "fly unlocked at extra_jump Lv5")
+
+	# Gold cost scaling
+	var c0 := LecternTree.gold_cost("fireball", 0)
+	var c1 := LecternTree.gold_cost("fireball", 1)
+	var c2 := LecternTree.gold_cost("fireball", 2)
+	_check(c0 > 0 and c1 > c0 and c2 > c1, "lectern gold cost scales upward (%d < %d < %d)" % [c0, c1, c2])
+
+
+func _check_weapon_implicits_and_poe_stats() -> void:
+	var fire_imp := LecternTree.weapon_implicit("staff_fire")
+	_check(is_equal_approx(float(fire_imp.stats.fire_damage_mult), 0.10), "staff_fire grants +10% fire dmg")
+	_check(int(fire_imp.grants.fireball) == 1, "staff_fire grants Lv1 fireball")
+	_check(LecternTree.weapon_default_rmb("staff_fire") == "fireball", "staff_fire default RMB is fireball")
+
+	var bone_imp := LecternTree.weapon_implicit("staff_bone")
+	_check(is_equal_approx(float(bone_imp.stats.spell_damage_mult), 0.10), "staff_bone grants +10% spell dmg")
+
+	# Held weapon -> natural initial Lectern skill tree branch & default node
+	_check(LecternTree.branch_for_weapon("staff_fire") == "pyromancy", "staff_fire opens Pyromancy")
+	_check(LecternTree.branch_for_weapon("staff_bone") == "necromancy", "staff_bone opens Necromancy")
+	for wid in ["bow_twig", "bow_short", "bow_recurve", "bow_long", "xbow_heavy", "xbow_auto",
+			"dagger_ironwood", "dagger_iron", "dagger_throwing"]:
+		_check(LecternTree.branch_for_weapon(wid) == "marksman", "%s opens Marksman" % wid)
+	for wid in ["sword_makeshift", "sword_short", "sword_arming", "sword_great",
+			"hatchet_makeshift", "throwing_axe", "javelin_iron"]:
+		_check(LecternTree.branch_for_weapon(wid) == "martial", "%s opens Martial" % wid)
+	for wid in ["staff_fire", "staff_bone", "bow_twig", "dagger_ironwood", "sword_makeshift", "hatchet_makeshift", ""]:
+		var b := LecternTree.branch_for_weapon(wid)
+		var dn := LecternTree.default_node_for_weapon(wid)
+		_check(LecternTree.NODES.has(dn) and str(LecternTree.NODES[dn].branch) == b,
+			"default node %s for %s belongs to branch %s" % [dn, wid, b])
+	_check(int(bone_imp.grants.bone_spear) == 1, "staff_bone grants Lv1 bone_spear")
+	_check(int(bone_imp.grants.get("raise_dead", 0)) == 1, "staff_bone grants Lv1 raise_dead so Necromancers start with skeletons")
+	_check(LecternTree.weapon_default_rmb("staff_bone") == "bone_spear", "staff_bone default RMB is bone_spear")
+	_check(LecternTree.weapon_default_f("staff_bone") == "raise_dead", "staff_bone default F is raise_dead")
+	# Architectural invariant: AbilityRules and LecternTree must ALWAYS agree on every staff's default spell!
+	for staff_id: String in AbilityRules.STAFF_ITEMS:
+		_check(LecternTree.weapon_default_rmb(staff_id) == AbilityRules.default_starter_for_item(staff_id, AbilityRules.TYPE_STAFF),
+			"single source of truth: LecternTree and AbilityRules agree on %s starter (%s)" % [
+				staff_id, LecternTree.weapon_default_rmb(staff_id)])
+
+	# PoE local vs global separation
+	var sword := {
+		"slot": GearStats.WEAPON_SLOT,
+		"item_id": "sword_short",
+		"level": 3,
+		"name": "Tempered Shortsword",
+		"stats": {
+			"local_phys_flat": 7.0,
+			"local_phys_pct": 0.25,
+			"local_attack_speed": 0.10,
+			"local_crit_chance": 0.08,
+			"fire_damage_mult": 0.15,
+			"luck": 2.0,
+		},
+		"grants": {"fireball": 1},
+		"skill_bonus": {"fireball": 2},
+	}
+	var worn := {"main": sword}
+	var globals := GearStats.total(worn)
+	var locals := GearStats.local_stats(sword)
+	_check(not globals.has("local_phys_flat") and not globals.has("local_phys_pct"), "local weapon mods excluded from global total")
+	_check(is_equal_approx(float(globals.get("fire_damage_mult", 0.0)), 0.15), "global fire dmg kept in total")
+	_check(is_equal_approx(float(globals.get("luck", 0.0)), 2.0), "luck moved to gear total")
+	_check(is_equal_approx(float(locals.get("local_phys_flat", 0.0)), 7.0), "local_phys_flat extracted")
+	_check(is_equal_approx(float(locals.get("local_phys_pct", 0.0)), 0.25), "local_phys_pct extracted")
+	var eff := LecternTree.effective_skill_rank("fireball", {}, GearStats.granted_skills(worn), GearStats.skill_bonuses(worn))
+	_check(eff == 3, "Grants Lv1 + +2 to Fireball = Lv3 (got %d)" % eff)
+	# +1 to Soul Harvest on ANY item grants & unlocks Soul Harvest even without prerequisites or Lectern ranks!
+	var sh_ring := {"slot": "ring", "item_id": "ring_blood", "name": "Harvest Band", "stats": {}, "skill_bonus": {"soul_harvest": 1}}
+	var sh_bonuses := GearStats.skill_bonuses({"ring": sh_ring})
+	_check(LecternTree.is_skill_unlocked("soul_harvest", {}, {}, sh_bonuses)
+		and LecternTree.effective_skill_rank("soul_harvest", {}, {}, sh_bonuses) == 1,
+		"+1 to Soul Harvest on an item unlocks and grants Lv1 Soul Harvest without prerequisites")
+	# +1 to all skills alone does NOT unlock every unowned spell, only specific +N skill bonuses do.
+	_check(not LecternTree.is_skill_unlocked("meteor", {}, {}, {"all_skills": 1})
+		and LecternTree.effective_skill_rank("meteor", {}, {}, {"all_skills": 1}) == 0,
+		"+1 to all skills alone does not unlock unowned spells")
+	_check(LecternTree.effective_skill_rank("soul_harvest", {}, {}, {"soul_harvest": 1, "all_skills": 2}) == 3,
+		"+1 to Soul Harvest + +2 to all skills = Lv3 Soul Harvest")
+
+	var text := "\n".join(GearStats.lines(sword.stats, sword))
+	_check(text.contains("(local)"), "GearStats.lines labels local modifiers")
+	_check(text.contains("Grants Lv1 Fireball"), "GearStats.lines displays granted skills")
+	_check(text.contains("+2 to Fireball"), "GearStats.lines displays +N to skill")
+	_check(GearStats.sell_price(sword) >= 30, "sell_price produces meaningful gold value")
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var rolled_staff := ArmorLoot.roll_weapon(rng, 2, 1, "staff_fire", 1)
+	_check(rolled_staff.slot == GearStats.WEAPON_SLOT, "roll_weapon uses main slot")
+	_check(int(rolled_staff.grants.get("fireball", 0)) == 1, "rolled staff_fire preserves Fireball grant")
+	_check(float(rolled_staff.stats.get("fire_damage_mult", 0.0)) >= 0.10, "rolled staff_fire preserves +10% fire dmg")
+
+	# Melee class implicits: axes grant Lv1 Throw + 10% throw proc; swords/daggers/blunt/greatsword carry class bonuses.
+	for axe_id: String in ["hatchet_makeshift", "axe_makeshift", "throwing_axe"]:
+		var axe_imp := LecternTree.weapon_implicit(axe_id)
+		_check(is_equal_approx(float(axe_imp.stats.get("axe_throw_chance", 0.0)), 0.10),
+			"%s implicit has 10%% axe throw proc chance" % axe_id)
+		_check(int(axe_imp.grants.get("throw", 0)) == 1 and LecternTree.weapon_default_f(axe_id) == "throw",
+			"%s implicitly grants Lv1 Throw and defaults F to throw" % axe_id)
+		var rolled_axe := ArmorLoot.roll_weapon(rng, 2, 1, axe_id, 1)
+		var axe_lines := "\n".join(GearStats.lines(rolled_axe.stats, rolled_axe))
+		_check("Grants Lv1 Throw" in axe_lines and "+10% chance on hit to throw axe" in axe_lines,
+			"rolled %s card displays Throw grant and 10%% throw proc (%s)" % [axe_id, axe_lines])
+	_check(float(LecternTree.weapon_implicit("sword_short").stats.get("crit_chance", 0.0)) > 0.0,
+		"1H swords carry native crit/melee implicit")
+	_check(float(LecternTree.weapon_implicit("dagger_ironwood").stats.get("local_crit_chance", 0.0)) > 0.0,
+		"daggers carry native local crit implicit")
+	_check(float(LecternTree.weapon_implicit("sword_great").stats.get("melee_reach", 0.0)) > 0.0,
+		"greatsword carries native reach implicit")
+	_check(float(LecternTree.weapon_implicit("club_makeshift").stats.get("knockback_mult", 0.0)) > 0.0,
+		"clubs carry native knockback implicit")
+
+
+func _check_hotkeys_and_staff_rmb() -> void:
+	var body := WarbandBody.new()
+	root.add_child(body)
+	body.rig.set_weapon("sword")
+	body.rig.set_staff(0, true)
+	body.rig.held_main_id = "staff_fire"
+	_check(body.skill_for_slot("rmb") == "fireball", "staff_fire falls back to fireball on RMB")
+	body.bind_skill_slot("1", "meteor")
+	body.bind_skill_slot("2", "fire_nova")
+	body.bind_skill_slot("3", "fire_ray")
+	body.bind_skill_slot("4", "fly")
+	_check(body.skill_for_slot("1") == "meteor", "slot 1 bound to meteor")
+	_check(body.skill_for_slot("2") == "fire_nova", "slot 2 bound to fire_nova")
+	_check(body.skill_for_slot("3") == "fire_ray", "slot 3 bound to fire_ray")
+	_check(body.skill_for_slot("4") == "fly", "slot 4 bound to fly")
+	body.queue_free()
+
+
+func _check_run_player_integration() -> void:
+	var rp := RunPlayer.new()
+	rp.engine = ProcEngine.new(99, 1)
+	rp.set_weapon("staff_fire")
+	rp.ensure_weapon_piece()
+	rp.engine.set_worn(rp.worn_all())
+	rp.apply_stats()
+	_check(is_equal_approx(rp.engine.stat("fire_damage_mult"), 0.10), "plain starter staff_fire adds +10% fire dmg")
+	_check(rp.effective_skill_level("fireball") == 1, "plain starter staff_fire grants Lv1 fireball")
+	_check(rp.is_skill_unlocked("fireball"), "fireball unlocked by starter staff_fire")
+
+	var buy1 := rp.buy_lectern_node("fire_nova", 200)
+	_check(bool(buy1.ok), "can buy fire_nova using starter Ember Staff fireball prereq")
+	var buy_meteor_fail := rp.buy_lectern_node("meteor", 500)
+	_check(not bool(buy_meteor_fail.ok), "cannot buy meteor without fire_ray")
+	var buy2 := rp.buy_lectern_node("fire_ray", 200)
+	_check(bool(buy2.ok), "can buy fire_ray")
+	var buy_meteor_ok := rp.buy_lectern_node("meteor", 500)
+	_check(bool(buy_meteor_ok.ok), "can buy meteor once both prereqs met")
+
+	# Local weapon stats flow into fire_plan & melee_swing
+	rp.weapon_piece = {
+		"slot": GearStats.WEAPON_SLOT,
+		"item_id": "sword_short",
+		"stats": {"local_phys_flat": 10.0, "local_phys_pct": 0.50, "local_attack_speed": 0.20, "local_crit_chance": 0.10},
+	}
+	rp.weapon_id = "sword_short"
+	rp.apply_stats()
+	_check(is_equal_approx(rp.local_phys_flat(), 10.0), "run_player local_phys_flat")
+	_check(is_equal_approx(rp.local_phys_pct(), 0.50), "run_player local_phys_pct")
+	var swing := rp.melee_swing(Vector3.FORWARD, "right", true)
+	_check(is_equal_approx(float(swing.damage_add), 10.0), "melee_swing carries local_phys_flat")
+	_check(float(swing.damage_scale) >= 1.49, "melee_swing scales by local_phys_pct")
+	var shot := rp.fire_plan(Vector3.ZERO, Vector3.FORWARD, true)
+	_check(is_equal_approx(float(shot.damage_add), 10.0), "fire_plan carries local_phys_flat")
+	_check(float(shot.damage_scale) >= 1.49, "fire_plan scales by local_phys_pct")
+
+	# Minion modifier pool (GearStats, ModCatalog, ProcEngine, LecternTree, ArmorLoot)
+	var minion_lines := "\n".join(GearStats.lines({
+		"minion_damage_mult": 0.25, "minion_duration_mult": 0.30, "minion_life_mult": 0.40}))
+	_check("Minions deal +25% more damage" in minion_lines
+		and "Minions last +30% longer" in minion_lines
+		and "Minions have +40% more life" in minion_lines,
+		"GearStats formats all three minion modifiers cleanly")
+	var mrng := RandomNumberGenerator.new()
+	mrng.seed = 9091
+	var saw_dmg := false
+	var saw_dur := false
+	var saw_life := false
+	for _k in 60:
+		var bone := ArmorLoot.roll_weapon(mrng, 4, 2, "staff_bone", 2)
+		if bone.stats.has("minion_damage_mult"): saw_dmg = true
+		if bone.stats.has("minion_duration_mult"): saw_dur = true
+		if bone.stats.has("minion_life_mult"): saw_life = true
+	_check(saw_dmg and saw_dur and saw_life,
+		"staff_bone rolls minion_damage_mult, minion_duration_mult, and minion_life_mult from the gear pool")
+	rp.weapon_id = "staff_bone"
+	rp.weapon_piece = {
+		"slot": GearStats.WEAPON_SLOT, "item_id": "staff_bone",
+		"stats": {"minion_damage_mult": 0.30, "minion_duration_mult": 0.25, "minion_life_mult": 0.40},
+	}
+	rp.lectern_ranks["necro_lord_banner"] = 1
+	rp.engine.set_lectern(LecternTree.stat_totals(rp.lectern_ranks))
+	rp.engine.set_worn(rp.worn_all())
+	rp.apply_stats()
+	_check(is_equal_approx(rp.engine.stat("minion_damage_mult"), 0.50)
+		and is_equal_approx(rp.engine.stat("minion_duration_mult"), 0.40)
+		and is_equal_approx(rp.engine.stat("minion_life_mult"), 0.65),
+		"ProcEngine sums minion damage, duration, and life modifiers across gear and Lectern passives")
+	rp.free()

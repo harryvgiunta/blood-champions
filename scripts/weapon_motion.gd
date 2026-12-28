@@ -52,17 +52,17 @@ const BONE := [
 	Vector4(5, -5, 2, -8), Vector4(2, 2, 1, 4),
 	Vector4(-6, -4, 0, -6), Vector4(1, 3, -2, -3), Vector4(-0.08, -0.07, 8, 0.14)]
 
-const SWORDS := [SHORT, ARMING, GREAT, CLUB, BRANCH, AXE, JAVELIN]
+const SWORDS := [SHORT, ARMING, GREAT, CLUB, BRANCH, AXE, JAVELIN, SHORT]
 const DAGGERS := [IRON, SHIV, KNIFE]
 const STAVES := [EMBER, BONE]
 const RHYTHM := 4
 
 static func sword(index: int, item: String, makeshift: bool) -> Array:
-	if index == 0 and (makeshift or item == "sword_makeshift"): return CLEAVER
+	if index == 7 or (index == 0 and (makeshift or item == "sword_makeshift")): return SHORT
 	if index == 5:
 		if item == "hatchet_makeshift": return HATCHET
 		if item == "throwing_axe": return THROWING_AXE
-	return SWORDS[index]
+	return SWORDS[clampi(index, 0, SWORDS.size() - 1)]
 
 # Signed local time: [-1,0] before contact, [0,1] after it. No dependence
 # on delta, previous frames or local attack rate. Zero throughout contact.

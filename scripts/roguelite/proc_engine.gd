@@ -93,7 +93,7 @@ const TAGGED_COUNTS := {"ability_cleave": 3, "projectile_bounce": 3,
 
 ## Discrete effects have a physical budget, not a lower item rank cap. Their
 ## companion bonuses keep growing. Clamp each source before adding opposites.
-const COUNT_LIMITS := {"air_jumps": 5, "split_shots": 3, "chest_offers": 2, "keep_offer": 2}
+const COUNT_LIMITS := {"air_jumps": 7, "split_shots": 3, "chest_offers": 2, "keep_offer": 2}
 
 ## Stats that describe a shape rather than an amount. Two copies of a row must
 ## not double a radius, a duration or a cap.
@@ -135,6 +135,8 @@ var peer_id := 1
 var stacks: Dictionary = {}
 ## Equipment contributes numbers, never stacks, training offers or proc flags.
 var gear_stats: Dictionary = {}
+## Lectern passive ranks contribute global PoE/D2 stats through the same pipeline.
+var lectern_stats: Dictionary = {}
 var rng := RandomNumberGenerator.new()
 var events := 0
 ## Seconds since the run began, advanced by `advance`. The engine has no node, so
@@ -220,6 +222,13 @@ func set_worn(worn: Dictionary) -> void:
 	_dirty = true
 
 
+func set_lectern(stats_in: Dictionary) -> void:
+	if lectern_stats == stats_in:
+		return
+	lectern_stats = stats_in.duplicate()
+	_dirty = true
+
+
 func stacks_of(mod_id: String) -> int:
 	return int(stacks.get(mod_id, 0))
 
@@ -299,6 +308,7 @@ func stats() -> Dictionary:
 		"damage_on_kill": 0.0, "attack_on_kill": 0.0, "attack_per_island": 0.0,
 		"windup_per_shot": 0.0, "windup_cap": 15.0, "streak_per_hit": 0.0,
 		"streak_cap": 12.0, "pierce_growth": 0.0,
+		"minion_damage_mult": 0.0, "minion_duration_mult": 0.0, "minion_life_mult": 0.0,
 	}
 	# Chance stacks are counted first, then curved once. Ten copies of two
 	# different chance mods still land on the same cap for their own key.
@@ -335,20 +345,28 @@ func stats() -> Dictionary:
 				if name == "damage_mult" and value < 0.0:
 					out["damage_penalty"] = float(out.get("damage_penalty", 0.0)) + value * count
 				out[name] = float(out.get(name, 0.0)) + value * float(count)
-	for key in gear_stats:
-		out[key] = float(out.get(key, 0.0)) + float(gear_stats[key])
-	# Only independent effects need the compact here. Broadhead is part of
-	# the shot's base, so the shot multiplier already covers those points.
-	if float(out.compact_damage_factor) != 1.0:
-		for key in ["aura_damage", "slide_damage", "explode_on_kill", "shock_on_hurt"]:
-			out[key] = float(out.get(key, 0.0)) * float(out.compact_damage_factor)
-	out["total_stacks"] = total
 	for key in chance_stacks:
 		var curve: Dictionary = HYPERBOLIC[key]
 		var n := float(chance_stacks[key])
 		var cap := float(curve.cap)
 		var half := maxf(float(curve.half), 0.001)
 		out[key] = cap * n / (n + half)
+	for key in gear_stats:
+		out[key] = float(out.get(key, 0.0)) + float(gear_stats[key])
+	for key in lectern_stats:
+		out[key] = float(out.get(key, 0.0)) + float(lectern_stats[key])
+	out["spell_cast_mult"] = float(out.get("spell_cast_mult", 0.0)) + float(out.get("cast_speed_mult", 0.0))
+	out["throw_cooldown_reduction"] = float(out.get("throw_cooldown_reduction", 0.0)) - float(out.get("skill_cd_mult", 0.0))
+	out["air_jumps"] = minf(float(out.get("air_jumps", 0.0)), 7.0)
+	out["split_shots"] = minf(float(out.get("split_shots", 0.0)), 5.0)
+	out["dodge_chance"] = clampf(float(out.get("dodge_chance", 0.0)), 0.0, 0.65)
+	out["chest_chance"] = clampf(float(out.get("chest_chance", 0.0)), 0.0, 1.0)
+	# Only independent effects need the compact here. Broadhead is part of
+	# the shot's base, so the shot multiplier already covers those points.
+	if float(out.compact_damage_factor) != 1.0:
+		for key in ["aura_damage", "slide_damage", "explode_on_kill", "shock_on_hurt"]:
+			out[key] = float(out.get(key, 0.0)) * float(out.compact_damage_factor)
+	out["total_stacks"] = total
 	out["crit_chance"] = clampf(float(out["crit_chance"]), 0.0, CRIT_CAP)
 	# Slow Cut hands a slice of its own damage to the clock instead of the blade.
 	# The share is what that row contributes to the hand's multiplier, so the
@@ -408,6 +426,16 @@ static func soft_bonus(points: float, cap: float) -> float:
 	return cap * points / (cap + points) if points > 0.0 else 0.0
 
 
+## Linear up to `knee`, then smoothly bends toward `knee + extra_cap`.
+## Keeps early/single-mod bonuses 100% readable & exact while preventing
+## late-run multiplicative damage explosions into thousands per hit.
+static func diminish(points: float, knee: float, extra_cap: float) -> float:
+	if points <= knee:
+		return points
+	var over := points - knee
+	return knee + extra_cap * over / (extra_cap + over)
+
+
 func _family_stats(family: String) -> Dictionary:
 	var out := {}
 	var costs := {}
@@ -462,31 +490,32 @@ func element_power(element: String, marks: int) -> float:
 	if per_kind > 0.0 and marks != 0:
 		for kind: String in Elements.ORDER:
 			if Elements.count(marks, kind) > 0: bonus += per_kind
-	return 1.0 + bonus
+	return 1.0 + diminish(bonus, 0.45, 0.45)
 
 
 # --- the numbers the controllers read -------------------------------------
 
 ## Weapon damage as a multiplier over the profile's own base. Heavy Caliber,
-## Glass Cannon, Cursed Arsenal and any future `damage_mult` stack additively.
+## Glass Cannon, Cursed Arsenal and any future `damage_mult` stack additively
+## and bend smoothly above the knee so late-run damage stays tightly scaled.
 func damage_multiplier() -> float:
-	return maxf(0.0, 1.0 + stat("damage_mult")) * stat("compact_damage_factor")
+	return maxf(0.0, 1.0 + diminish(stat("damage_mult"), 0.65, 1.25)) * stat("compact_damage_factor")
 
 
 ## The hand's own multiplier, which the bow never reads: Sharp Claws and Iron
 ## Claws buy the hatchet, not the shot.
 func melee_damage_multiplier() -> float:
-	return maxf(0.0, 1.0 + stat("damage_mult") + stat("melee_damage_mult")) * stat("compact_damage_factor")
+	return maxf(0.0, 1.0 + diminish(stat("damage_mult") + stat("melee_damage_mult"), 0.65, 1.35)) * stat("compact_damage_factor")
 
 
 func attack_scale() -> float:
-	return maxf(MIN_ATTACK_SCALE, (1.0 + stat("attack_mult")) * stat("compact_rate_factor"))
+	return maxf(MIN_ATTACK_SCALE, (1.0 + diminish(stat("attack_mult"), 0.45, 0.65)) * stat("compact_rate_factor"))
 
 
 ## The rate a body's *hand* swings at: the global rate plus the hand's own, so
 ## Blender never speeds the bow up.
 func melee_attack_scale() -> float:
-	return maxf(MIN_ATTACK_SCALE, (1.0 + stat("attack_mult") + stat("melee_attack_mult"))
+	return maxf(MIN_ATTACK_SCALE, (1.0 + diminish(stat("attack_mult") + stat("melee_attack_mult"), 0.45, 0.65))
 		* stat("compact_rate_factor"))
 
 
@@ -516,7 +545,7 @@ func damage_taken_multiplier() -> float:
 
 
 func crit_multiplier() -> float:
-	return maxf(1.0, CRIT_MULTIPLIER + stat("crit_mult_flat"))
+	return maxf(1.0, CRIT_MULTIPLIER + diminish(stat("crit_mult_flat"), 1.10, 0.30))
 
 
 func crit_roll(bonus: float = 0.0) -> bool:
@@ -616,15 +645,17 @@ func note_miss() -> void:
 ## plan: how many projectiles, how far off-axis, how big, how fast, and what each
 ## one carries.
 func on_weapon_fire(profile: Dictionary, origin: Vector3, direction: Vector3,
-		arrow_power: float = 0.0, damage_only := false) -> Dictionary:
+		arrow_power: float = 0.0, damage_only := false, crit_bonus: float = 0.0) -> Dictionary:
 	_shot_times.append(clock)
 	while _shot_times.size() > maxi(1, int(round(stat("windup_cap")))):
 		_shot_times.pop_front()
-	var rolled := roll_crit()
+	var rolled := roll_crit(crit_bonus)
 	var crit := bool(rolled.crit)
+	var raw_scale := stat("damage_mult") + arrow_power \
+		+ (windup_multiplier() - 1.0) + (streak_multiplier() - 1.0)
 	var plan := {
-		"damage_scale": maxf(0.0, 1.0 + stat("damage_mult") + arrow_power)
-			* windup_multiplier() * streak_multiplier() * stat("compact_damage_factor"),
+		"damage_scale": maxf(0.0, 1.0 + diminish(raw_scale, 0.65, 1.25))
+			* stat("compact_damage_factor"),
 		"damage_add": stat("flat_damage"),
 		"crit": crit,
 		"crit_mult": float(rolled.mult),
@@ -653,8 +684,8 @@ func on_weapon_fire(profile: Dictionary, origin: Vector3, direction: Vector3,
 
 ## A committed cut. Answers the melee-swing effects (the crescent) and the crit
 ## the blow carries, and lets the caller scale the swing's damage.
-func on_melee_swing(profile: Dictionary, forward: Vector3, damage_only := false) -> Dictionary:
-	var rolled := roll_crit()
+func on_melee_swing(profile: Dictionary, forward: Vector3, damage_only := false, crit_bonus: float = 0.0) -> Dictionary:
+	var rolled := roll_crit(crit_bonus)
 	var crit := bool(rolled.crit)
 	var share := stat("melee_delay_share")
 	var plan := {

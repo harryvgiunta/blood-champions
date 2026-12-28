@@ -164,20 +164,21 @@
       ]
     },
     "sword_makeshift": {
-      "vertices": 2886,
-      "triangles": 3544,
+      "vertices": 2734,
+      "triangles": 3386,
       "materials": [
-        "Organic"
+        "Organic",
+        "Metal"
       ],
       "min": [
-        -0.066,
-        -0.037998,
-        -0.5128
+        -0.10607,
+        -0.030595,
+        -0.765
       ],
       "max": [
-        0.101,
-        0.037981,
-        0.175
+        0.10607,
+        0.030587,
+        0.162
       ]
     },
     "axe_makeshift": {
@@ -537,6 +538,40 @@
         0.010656
       ]
     },
+    "bow_twig": {
+      "vertices": 957,
+      "triangles": 1204,
+      "materials": [
+        "Organic"
+      ],
+      "min": [
+        -0.0303,
+        -0.136,
+        -0.030298
+      ],
+      "max": [
+        0.042045,
+        0.136,
+        0.030299
+      ]
+    },
+    "bow_twig_tip": {
+      "vertices": 366,
+      "triangles": 224,
+      "materials": [
+        "Organic"
+      ],
+      "min": [
+        -0.01284,
+        -0.038,
+        -0.012518
+      ],
+      "max": [
+        0.01284,
+        0.021,
+        0.012518
+      ]
+    },
     "xbow_heavy_winch": {
       "vertices": 2108,
       "triangles": 2130,
@@ -694,6 +729,23 @@
         0.016
       ]
     },
+    "bow_twig_limb": {
+      "vertices": 84,
+      "triangles": 52,
+      "materials": [
+        "Organic"
+      ],
+      "min": [
+        -0.011,
+        -0.54,
+        -0.015
+      ],
+      "max": [
+        0.011,
+        0.54,
+        0.015
+      ]
+    },
     "string": {
       "vertices": 238,
       "triangles": 196,
@@ -716,6 +768,6 @@
     "armory_albedo.png": "3e8918b0d74c83fe5868042459361b54183a8df44ab9b8d46ff7fd6b413624bd",
     "armory_orm.png": "178ae43a10cfa82ca3e64c84ed025608b5ebc07de41e3c4453462112f60ad1f5",
     "armory_normal.png": "34024097b616117099bdcd1242aa6ab7eead965d37cc91213dd613177388ffde",
-    "armory.glb": "23fd3d6b01572479ff5b8c27ab206aadfc9ab682fe59dbe517d80c2ff252ba13"
+    "armory.glb": "6d7a70b5d18a20eae7a621fbd4cc8046fa49ad468115733b2c4ed3d125fff2eb"
   }
 }

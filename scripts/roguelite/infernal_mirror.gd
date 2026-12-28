@@ -13,6 +13,7 @@ const GrimoireSpell = preload("res://scripts/grimoire_spell.gd")
 const OcularAttack = preload("res://scripts/ocular_attack.gd")
 const Ember = preload("res://scripts/sanctuary_ember.gd")
 const Magma = preload("res://scripts/roguelite/magma_mark.gd")
+const LichSpells = preload("res://scripts/warband/lich_spells.gd")
 const ORDER := {"begin": 1, "release": 2, "land": 3, "contact": 3, "echo": 3, "end": 4, "cancel": 5}
 # Leave room for a patch or a missile from an earlier cast to finish after a
 # new windup. Retain terminal stamps, not just live nodes: a replay of an
@@ -80,7 +81,9 @@ func receive(parent: Node3D, event: Dictionary, age_seconds: float = 0.0) -> voi
 	var ocular := spell.begins_with("ocular_")
 	var ember := spell == Ember.ID
 	var magma := spell == Magma.WAKE or spell == Magma.POOL
+	var lich := spell.begins_with("lich_")
 	if ocular and not OcularAttack.IDS.has(spell.trim_prefix("ocular_")): return
+	if lich and not LichSpells.IDS.has(spell): return
 	if book and not GrimoireSpell.IDS.has(spell): return
 	var row: Dictionary = event.get("row", {}) if book else Fire.SPELLS.get(spell, {})
 	var sonar := spell == "flying_soundwave"
@@ -88,7 +91,7 @@ func receive(parent: Node3D, event: Dictionary, age_seconds: float = 0.0) -> voi
 		return
 	if cue == "contact" and not book and not ocular and not ember: return
 	var at: Vector3 = event.get("at", Vector3.INF)
-	if rank <= 3 and ((row.is_empty() and not sonar and not ocular and not ember and not magma) or not at.is_finite()):
+	if rank <= 3 and ((row.is_empty() and not sonar and not ocular and not ember and not magma and not lich) or not at.is_finite()):
 		return
 	if not _mobs.has(mob):
 		_mobs[mob] = {"latest": 0, "casts": {}}
@@ -163,6 +166,9 @@ func receive(parent: Node3D, event: Dictionary, age_seconds: float = 0.0) -> voi
 	var age := maxf(age_seconds, 0.0)
 	if magma:
 		slot["node"] = Magma.draw(parent, event, age)
+		return
+	if lich:
+		slot["node"] = LichSpells.mirror(parent, event, age)
 		return
 	if book:
 		var node = GrimoireSpell.mirror(parent, event, age)

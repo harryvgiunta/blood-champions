@@ -21,7 +21,9 @@ const Skills = preload("res://scripts/skills/skill_rules.gd")
 const Combat = preload("res://scripts/combat.gd")
 const SkillIcons = preload("res://scripts/skills/skill_icons.gd")
 const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
+const GearCompare = preload("res://scripts/ui/gear_compare.gd")
 const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
+const LecternTree = preload("res://scripts/roguelite/lectern_tree.gd")
 const DROP_HINT := "Right-click an owned item to drop it. Hold X near the drop to sell."
 const VERBS := {"equip":"Equip", "equip_off":"Off Hand", "unequip":"Unequip", "drop":"Drop", "take":"Take", "take_all":"Take all"}
 
@@ -120,13 +122,20 @@ func refresh() -> void:
 	var run = _director.run_of_player(selected_player) if is_instance_valid(_director) else null
 	var armor: Dictionary = run.armor if is_instance_valid(run) else {}
 	var spares: Dictionary = run.packed_armor if is_instance_valid(run) else {}
+	var weapon_piece: Dictionary = run.weapon_piece if is_instance_valid(run) else {}
+	var off_weapon_piece: Dictionary = run.off_weapon_piece if is_instance_valid(run) else {}
 	if is_instance_valid(run):
 		gear.main = run.weapon_id if State.ITEMS.has(run.weapon_id) else ""
-		if not Rules.off_allowed(State.ITEMS.get(gear.main, {}), State.ITEMS.get(gear.off, {})): gear.off = ""
+		if run.can_dual_wield() and not run.off_weapon_id.is_empty() and State.ITEMS.has(run.off_weapon_id) \
+				and RunPlayer.is_one_hand_melee_id(gear.main) and RunPlayer.is_one_hand_melee_id(run.off_weapon_id):
+			gear.off = run.off_weapon_id
+		elif not Rules.off_allowed(State.ITEMS.get(gear.main, {}), State.ITEMS.get(gear.off, {})):
+			gear.off = ""
 	for slot: String in armor: gear[slot] = armor[slot].item_id
 	var name_of_owner := str(_warband.roster.name_of(selected_player))
 	var in_town: bool = _warband.is_in_town(selected_player)
-	var key := [selected_player, name_of_owner, in_town, gear, pack, armor, spares, _warband.worn_copies]
+	var extra_skills: Dictionary = body.extra_skills.duplicate() if (is_instance_valid(body) and body.get("extra_skills") is Dictionary) else {}
+	var key := [selected_player, name_of_owner, in_town, gear, pack, armor, spares, weapon_piece, off_weapon_piece, extra_skills, _warband.worn_copies]
 	var skill_id: String = body.skill_id if is_instance_valid(body) else _warband.skill_for(selected_player)
 	var skill_f_id: String = body.skill_f_id if is_instance_valid(body) else _warband.skill_for(selected_player, true)
 	var skill_level := Skills.level(body)
@@ -141,6 +150,7 @@ func refresh() -> void:
 	if is_instance_valid(run):
 		key.append(run.ability_levels)
 		key.append(run.ability_tiers)
+		key.append(run.lectern_ranks)
 		key.append(_director.level)
 		key.append(run.engine.stacks)
 	if key == _snapshot: return
@@ -148,9 +158,21 @@ func refresh() -> void:
 	title_label.text = "Inventory"
 	_identity.text = "%s  ·  %s" % [name_of_owner, "Town" if in_town else "Field"]
 	var groups := {"damage":[], "ability":[], "upgrade":[], "worn":[], "pack":[]}
-	# Selection follows the binding, even when both slots hold the same skill.
-	groups.ability.append(_skill_entry("F", skill_id, skill_level, interval, price))
-	groups.ability.append(_skill_entry("G", skill_f_id, skill_level, interval_f, price))
+	var rmb_sk := str(extra_skills.get("rmb", ""))
+	if not rmb_sk.is_empty():
+		var rmb_lv := int(run.effective_skill_level(rmb_sk)) if is_instance_valid(run) else skill_level
+		groups.ability.append(_skill_entry("RMB", rmb_sk, maxi(1, rmb_lv), Skills.cooldown(rmb_sk), price))
+	if not skill_id.is_empty():
+		var f_lv := int(run.effective_skill_level(skill_id)) if is_instance_valid(run) else skill_level
+		groups.ability.append(_skill_entry("F", skill_id, maxi(1, f_lv), interval, price))
+	if not skill_f_id.is_empty():
+		var g_lv := int(run.effective_skill_level(skill_f_id)) if is_instance_valid(run) else skill_level
+		groups.ability.append(_skill_entry("G", skill_f_id, maxi(1, g_lv), interval_f, price))
+	for extra_slot: String in ["1", "2", "3", "4"]:
+		var esk := str(extra_skills.get(extra_slot, ""))
+		if not esk.is_empty():
+			var elv := int(run.effective_skill_level(esk)) if is_instance_valid(run) else skill_level
+			groups.ability.append(_skill_entry(extra_slot, esk, maxi(1, elv), Skills.cooldown(esk), price))
 	for data: Dictionary in Passive.carried(body):
 		var source := str(data.source)
 		data.key = data.id
@@ -166,8 +188,17 @@ func refresh() -> void:
 	if is_instance_valid(run): slots.append_array(GearStats.JEWELRY.keys())
 	for slot in slots:
 		var item_id := str(gear.get(slot, ""))
-		var piece: Dictionary = armor.get(slot, {})
-		var source := "worn" if piece.is_empty() else "run_worn"
+		var piece: Dictionary = {}
+		if slot == GearStats.WEAPON_SLOT and is_instance_valid(run) \
+				and not weapon_piece.is_empty() and str(weapon_piece.get("item_id", "")) == item_id:
+			piece = weapon_piece
+		elif slot == "off" and is_instance_valid(run) \
+				and not off_weapon_piece.is_empty() and str(off_weapon_piece.get("item_id", "")) == item_id:
+			piece = off_weapon_piece
+		else:
+			piece = armor.get(slot, {})
+		var is_run_rolled := not piece.is_empty() and ((slot != GearStats.WEAPON_SLOT and slot != "off") or not str(piece.get("uid", "")).is_empty())
+		var source := "run_worn" if is_run_rolled else "worn"
 		var data := _gear_entry(item_id, piece, source, slot)
 		data.caption = Rules.slot_label(slot)
 		data.expected = str(piece.get("uid", item_id))
@@ -180,12 +211,12 @@ func refresh() -> void:
 	ids.sort()
 	for id: String in ids:
 		var data := _gear_entry(id, {}, "pack", id, int(pack[id]))
-		_offer_equip(data, gear, armor)
+		_offer_equip(data, gear, armor, weapon_piece, run)
 		groups.pack.append(data)
 	for uid: String in spares:
 		var piece: Dictionary = spares[uid]
 		var data := _gear_entry(str(piece.item_id), piece, "run_pack", uid)
-		_offer_equip(data, gear, armor)
+		_offer_equip(data, gear, armor, weapon_piece, run)
 		groups.pack.append(data)
 	var prefer := _prefer if not _prefer.is_empty() else "worn:main"
 	_prefer = ""
@@ -197,9 +228,9 @@ func _skill_entry(binding: String, id: String, level: int, interval: float, pric
 		"name":Skills.title(id), "icon":SkillIcons.icon(id), "badge":binding, "rarity":"legendary",
 		"kind":"[%s] Equipped skill" % binding, "level":level, "detail":Skills.description(id),
 		"stats":"Cooldown: %ss%s\n%s" % [String.num(interval, 2), price, Skills.growth(id)],
-		"restriction":"Choose skills at the Armory lectern. Both stay equipped across weapon changes."}
+		"restriction":"Unlock and bind skills with gold at any floor's Arcane Lectern."}
 
-func _offer_equip(data: Dictionary, gear: Dictionary, armor: Dictionary) -> void:
+func _offer_equip(data: Dictionary, gear: Dictionary, armor: Dictionary, weapon_piece: Dictionary = {}, run = null) -> void:
 	data.can_drop = true
 	var slot := str(data.slot)
 	if slot.is_empty(): return
@@ -208,20 +239,29 @@ func _offer_equip(data: Dictionary, gear: Dictionary, armor: Dictionary) -> void
 		if gear.off != data.id or _warband.is_armory_issue(selected_player, "off"):
 			data.expected_off = gear.off
 			if gear.off != "": data.stats = _line(data.stats, "Off Hand replaces: " + _item_name(gear.off))
+	elif data.source == "run_pack" and item.category == "1h" and is_instance_valid(run) and run.can_dual_wield() \
+			and Rules.off_allowed(State.ITEMS.get(gear.main, {}), item):
+		var cur_off_piece: Dictionary = run.off_weapon_piece
+		data.expected_off = str(cur_off_piece.get("uid", gear.off))
+		if not cur_off_piece.is_empty():
+			data.stats = _line(data.stats, "Off Hand replaces: " + GearStats.display_name(cur_off_piece))
+		elif gear.off != "":
+			data.stats = _line(data.stats, "Off Hand replaces: " + _item_name(gear.off))
+	var worn := str(gear.get(slot, ""))
+	var current: Dictionary = weapon_piece if slot == GearStats.WEAPON_SLOT and not weapon_piece.is_empty() else armor.get(slot, {})
+	data["compare"] = GearCompare.build(str(data.id), data.get("piece", {}), worn, current)
 	if slot == "off" and not Rules.off_allowed(State.ITEMS.get(gear.main, {}), item):
 		data.restriction = "Requires a free off hand."
 		return
-	var worn := str(gear.get(slot, ""))
-	if worn == data.id and data.source == "pack" and not armor.has(slot) and not _warband.is_armory_issue(selected_player, slot): return
+	if worn == data.id and data.source == "pack" and current.is_empty() and not _warband.is_armory_issue(selected_player, slot): return
 	data.can_equip = true
-	data.expected = str((armor.get(slot, {}) as Dictionary).get("uid", worn))
+	data.expected = str(current.get("uid", worn))
 	if worn.is_empty() or Rules.bare_garment(worn): return
 	data.replace = true
 	var label := "Main Hand replaces: " if data.has("expected_off") else "Replaces: "
-	var current: Dictionary = armor.get(slot, {})
-	data.stats = _line(data.stats, label + str(current.get("name", _item_name(worn))))
+	data.stats = _line(data.stats, label + (GearStats.display_name(current) if not current.is_empty() else _item_name(worn)))
 	if not current.is_empty():
-		data.stats = _line(data.stats, "  ·  ".join(GearStats.lines(current.stats)))
+		data.stats = _line(data.stats, "  ·  ".join(GearStats.lines(current.get("stats", {}), current)))
 
 func _gear_entry(id: String, piece: Dictionary, source: String, key: String, count: int = 1) -> Dictionary:
 	var slot := key if source in ["worn", "run_worn"] else ""
@@ -233,21 +273,32 @@ func _gear_entry(id: String, piece: Dictionary, source: String, key: String, cou
 	var words := str(item.get("summary", ""))
 	var extra := str(item.get("detail", ""))
 	if not extra.is_empty() and extra != words: words = _line(words, extra)
-	if item.get("category") in ["1h", "2h", "bow", "staff"]:
+	if not piece.is_empty() and not str(piece.get("flavor", "")).is_empty():
+		words = _line(words, "\"%s\"" % str(piece.flavor))
+	if item.get("category") == "bow":
+		words = _line(words, "Basic shots deal Physical damage. Bleed requires bleed upgrades or skills.")
+	elif item.get("category") in ["1h", "2h", "staff"]:
 		words = _line(words, Elements.summary(Elements.PHYSICAL) + " Skills use their own element.")
 	var facts := PackedStringArray()
 	for fact: Dictionary in ItemCard.detail_rows(id, item): facts.append("%s: %s" % [str(fact.label).capitalize(), fact.value])
 	if count > 1: facts.append("Quantity: %d" % count)
-	var name_of_piece := str(piece.get("name", _item_name(id)))
+	var name_of_piece := GearStats.display_name(piece) if not piece.is_empty() else _item_name(id)
+	var piece_rarity := ArmorLoot.rarity_of(piece) if not piece.is_empty() else ""
+	var display_rarity := piece_rarity if not piece_rarity.is_empty() and piece_rarity != "common" else "gear"
+	var up_lv := GearStats.upgrade_level(piece) if not piece.is_empty() else 0
+	var badge := str(count) if count > 1 else ("+%d" % up_lv if up_lv > 0 else (str(piece.get("level", "")) if not piece.is_empty() else ""))
 	var data := {"id":id, "name":name_of_piece, "source":source, "key":key, "token":source + ":" + key, "slot":slot,
-		"icon":Art.item_icon(id), "kind":ItemCard.type_line(id, item).capitalize(), "rarity":"gear", "count":count,
+		"icon":Art.item_icon(id), "kind":ItemCard.type_line(id, item).capitalize(), "rarity":display_rarity, "count":count,
 		"level":int(piece.get("level", 0)), "slot_caption":true, "piece":piece, "detail":words, "stats":"\n".join(facts),
-		"badge":str(count) if count > 1 else str(piece.get("level", ""))}
+		"badge":badge}
 	data.sale_tier = ArmorLoot.rarity_of(piece)
 	if not piece.is_empty():
-		data.status = "\n".join(GearStats.lines(piece.stats))
-		data.tint = Ink.accent("uncommon")
-		data.restriction = "Run gear. Lasts until this expedition ends."
+		var rolled_lines := GearStats.lines(piece.get("stats", {}), piece)
+		if not rolled_lines.is_empty():
+			data.status = "\n".join(rolled_lines)
+		data.tint = Ink.accent(display_rarity)
+		if source in ["run_worn", "run_pack"]:
+			data.restriction = "Run gear. Lasts until this expedition ends."
 	elif source in ["worn", "pack"] and not Rules.bare_garment(id): data.restriction = "Field gear. Not kept in town."
 	return data
 
@@ -308,7 +359,7 @@ func _perform(verb: String) -> void:
 	if not inventory_request.is_valid(): return
 	var data := _selected
 	if verb == "equip": _prefer = ("run_worn:" if data.source == "run_pack" else "worn:") + str(data.slot)
-	elif verb == "equip_off": _prefer = "worn:off"
+	elif verb == "equip_off": _prefer = "run_worn:off" if data.source == "run_pack" else "worn:off"
 	elif verb == "unequip": _prefer = "run_pack:" + str(data.expected) if data.source == "run_worn" else "pack:" + str(data.id)
 	var expected := str(data.expected_off) if verb == "equip_off" else str(data.get("expected", ""))
 	var result: Dictionary = inventory_request.call(verb, str(data.source), str(data.key), expected)
@@ -352,8 +403,14 @@ func refresh_corpse() -> void:
 	_snapshot = key.duplicate(true)
 	var counts := {}
 	for id: String in _corpse_ids: counts[id] = int(counts.get(id, 0)) + 1
+	var run = _director.run_of_player(selected_player) if is_instance_valid(_director) else null
 	var items: Array[Dictionary] = []
-	for id: String in counts: items.append(_gear_entry(id, {}, "corpse", id, int(counts[id])))
+	for id: String in counts:
+		var entry := _gear_entry(id, {}, "corpse", id, int(counts[id]))
+		var cmp := GearCompare.for_actor(id, {}, run, _warband, selected_player)
+		if not cmp.is_empty():
+			entry["compare"] = cmp
+		items.append(entry)
 	_shelves.display({"pack":items}, true)
 	_index_tiles()
 
@@ -383,7 +440,6 @@ func take_all() -> Dictionary:
 func set_status(message: String) -> void:
 	if _status != null:
 		_status.text = message
-		_status.visible = not message.is_empty()
 
 func status_text() -> String:
 	return _status.text if _status != null else ""
@@ -414,9 +470,17 @@ func _build() -> void:
 	header.add_child(title_label)
 	_identity = Label.new()
 	_identity.add_theme_color_override("font_color", Ink.SECONDARY)
-	_identity.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_identity.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_identity.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_identity.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	header.add_child(_identity)
+	_status = Label.new()
+	_status.add_theme_color_override("font_color", Ink.SELECT)
+	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_status.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_status.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_status.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	header.add_child(_status)
 	var close_button := Button.new()
 	close_button.text = "×"
 	close_button.accessibility_name = "Close inventory"
@@ -440,16 +504,12 @@ func _build() -> void:
 		_detail.actions.add_child(button)
 		button.pressed.connect(_perform.bind(verb))
 		action_buttons[verb] = button
-	_status = Label.new()
-	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status.add_theme_color_override("font_color", Ink.SECONDARY)
-	_status.hide()
-	_column.add_child(_status)
 	_hint = Label.new()
 	_hint.text = DROP_HINT
 	_hint.add_theme_font_size_override("font_size", 13)
 	_hint.add_theme_color_override("font_color", Ink.SECONDARY)
-	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_hint.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_hint.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_column.add_child(_hint)
 	_shelves.inspected.connect(_inspect)
 	_shelves.inspect_controls_requested.connect(_detail.focus_controls)

@@ -107,11 +107,6 @@ func quit_game() -> void:
 	_quitting = true
 	if is_instance_valid(_combat_warmup):
 		_combat_warmup.queue_free()
-	var scene := get_tree().current_scene
-	if scene != null and scene.scene_file_path == WORLD_SCENE:
-		var warband := get_node("/root/Warband")
-		if not warband.lent:
-			warband.save_state()
 	_end_warband_link("quit game")
 	await get_node("/root/Audio").finish_playback()
 	# An immediate Quit can interrupt the threaded world read. Leave the
@@ -131,66 +126,44 @@ func _process(delta: float) -> void:
 		_guest_over("The host at %s:%d never sent its warband." % [
 			str(warband_intent.get("address", "")), int(warband_intent.get("port", 0))])
 
-## A campaign from the title's list: the warband where its last checkpoint
-## stands, or Hearthstead when that campaign has nothing saved in it yet. The
-## folder is the title's to bind (`SaveSlots`); this only reads what it bound.
+## Start a fresh session in Hearthstead. Nothing persists across games.
 func enter_warband() -> void:
 	var warband := get_node_or_null("/root/Warband")
 	if warband == null:
 		return
-	_end_warband_link("a campaign of this machine's own")
-	active = true
-	if warband.load_state() and warband.roster.count() > 0:
-		world_start = "checkpoint" if warband.has_checkpoint() else "town"
-		goto(WORLD_SCENE)
-		return
-	warband.reset_state()
-	warband.save_state()
-	world_start = "town"
-	goto(WORLD_SCENE)
-
-## NEW CAMPAIGN: one naked body in Hearthstead's square, whatever the save says.
-## The campaign folder is the title's to make (`SaveSlots.new_slot` + `bind`), so
-## this writes a new campaign and never an old one.
-func start_campaign() -> void:
-	var warband := get_node_or_null("/root/Warband")
-	_end_warband_link("a new campaign")
+	_end_warband_link("a fresh session")
 	active = true
 	_fresh_campaign(warband)
 	goto(WORLD_SCENE)
 
-## Reset personal packs and the campaign purse together on a fresh start.
+## Start a fresh session in Hearthstead.
+func start_campaign() -> void:
+	var warband := get_node_or_null("/root/Warband")
+	_end_warband_link("a fresh session")
+	active = true
+	_fresh_campaign(warband)
+	goto(WORLD_SCENE)
+
+## Reset characters, supplies, purse, and session meta together on a fresh start.
 func _fresh_campaign(warband) -> void:
 	var state := get_node_or_null("/root/PlayerState")
 	if state != null:
-		state.reset(true)
+		state.reset(false)
+	var meta := get_node_or_null("/root/Roguelite")
+	if meta != null and meta.has_method("reset"):
+		meta.reset(false)
 	if warband != null:
 		warband.reset_state()
 		warband.ensure_host_player()
 	world_start = "town"
 
-## Restore character records and gear from the checkpoint. Loading wakes downed
-## players but not dead ones. The purse is separate so a reload never replays a payment.
+## Checkpoints are no longer persisted to disk.
 func restore_checkpoint() -> bool:
-	var warband := get_node_or_null("/root/Warband")
-	if warband == null or not warband.has_checkpoint():
-		return false
-	if not warband.load_state():
-		return false
-	if not warband.has_checkpoint():
-		# The file on disk was older than the marker this process held.
-		return false
-	if warband.checkpoint_standing() <= 0:
-		return false
-	world_start = "checkpoint"
-	return true
+	return false
 
-## The wipe's door: restore the bookmark and open the world on it.
+## Checkpoints are no longer persisted to disk.
 func retry_checkpoint() -> bool:
-	if not restore_checkpoint():
-		return false
-	goto(WORLD_SCENE)
-	return true
+	return false
 
 ## Seat the co-op session on a scene's bodies. Scenes call this from their own
 ## `_ready`: a scene binding is the moment its bodies exist, which is the earliest
@@ -314,14 +287,10 @@ func _change_scene(path: String, packed: PackedScene = null) -> void:
 	if packed == null and (path.is_empty() or not ResourceLoader.exists(path)):
 		push_warning("GameFlow: %s is not a scene" % path)
 		return
-	var warband := get_node_or_null("/root/Warband")
-	if warband != null and not warband.lent:
-		warband.save_state()
 	# A session lives and dies with the scene that fields its bodies: leaving that
 	# scene ends it (a host's departure closes the socket, and every guest hears
 	# it), so nobody keeps a controller that no longer exists. Opening the same
-	# world again - a checkpoint reload, the menu's LOAD, a guest following its
-	# host - keeps the socket and lets go of the bodies that are about to go.
+	# world again keeps the socket and lets go of the bodies that are about to go.
 	if session != null and not _warband_scene.is_empty():
 		if path != _warband_scene:
 			_end_warband_link("left the field")
@@ -363,10 +332,8 @@ func _post_notice(text: String) -> void:
 # then opens the world on it. The guest sees their campaign character's pack
 # and the campaign purse; their solo save is not written while connected.
 
-## PLAY: the game's only door. One world on this machine, opened as a host so
-## friends can join it, resumed from its save when there is one and seeded with
-## the first band when there is not. The party always stands in Hearthstead: the
-## town is the lobby, the rack and the portal.
+## PLAY: the game's only door. Always opens a clean session in Hearthstead and
+## hosts it so friends can join. Nothing persists outside of the game session.
 func play(port: int, player_name: String, password: String = "") -> void:
 	if _quitting or _door != TitleDoor.IDLE:
 		return
@@ -376,24 +343,19 @@ func play(port: int, player_name: String, password: String = "") -> void:
 	_end_warband_link("a new game")
 	_begin_title_entry("Loading Hearthstead…")
 	active = true
-	if warband.load_state(true) and warband.roster.count() > 0:
-		world_start = "town"
-	else:
-		_fresh_campaign(warband)
+	_fresh_campaign(warband)
 	_request_host(warband, port, player_name, password)
-	warband.save_state() # PLAY returns all characters to town, including disconnected guests.
 	_open_campaign_world()
 
 
-## HOST GAME. `start` is `HOST_NEW` (a fresh naked body at Hearthstead) or
-## `HOST_CHECKPOINT` (the saved warband on its bookmark, or the town end when it
-## has none). A checkpoint door with nothing saved behind it opens a fresh run.
+## HOST GAME. Opens a fresh session in Hearthstead (or reuses the live in-memory
+## warband when `start == HOST_CHECKPOINT` inside tests). Never reads or writes disk.
 func host_campaign(port: int, player_name: String, start: String = HOST_NEW, password: String = "") -> void:
 	var warband := get_node_or_null("/root/Warband")
 	if warband == null:
 		return
 	_end_warband_link("another campaign was hosted")
-	if start == HOST_CHECKPOINT and warband.load_state() and warband.roster.count() > 0:
+	if start == HOST_CHECKPOINT and warband.roster.count() > 0:
 		world_start = "checkpoint" if warband.has_checkpoint() else "town"
 	else:
 		_fresh_campaign(warband)

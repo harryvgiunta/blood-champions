@@ -23,10 +23,13 @@ const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
+const LecternTree = preload("res://scripts/roguelite/lectern_tree.gd")
+const ItemPassives = preload("res://scripts/item_passives.gd")
 const State = preload("res://scripts/player_state.gd")
 const Traits = preload("res://scripts/attack_traits.gd")
 const DamageNumbers = preload("res://scripts/damage_numbers.gd")
 const Elements = preload("res://scripts/elements.gd")
+const SkillRunner = preload("res://scripts/skills/skill_runner.gd")
 
 ## How often the standing bleed of Slippery Slope is applied. One tick per frame
 ## would be a hundred tiny damage numbers; four a second reads as a bleed.
@@ -48,6 +51,8 @@ var peer_id := 1
 var player_id := -1
 var engine
 var weapon_id := ""
+var off_weapon_id := ""
+var _roster_main_id := ""
 var _profile: Dictionary = {}
 var skill_charges := Vector2i.ZERO
 var _charge_clocks := Vector2.ZERO
@@ -66,6 +71,18 @@ var islands := 0
 ## Worn armour overlays the roster. Ring and neck exist only for the run.
 var armor: Dictionary = {}
 var packed_armor: Dictionary = {} # unique piece uid -> complete rolled piece
+## Rolled PoE-style weapon piece (local + global + skill implicit/bonus mods).
+var weapon_piece: Dictionary = {}
+## Optional second 1H weapon piece worn in the off-hand when Dual Wield is unlocked.
+var off_weapon_piece: Dictionary = {}
+## Lectern passive & active skill ranks bought with gold: node_id -> rank.
+var lectern_ranks: Dictionary = {}
+## Per-hotkey remaining cooldowns (seconds): slot_key ("rmb","f","g","1".."4") -> left.
+var slot_cooldowns: Dictionary = {}
+## Short internal cooldowns (seconds) per triggered proc skill so multi-hit bursts stay clean.
+var _trigger_cd: Dictionary = {}
+## Skills auto-bound onto empty hotkeys from equipped gear (`+N to [Skill]` / `grants`).
+var _auto_bound_gear_skills: Dictionary = {}
 
 var _base_max_health := 100.0
 ## Pool taken for the rest of the run by Damage Seeker. It is subtracted from the
@@ -91,15 +108,25 @@ func bind(owner_body, run_director, owner_peer: int, owner_player: int, main_wea
 	peer_id = maxi(1, owner_peer)
 	player_id = owner_player
 	name = "RoguelitePlayer%d" % peer_id
+	_roster_main_id = main_weapon
 	set_weapon(main_weapon)
 	if body != null:
 		body.roguelite = self
 		body.roguelite_hold_downed = true
 		_base_max_health = body.max_health
+		# Runs begin with no unearned active skills on F/G/1-4; staff RMB spells
+		# come from the staff implicit and all other skills are unlocked at the Lectern.
+		if director != null:
+			body.skill_id = ""
+			body.skill_f_id = ""
+			if body.get("extra_skills") is Dictionary:
+				body.extra_skills = {"rmb": "", "1": "", "2": "", "3": "", "4": ""}
+			_sync_weapon_default_slots("")
 	var seed_value := 0
 	if director != null:
 		seed_value = int(director.get("run_seed"))
 	engine = EngineScript.new(seed_value, peer_id)
+	engine.set_worn(worn_all())
 	if is_instance_valid(body) and is_instance_valid(body.get("ability")):
 		body.ability.proc_rng.seed = engine.rng.seed ^ 0x4154544B
 		if not body.rig.loadout_changed.is_connected(clear_extra_attacks):
@@ -116,6 +143,9 @@ func set_weapon(id: String) -> void:
 	_profile = Weapons.get_weapon(weapon_id)
 	skill_charges = Vector2i.ONE * int(_profile.get("throw_charges", 0))
 	_charge_clocks = Vector2.ZERO
+	slot_cooldowns.erase("rmb")
+	if engine != null:
+		engine.set_worn(worn_all())
 
 
 func active_profile() -> Dictionary:
@@ -225,11 +255,23 @@ func gain_ability(id: String, tier: String = Mods.RARITY_COMMON) -> bool:
 
 
 func inventory_snapshot() -> Dictionary:
+	var hotkeys := {}
+	var sk_f := ""
+	var sk_g := ""
+	if is_instance_valid(body):
+		if body.get("extra_skills") is Dictionary:
+			hotkeys = (body.extra_skills as Dictionary).duplicate()
+		sk_f = str(body.skill_id)
+		sk_g = str(body.skill_f_id)
 	return {
-		"gear": {"weapon_id": weapon_id, "throw_charges": skill_charges.x, "skill_f_charges": skill_charges.y,
+		"gear": {"weapon_id": weapon_id, "weapon_piece": weapon_piece.duplicate(true),
+			"off_weapon_id": off_weapon_id, "off_weapon_piece": off_weapon_piece.duplicate(true),
+			"throw_charges": skill_charges.x, "skill_f_charges": skill_charges.y,
 			"armor": armor.duplicate(true), "packed_armor": packed_armor.duplicate(true)},
 		"upgrades": {"ability_levels": ability_levels.duplicate(), "included_starters": _included_starters.duplicate(),
-			"ability_tiers": ability_tiers.duplicate(true), "stacks": engine.stacks.duplicate()},
+			"ability_tiers": ability_tiers.duplicate(true), "stacks": engine.stacks.duplicate(),
+			"lectern_ranks": lectern_ranks.duplicate()},
+		"hotkeys": {"f": sk_f, "g": sk_g, "extra": hotkeys},
 		"state": {"kills": kills, "islands": islands, "rate_window": _rate_window,
 			"damage_window": _damage_window, "pool_debt": _pool_debt},
 	}
@@ -247,11 +289,29 @@ func restore_inventory(snapshot: Dictionary) -> bool:
 	var packed: Dictionary = gear.packed_armor
 	if packed != packed_armor:
 		packed_armor = packed.duplicate(true)
+	var next_weapon_piece: Dictionary = gear.get("weapon_piece", {})
+	if next_weapon_piece != weapon_piece:
+		weapon_piece = next_weapon_piece.duplicate(true)
+		changed = true
+	var next_off_id := str(gear.get("off_weapon_id", ""))
+	if next_off_id != off_weapon_id:
+		off_weapon_id = next_off_id if is_one_hand_melee_id(next_off_id) else ""
+		changed = true
+	var next_off_piece: Dictionary = gear.get("off_weapon_piece", {})
+	if next_off_piece != off_weapon_piece:
+		off_weapon_piece = next_off_piece.duplicate(true)
+		changed = true
 	var worn: Dictionary = gear.armor
 	if worn != armor:
 		armor = worn.duplicate(true)
-		engine.set_worn(armor)
 		changed = true
+	var next_lectern: Dictionary = upgrades.get("lectern_ranks", {})
+	var lectern_changed := next_lectern != lectern_ranks
+	if lectern_changed:
+		lectern_ranks = next_lectern.duplicate()
+	if changed or lectern_changed:
+		engine.set_lectern(LecternTree.stat_totals(lectern_ranks))
+		engine.set_worn(worn_all())
 	var levels: Dictionary = upgrades.ability_levels
 	var levels_changed := levels != ability_levels
 	if levels_changed:
@@ -285,9 +345,19 @@ func restore_inventory(snapshot: Dictionary) -> bool:
 		_pool_debt = next_debt
 		_rate_window = maxf(0.0, float(state.get("rate_window", _rate_window)))
 		_damage_window = maxf(0.0, float(state.get("damage_window", _damage_window)))
+	var hk: Variant = snapshot.get("hotkeys", {})
+	if hk is Dictionary and not (hk as Dictionary).is_empty() and is_instance_valid(body):
+		var hk_f := str(hk.get("f", ""))
+		var hk_g := str(hk.get("g", ""))
+		body.skill_id = hk_f
+		body.skill_f_id = hk_g
+		var extra: Variant = hk.get("extra", {})
+		if extra is Dictionary and body.get("extra_skills") is Dictionary:
+			for slot_key: String in extra:
+				body.extra_skills[slot_key] = str(extra[slot_key])
 	var stacks_changed: bool = engine.replace_stacks(upgrades.stacks)
 	# The caller dresses changed gear and refreshes once against the finished rig.
-	if not changed and (stacks_changed or levels_changed or starters_changed or state_changed):
+	if not changed and (stacks_changed or levels_changed or starters_changed or state_changed or lectern_changed):
 		apply_stats()
 	return changed
 
@@ -299,6 +369,14 @@ func unbind() -> void:
 	if body != null and is_instance_valid(body):
 		body.roguelite = null
 		body.roguelite_hold_downed = false
+		if director != null:
+			body.skill_id = ""
+			body.skill_f_id = ""
+			if body.combat != null:
+				body.combat.throw_cooldown = 0.0
+				body.combat.skill_f_cooldown = 0.0
+		if body.get("extra_skills") is Dictionary:
+			body.extra_skills = {"rmb": "", "1": "", "2": "", "3": "", "4": ""}
 		body.max_health = _base_max_health
 		body.health = minf(float(body.health), _base_max_health)
 		body.refresh_stamina_limit()
@@ -324,6 +402,7 @@ func _physics_process(delta: float) -> void:
 	if director != null and director.is_client():
 		_damage_window = maxf(0.0, _damage_window - delta)
 		_rate_window = maxf(0.0, _rate_window - delta)
+		_tick_slot_cooldowns(delta)
 		_apply_rate()
 		extra_attacks.advance(self, delta)
 		return
@@ -339,6 +418,7 @@ func _physics_process(delta: float) -> void:
 		_level_clock += delta
 	_damage_window = maxf(0.0, _damage_window - delta)
 	_rate_window = maxf(0.0, _rate_window - delta)
+	_tick_slot_cooldowns(delta)
 	_apply_rate()
 	extra_attacks.advance(self, delta)
 	_apply_standing_drain(delta)
@@ -361,16 +441,24 @@ func _apply_rate() -> void:
 		return
 	var profile := active_profile()
 	var melee: bool = profile.get("weapon_class") in [Weapons.MELEE, Weapons.STAFF]
-	rig.run_compact_rate = engine.stat("compact_rate_factor")
-	var scale: float = engine.melee_attack_scale() if melee else engine.attack_scale()
-	var timed_rate := timed_rate_multiplier()
-	var common_rate: float = scale * timed_rate
+	var compact_rate: float = engine.stat("compact_rate_factor")
+	rig.run_compact_rate = compact_rate
+	var base_atk: float = engine.stat("attack_mult") + (engine.stat("melee_attack_mult") if melee else 0.0)
+	var timed_add: float = timed_rate_multiplier() - 1.0
+	var raw_rate: float = base_atk + timed_add + local_attack_speed()
+	var common_rate: float = maxf(EngineScript.MIN_ATTACK_SCALE,
+		(1.0 + EngineScript.diminish(raw_rate, 0.45, 0.65)) * compact_rate)
 	var want: float = common_rate * float(profile.get("attack_mult", 1.0))
-	rig.run_spell_rate_scale = engine.attack_scale() * timed_rate * float(profile.get("attack_mult", 1.0))
+	var raw_spell_rate: float = engine.stat("attack_mult") + timed_add + local_attack_speed()
+	rig.run_spell_rate_scale = maxf(EngineScript.MIN_ATTACK_SCALE,
+		(1.0 + EngineScript.diminish(raw_spell_rate, 0.45, 0.65)) * compact_rate) * float(profile.get("attack_mult", 1.0))
 	if absf(float(rig.run_rate_scale) - want) > 0.0001:
 		rig.run_rate_scale = want
 	if rig.weapon == "dual":
-		rig.run_off_rate_scale = common_rate * float(_melee_profile("left").get("attack_mult", 1.0))
+		var raw_off_rate: float = base_atk + timed_add + local_attack_speed("left")
+		var off_rate: float = maxf(EngineScript.MIN_ATTACK_SCALE,
+			(1.0 + EngineScript.diminish(raw_off_rate, 0.45, 0.65)) * compact_rate)
+		rig.run_off_rate_scale = off_rate * float(_melee_profile("left").get("attack_mult", 1.0))
 	if profile.get("item_kind") == "bow":
 		var draw := bow_draw_scale()
 		if absf(float(rig.get("bow_draw_scale")) - draw) > 0.0001:
@@ -505,6 +593,7 @@ func apply_stats() -> void:
 		else:
 			_included_starters.erase(id)
 			ability_levels[id] = paid
+	engine.set_lectern(LecternTree.stat_totals(lectern_ranks))
 	engine.set_carrier(_kit_tags())
 	if not is_instance_valid(body):
 		return
@@ -513,7 +602,431 @@ func apply_stats() -> void:
 		body.max_health = pool
 		body.health = minf(float(body.health), pool)
 	body.refresh_stamina_limit()
+	_sync_gear_granted_slots()
 	_apply_rate()
+
+
+func _tick_slot_cooldowns(delta: float) -> void:
+	if not slot_cooldowns.is_empty():
+		var done: Array[String] = []
+		for key: String in slot_cooldowns:
+			var left := maxf(0.0, float(slot_cooldowns[key]) - delta)
+			if left <= 0.0:
+				done.append(key)
+			else:
+				slot_cooldowns[key] = left
+		for key: String in done:
+			slot_cooldowns.erase(key)
+	if not _trigger_cd.is_empty():
+		var cd_done: Array[String] = []
+		for key: String in _trigger_cd:
+			var left := maxf(0.0, float(_trigger_cd[key]) - delta)
+			if left <= 0.0:
+				cd_done.append(key)
+			else:
+				_trigger_cd[key] = left
+		for key: String in cd_done:
+			_trigger_cd.erase(key)
+
+
+static func is_one_hand_melee_id(id: String) -> bool:
+	if id.is_empty() or not State.ITEMS.has(id) or not Weapons.has(id):
+		return false
+	return str((State.ITEMS[id] as Dictionary).get("category", "")) == "1h"
+
+
+func can_dual_wield() -> bool:
+	if engine != null and engine.stat("dual_wield_unlock") > 0.0:
+		return true
+	return int(lectern_ranks.get("dual_wield", 0)) > 0
+
+
+func worn_all() -> Dictionary:
+	var out: Dictionary = armor.duplicate()
+	if not weapon_piece.is_empty() and str(weapon_piece.get("item_id", "")) == weapon_id:
+		out[GearStats.WEAPON_SLOT] = weapon_piece
+	if can_dual_wield() and not off_weapon_piece.is_empty() \
+			and str(off_weapon_piece.get("item_id", "")) == off_weapon_id \
+			and is_one_hand_melee_id(weapon_id) and is_one_hand_melee_id(off_weapon_id):
+		out["off"] = off_weapon_piece
+	return out
+
+
+func _weapon_piece_for_hand(hand: String) -> Dictionary:
+	if hand == "left":
+		if can_dual_wield() and not off_weapon_piece.is_empty() and str(off_weapon_piece.get("item_id", "")) == off_weapon_id:
+			return off_weapon_piece
+		return {}
+	if not weapon_piece.is_empty() and str(weapon_piece.get("item_id", "")) == weapon_id:
+		return weapon_piece
+	return {}
+
+
+func local_phys_flat(hand := "right") -> float:
+	var piece := _weapon_piece_for_hand(hand)
+	if piece.is_empty():
+		return 0.0
+	return float(GearStats.local_stats(piece).get("local_phys_flat", 0.0))
+
+
+func local_phys_pct(hand := "right") -> float:
+	var piece := _weapon_piece_for_hand(hand)
+	if piece.is_empty():
+		return 0.0
+	return float(GearStats.local_stats(piece).get("local_phys_pct", 0.0))
+
+
+func local_attack_speed(hand := "right") -> float:
+	var piece := _weapon_piece_for_hand(hand)
+	if piece.is_empty():
+		return 0.0
+	return float(GearStats.local_stats(piece).get("local_attack_speed", 0.0))
+
+
+func local_crit_chance(hand := "right") -> float:
+	var piece := _weapon_piece_for_hand(hand)
+	if piece.is_empty():
+		return 0.0
+	return float(GearStats.local_stats(piece).get("local_crit_chance", 0.0))
+
+
+func _granted_skills() -> Dictionary:
+	var granted := GearStats.granted_skills(worn_all())
+	if not weapon_id.is_empty():
+		var imp := LecternTree.weapon_implicit(weapon_id)
+		if imp.has("grants") and imp.grants is Dictionary:
+			for sk: String in imp.grants:
+				granted[sk] = maxi(int(granted.get(sk, 0)), int(imp.grants[sk]))
+	if can_dual_wield() and not off_weapon_id.is_empty() and is_one_hand_melee_id(off_weapon_id):
+		var off_imp := LecternTree.weapon_implicit(off_weapon_id)
+		if off_imp.has("grants") and off_imp.grants is Dictionary:
+			for sk: String in off_imp.grants:
+				granted[sk] = maxi(int(granted.get(sk, 0)), int(off_imp.grants[sk]))
+	return granted
+
+
+func _gear_skill_bonuses() -> Dictionary:
+	return GearStats.skill_bonuses(worn_all())
+
+
+func effective_skill_level(skill_id: String) -> int:
+	var bonuses := _gear_skill_bonuses()
+	# Fold engine `all_skills` (includes Lectern nodes like Polymath & Lich's Bargain) without double-counting gear.
+	if engine != null:
+		bonuses["all_skills"] = maxi(int(bonuses.get("all_skills", 0)), int(round(float(engine.stat("all_skills")))))
+	return LecternTree.effective_skill_rank(skill_id, lectern_ranks, _granted_skills(), bonuses)
+
+
+func ensure_weapon_piece() -> Dictionary:
+	if not weapon_piece.is_empty() and str(weapon_piece.get("item_id", "")) == weapon_id:
+		return weapon_piece
+	if weapon_id.is_empty() or not State.ITEMS.has(weapon_id):
+		return {}
+	var implicit := LecternTree.weapon_implicit(weapon_id)
+	var piece := {
+		"slot": GearStats.WEAPON_SLOT,
+		"set": -1,
+		"item_id": weapon_id,
+		"name": str(State.ITEMS[weapon_id].name),
+		"base_name": str(State.ITEMS[weapon_id].name),
+		"level": 1,
+		"tier": 1,
+		"rarity": Mods.RARITY_COMMON,
+		"upgrade_level": 0,
+		"stats": {},
+	}
+	if not implicit.is_empty():
+		if implicit.has("stats"):
+			piece["implicit_stats"] = (implicit.stats as Dictionary).duplicate()
+			piece["stats"] = (implicit.stats as Dictionary).duplicate()
+		if implicit.has("grants"):
+			piece["grants"] = (implicit.grants as Dictionary).duplicate()
+	weapon_piece = piece
+	return weapon_piece
+
+
+func refund_lectern_node(node_id: String) -> Dictionary:
+	var granted := _granted_skills()
+	var bonuses := _gear_skill_bonuses()
+	var cur := int(lectern_ranks.get(node_id, 0))
+	if cur <= 0:
+		return {"ok": false, "refund": 0, "message": "Nothing invested in that node."}
+	if not LecternTree.can_refund(node_id, lectern_ranks, granted, bonuses):
+		var deps := LecternTree.dependents_of(node_id, lectern_ranks)
+		return {"ok": false, "refund": 0, "message": "Required by: %s." % ", ".join(deps)}
+	var refund := LecternTree.refund_value(node_id, cur)
+	if cur == 1:
+		lectern_ranks.erase(node_id)
+	else:
+		lectern_ranks[node_id] = cur - 1
+	if is_instance_valid(body) and not is_skill_unlocked(node_id):
+		for slot_key in ["f", "g", "rmb", "1", "2", "3", "4"]:
+			if body.skill_for_slot(slot_key) == node_id:
+				body.bind_skill_slot(slot_key, "")
+	# Refunding the Dual Wield keystone stashes any run off-hand weapon safely back into pack.
+	if not can_dual_wield() and (not off_weapon_id.is_empty() or not off_weapon_piece.is_empty()):
+		unequip_offhand(true)
+	apply_stats()
+	var node: Dictionary = LecternTree.NODES[node_id]
+	return {"ok": true, "refund": refund, "rank": cur - 1, "id": node_id,
+		"message": "Refunded %s (+%dg)." % [str(node.name), refund]}
+
+
+func forge_upgrade_cost(piece: Dictionary) -> int:
+	var base := GearStats.upgrade_cost(piece)
+	if base < 0:
+		return -1
+	var disc := clampf(float(engine.stat("forge_discount")), 0.0, 0.65) if engine != null else 0.0
+	return maxi(5, roundi(float(base) * (1.0 - disc)))
+
+
+func forge_reforge_cost(piece: Dictionary) -> int:
+	var floor_lv := int(director.level) if is_instance_valid(director) else 1
+	var base := GearStats.reforge_cost(piece, floor_lv)
+	if base < 0:
+		return -1
+	var disc := clampf(float(engine.stat("forge_discount")), 0.0, 0.65) if engine != null else 0.0
+	return maxi(5, roundi(float(base) * (1.0 - disc)))
+
+
+func upgrade_equipped_weapon(available_gold: int) -> Dictionary:
+	var piece := ensure_weapon_piece()
+	if piece.is_empty():
+		return {"ok": false, "cost": 0, "message": "No weapon equipped."}
+	var cost := forge_upgrade_cost(piece)
+	if cost < 0:
+		return {"ok": false, "cost": 0, "message": "Already forged to maximum (+%d)." % GearStats.MAX_UPGRADE}
+	if available_gold < cost:
+		return {"ok": false, "cost": cost, "message": "Upgrading costs %d gold." % cost}
+	if not GearStats.upgrade_weapon(piece):
+		return {"ok": false, "cost": 0, "message": "Cannot upgrade this weapon."}
+	weapon_piece = piece
+	if engine != null: engine.set_worn(worn_all())
+	apply_stats()
+	return {"ok": true, "cost": cost, "level": GearStats.upgrade_level(piece),
+		"message": "Forged %s!" % GearStats.display_name(piece)}
+
+
+func reforge_equipped_weapon(available_gold: int) -> Dictionary:
+	var piece := ensure_weapon_piece()
+	if piece.is_empty():
+		return {"ok": false, "cost": 0, "message": "No weapon equipped."}
+	if bool(piece.get("unique", false)):
+		return {"ok": false, "cost": 0, "message": "Uniques cannot be reforged."}
+	var cost := forge_reforge_cost(piece)
+	if available_gold < cost:
+		return {"ok": false, "cost": cost, "message": "Reforging costs %d gold." % cost}
+	GearStats.reforge_weapon(piece, engine.rng)
+	weapon_piece = piece
+	if engine != null: engine.set_worn(worn_all())
+	apply_stats()
+	return {"ok": true, "cost": cost,
+		"message": "Reforged %s!" % GearStats.display_name(piece)}
+
+
+func is_skill_unlocked(skill_id: String) -> bool:
+	return LecternTree.is_skill_unlocked(skill_id, lectern_ranks, _granted_skills(), _gear_skill_bonuses())
+
+
+func buy_lectern_node(node_id: String, available_gold: int) -> Dictionary:
+	var granted := _granted_skills()
+	var bonuses := _gear_skill_bonuses()
+	var cur := int(lectern_ranks.get(node_id, 0))
+	var cost := LecternTree.gold_cost(node_id, cur)
+	if not LecternTree.can_buy(node_id, lectern_ranks, granted, bonuses):
+		var missing := LecternTree.missing_prereqs(node_id, lectern_ranks, granted, bonuses)
+		if not missing.is_empty():
+			return {"ok": false, "cost": cost, "message": "Requires: %s." % ", ".join(missing)}
+		return {"ok": false, "cost": 0, "message": "Already at maximum rank."}
+	if available_gold < cost:
+		return {"ok": false, "cost": cost, "message": "Need %d gold." % cost}
+	lectern_ranks[node_id] = cur + 1
+	var node: Dictionary = LecternTree.NODES[node_id]
+	# Auto-bind a newly unlocked active skill to the first empty hotkey slot.
+	if cur == 0 and str(node.get("kind", "")) == "skill" and is_instance_valid(body):
+		var already_bound := false
+		for slot_key in ["rmb", "f", "g", "1", "2", "3", "4"]:
+			if body.skill_for_slot(slot_key) == node_id:
+				already_bound = true
+				break
+		if not already_bound:
+			for slot_key in ["f", "g", "1", "2", "3", "4"]:
+				if str(body.skill_for_slot(slot_key)).is_empty():
+					body.bind_skill_slot(slot_key, node_id)
+					break
+	apply_stats()
+	return {"ok": true, "cost": cost, "rank": cur + 1, "id": node_id,
+		"message": "%s rank %d unlocked." % [str(node.name), cur + 1]}
+
+
+func sell_price_of(piece: Dictionary) -> int:
+	var base := GearStats.sell_price(piece)
+	var bonus := maxf(0.0, float(engine.stat("sell_value_mult"))) if engine != null else 0.0
+	return maxi(1, roundi(float(base) * (1.0 + bonus)))
+
+
+func equip_weapon_piece(piece: Dictionary, stash_previous: bool = true) -> bool:
+	var item_id := str(piece.get("item_id", ""))
+	if item_id.is_empty() or not State.ITEMS.has(item_id) or not Weapons.has(item_id):
+		return false
+	var prev_weapon_id := weapon_id
+	var prev_piece := weapon_piece.duplicate(true)
+	var next_piece := piece.duplicate(true)
+	next_piece["slot"] = GearStats.WEAPON_SLOT
+	var next_uid := str(next_piece.get("uid", ""))
+	if stash_previous and not prev_piece.is_empty():
+		var prev_uid := str(prev_piece.get("uid", ""))
+		if not prev_uid.is_empty() and prev_uid != next_uid:
+			packed_armor[prev_uid] = prev_piece
+	if not next_uid.is_empty():
+		packed_armor.erase(next_uid)
+	weapon_piece = next_piece
+	set_weapon(item_id)
+	# Equipping a two-hander, bow, or staff automatically stashes any dual-wielded off-hand weapon.
+	if not is_one_hand_melee_id(item_id) and (not off_weapon_id.is_empty() or not off_weapon_piece.is_empty()):
+		var prev_off := off_weapon_piece.duplicate(true)
+		var prev_off_uid := str(prev_off.get("uid", ""))
+		if not prev_off_uid.is_empty():
+			packed_armor[prev_off_uid] = prev_off
+		off_weapon_id = ""
+		off_weapon_piece = {}
+	if engine != null:
+		engine.set_worn(worn_all())
+	if is_instance_valid(body):
+		if is_instance_valid(director) and director.has_method("_dress_weapon"):
+			director._dress_weapon(body, player_id, item_id)
+		elif is_instance_valid(body.rig):
+			var row: Dictionary = State.ITEMS[item_id]
+			var kind := str(row.get("kind", "sword"))
+			var index := int(row.get("index", 0))
+			if kind in ["bow", "staff"] or bool(row.get("two_handed", false)):
+				if body.rig.has_method("set_shield"): body.rig.set_shield(false)
+				if body.rig.has_method("set_off_focus"): body.rig.set_off_focus("", 0, false)
+			if kind == "staff":
+				body.rig.set_weapon("sword")
+				body.rig.set_staff(index, true)
+				body.rig.held_main_id = item_id
+			else:
+				body.rig.set_staff(0, false)
+				body.rig.set_weapon(kind)
+				match kind:
+					"bow": body.rig.set_bow(index)
+					"dagger": body.rig.set_dagger_index(index)
+					"sword": body.rig.set_sword(index)
+				body.rig.held_main_id = item_id
+		if body.has_method("bind_skill_slot"):
+			_sync_weapon_default_slots(prev_weapon_id)
+	apply_stats()
+	return true
+
+
+## Equip any one-handed weapon into the Off Hand (requires Dual Wield node + 1H main hand).
+func equip_offhand_piece(piece: Dictionary, stash_previous: bool = true) -> Dictionary:
+	if not can_dual_wield():
+		return {"ok": false, "message": "Unlock Dual Wield in the Arcane Lectern first."}
+	var item_id := str(piece.get("item_id", ""))
+	if not is_one_hand_melee_id(item_id):
+		return {"ok": false, "message": "Two-handed weapons, bows, and staves cannot be dual wielded."}
+	if not is_one_hand_melee_id(weapon_id):
+		return {"ok": false, "message": "Equip a one-handed main weapon to dual wield."}
+	var prev_piece := off_weapon_piece.duplicate(true)
+	var next_piece := piece.duplicate(true)
+	next_piece["slot"] = GearStats.WEAPON_SLOT
+	var next_uid := str(next_piece.get("uid", ""))
+	if stash_previous and not prev_piece.is_empty():
+		var prev_uid := str(prev_piece.get("uid", ""))
+		if not prev_uid.is_empty() and prev_uid != next_uid:
+			packed_armor[prev_uid] = prev_piece
+	if not next_uid.is_empty():
+		packed_armor.erase(next_uid)
+	off_weapon_id = item_id
+	off_weapon_piece = next_piece
+	if engine != null:
+		engine.set_worn(worn_all())
+	if is_instance_valid(body):
+		if is_instance_valid(director) and director.has_method("_dress_weapon"):
+			director._dress_weapon(body, player_id, weapon_id)
+		elif is_instance_valid(body.rig):
+			var row: Dictionary = State.ITEMS[item_id]
+			body.rig.set_off_weapon(str(row.get("kind", "sword")), int(row.get("index", 0)), item_id)
+	apply_stats()
+	return {"ok": true, "message": "Equipped %s in Off Hand!" % GearStats.display_name(next_piece)}
+
+
+func unequip_offhand(pack: bool = true) -> Dictionary:
+	if off_weapon_id.is_empty() and off_weapon_piece.is_empty():
+		return {}
+	var removed := off_weapon_piece.duplicate(true)
+	var uid := str(removed.get("uid", ""))
+	if pack and not uid.is_empty():
+		packed_armor[uid] = removed
+	off_weapon_id = ""
+	off_weapon_piece = {}
+	if engine != null:
+		engine.set_worn(worn_all())
+	if is_instance_valid(body):
+		if is_instance_valid(director) and director.has_method("_dress_weapon"):
+			director._dress_weapon(body, player_id, weapon_id)
+		elif is_instance_valid(body.rig) and body.rig.has_method("clear_off_weapon"):
+			body.rig.clear_off_weapon()
+	apply_stats()
+	return removed
+
+
+func _sync_weapon_default_slots(prev_weapon_id: String) -> void:
+	if not is_instance_valid(body) or not body.has_method("bind_skill_slot"):
+		return
+	var default_rmb := LecternTree.weapon_default_rmb(weapon_id)
+	var prev_default_rmb := LecternTree.weapon_default_rmb(prev_weapon_id)
+	if not default_rmb.is_empty():
+		body.bind_skill_slot("rmb", default_rmb)
+	elif not prev_default_rmb.is_empty() and body.has_method("skill_for_slot") \
+			and str(body.skill_for_slot("rmb")) == prev_default_rmb and not is_skill_unlocked(prev_default_rmb):
+		body.bind_skill_slot("rmb", "")
+	var default_f := LecternTree.weapon_default_f(weapon_id)
+	var prev_default_f := LecternTree.weapon_default_f(prev_weapon_id)
+	if not default_f.is_empty():
+		if body.has_method("skill_for_slot") and str(body.skill_for_slot("f")).is_empty():
+			body.bind_skill_slot("f", default_f)
+	elif not prev_default_f.is_empty() and body.has_method("skill_for_slot") \
+			and str(body.skill_for_slot("f")) == prev_default_f and not is_skill_unlocked(prev_default_f):
+		body.bind_skill_slot("f", "")
+
+
+## Any item carrying `grants` or `+N to [Skill]` immediately unlocks that spell
+## (bypassing tree prerequisites) and auto-binds it to the first empty hotkey
+## slot so the player can use it right away, cleaning up when unequipped.
+func _sync_gear_granted_slots() -> void:
+	if not is_instance_valid(body) or not body.has_method("bind_skill_slot") or not body.has_method("skill_for_slot"):
+		return
+	var gear_skills: Array[String] = []
+	var granted := _granted_skills()
+	for sk: String in granted:
+		if int(granted[sk]) > 0 and not gear_skills.has(sk):
+			gear_skills.append(sk)
+	var bonuses := _gear_skill_bonuses()
+	for sk: String in bonuses:
+		if sk != "all_skills" and int(bonuses[sk]) > 0 and not gear_skills.has(sk):
+			gear_skills.append(sk)
+	for sk: String in gear_skills:
+		var already := false
+		for slot_key in ["rmb", "f", "g", "1", "2", "3", "4"]:
+			if str(body.skill_for_slot(slot_key)) == sk:
+				already = true
+				break
+		if already:
+			continue
+		for slot_key in ["f", "g", "1", "2", "3", "4"]:
+			if str(body.skill_for_slot(slot_key)).is_empty():
+				body.bind_skill_slot(slot_key, sk)
+				_auto_bound_gear_skills[sk] = true
+				break
+	for old_sk: String in _auto_bound_gear_skills.keys():
+		if not is_skill_unlocked(old_sk):
+			for slot_key in ["rmb", "f", "g", "1", "2", "3", "4"]:
+				if str(body.skill_for_slot(slot_key)) == old_sk:
+					body.bind_skill_slot(slot_key, "")
+			_auto_bound_gear_skills.erase(old_sk)
 
 
 ## Every multiplier that does not need to know what it is hitting: the rows with
@@ -522,8 +1035,9 @@ func apply_stats() -> void:
 func damage_multiplier() -> float:
 	if engine == null:
 		return 1.0
-	return engine.damage_multiplier() * conditional_multiplier() \
-		* timed_damage_multiplier()
+	var raw: float = engine.stat("damage_mult") \
+		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0)
+	return maxf(0.0, 1.0 + EngineScript.diminish(raw, 0.65, 1.25)) * engine.stat("compact_damage_factor")
 
 
 func conditional_multiplier() -> float:
@@ -549,9 +1063,9 @@ func conditional_multiplier() -> float:
 	var fresh: float = engine.stat("damage_fresh")
 	if fresh > 0.0 and body.stamina >= body.max_stamina * 0.75:
 		gear += fresh
-	# Keep open-ended upgrade counters on their curve. Limited gear slots
-	# contribute the exact conditional percentage printed on the piece.
-	return 1.0 + EngineScript.soft_bonus(add, 1.0) + gear
+	# Keep open-ended upgrade counters and stacked gear conditionals on smooth curves.
+	# Single-piece / early gear bonuses stay exact up to +35%, then diminish smoothly.
+	return 1.0 + EngineScript.soft_bonus(add, 0.40) + EngineScript.diminish(gear, 0.35, 0.25)
 
 
 ## Danger Close and Eagle Eye: the only two rows that need the range to the body
@@ -566,7 +1080,7 @@ func proximity_multiplier(at: Vector3) -> float:
 		add += engine.stat("damage_close_mult")
 	if distance >= engine.stat("far_range"):
 		add += engine.stat("damage_far_mult")
-	return maxf(0.0, 1.0 + add)
+	return maxf(0.0, 1.0 + EngineScript.diminish(add, 0.25, 0.20))
 
 
 func damage_filter() -> Callable:
@@ -579,20 +1093,28 @@ func timed_damage_multiplier() -> float:
 	var add: float = 0.0
 	if _damage_window > 0.0:
 		add += engine.stat("damage_on_kill")
-	return maxf(0.0, 1.0 + add)
+	return maxf(0.0, 1.0 + EngineScript.diminish(add, 0.30, 0.25))
 
 
 func timed_rate_multiplier() -> float:
 	if engine == null:
 		return 1.0
-	var add := EngineScript.soft_bonus(engine.stat("attack_per_island") * islands, 0.75)
+	var add := EngineScript.soft_bonus(engine.stat("attack_per_island") * islands, 0.50)
 	if _rate_window > 0.0:
-		add += engine.stat("attack_on_kill")
+		add += EngineScript.diminish(engine.stat("attack_on_kill"), 0.25, 0.25)
 	return maxf(0.0, 1.0 + add)
 
 
+func on_juiced_floor() -> bool:
+	return is_instance_valid(director) \
+		and (bool(director.get("_risk_shrine_active")) or str(director.get("biome_id")) == "arena")
+
+
 func move_scale() -> float:
-	return 1.0 if engine == null else engine.move_scale()
+	if engine == null:
+		return 1.0
+	var bonus: float = float(engine.stat("portal_risk_move_mult")) if on_juiced_floor() else 0.0
+	return maxf(0.2, engine.move_scale() + EngineScript.diminish(bonus, 0.20, 0.15))
 
 
 ## Roll and slide tuning reads the engine's cached aggregate each frame.
@@ -786,9 +1308,15 @@ func armor_piece(slot: String) -> Dictionary:
 func pack_armor(piece: Dictionary) -> bool:
 	var uid := str(piece.get("uid", ""))
 	var slot := str(piece.get("slot", ""))
-	if uid.is_empty() or not GearStats.BASE.has(slot) or packed_armor.has(uid) \
-			or State.ITEMS.get(piece.item_id, {}).get("slot") != slot \
-			or str(armor_piece(slot).get("uid", "")) == uid:
+	var is_weapon := slot == GearStats.WEAPON_SLOT
+	if uid.is_empty() or (not is_weapon and not GearStats.BASE.has(slot)) or packed_armor.has(uid) \
+			or State.ITEMS.get(piece.item_id, {}).get("slot") != slot:
+		return false
+	if is_weapon:
+		if not Weapons.has(str(piece.item_id)) or str(weapon_piece.get("uid", "")) == uid \
+				or str(off_weapon_piece.get("uid", "")) == uid:
+			return false
+	elif str(armor_piece(slot).get("uid", "")) == uid:
 		return false
 	packed_armor[uid] = piece
 	return true
@@ -798,24 +1326,57 @@ func equip_packed(uid: String, keep_displaced: bool = true) -> bool:
 	var piece: Dictionary = packed_armor.get(uid, {})
 	if piece.is_empty():
 		return false
+	if str(piece.get("slot", "")) == GearStats.WEAPON_SLOT:
+		packed_armor.erase(uid)
+		return equip_weapon_piece(piece, keep_displaced)
 	var slot := str(piece.slot)
 	var displaced := armor_piece(slot)
 	packed_armor.erase(uid)
 	if keep_displaced and not displaced.is_empty():
 		packed_armor[displaced.uid] = displaced
 	armor[slot] = piece
-	engine.set_worn(armor)
+	engine.set_worn(worn_all())
+	_sync_gear_granted_slots()
 	return true
 
 
 func remove_worn(slot: String, expected: String, pack: bool) -> Dictionary:
+	if slot == "off":
+		if expected.is_empty() or off_weapon_piece.is_empty() or str(off_weapon_piece.get("uid", "")) != expected:
+			return {}
+		var removed_off := off_weapon_piece.duplicate(true)
+		if pack:
+			packed_armor[expected] = removed_off
+		off_weapon_id = ""
+		off_weapon_piece = {}
+		if engine != null:
+			engine.set_worn(worn_all())
+		apply_stats()
+		return removed_off
+	if slot == GearStats.WEAPON_SLOT:
+		if expected.is_empty() or weapon_piece.is_empty() or str(weapon_piece.get("uid", "")) != expected:
+			return {}
+		var removed := weapon_piece.duplicate(true)
+		var prev_weapon_id := weapon_id
+		if pack:
+			packed_armor[expected] = removed
+		var fallback := _roster_main_id if State.ITEMS.has(_roster_main_id) and Weapons.has(_roster_main_id) else ""
+		weapon_piece = {}
+		set_weapon(fallback)
+		ensure_weapon_piece()
+		if engine != null:
+			engine.set_worn(worn_all())
+		if is_instance_valid(body) and body.has_method("bind_skill_slot"):
+			_sync_weapon_default_slots(prev_weapon_id)
+		return removed
 	var piece := armor_piece(slot)
 	if expected.is_empty() or str(piece.get("uid", "")) != expected:
 		return {}
 	armor.erase(slot)
 	if pack:
 		packed_armor[expected] = piece
-	engine.set_worn(armor)
+	engine.set_worn(worn_all())
+	_sync_gear_granted_slots()
 	return piece
 
 
@@ -944,10 +1505,16 @@ func ability_speed_scale(family: String) -> float:
 	return maxf(0.2, 1.0 + engine.stat_for(family, "ability_speed_mult"))
 
 
+func _bonus_global(key: String) -> float:
+	if engine == null:
+		return 0.0
+	return float(engine.lectern_stats.get(key, 0.0)) + float(engine.gear_stats.get(key, 0.0))
+
+
 func ability_radius(family: String) -> float:
 	if engine == null or not _supports_modifier("ability_radius"):
 		return 0.0
-	var bonus: float = engine.stat_for(family, "ability_radius")
+	var bonus: float = engine.stat_for(family, "ability_radius") + _bonus_global("ability_radius")
 	var runner = _active_runner()
 	if runner == null or bonus <= 0.0:
 		return bonus
@@ -973,17 +1540,17 @@ func roll_extra_arrow(family: String) -> void:
 func spell_damage_multiplier() -> float:
 	if engine == null:
 		return 1.0
-	return maxf(0.0, 1.0 + engine.stat_for("staff", "spell_damage_mult"))
+	return maxf(0.0, 1.0 + engine.stat_for("staff", "spell_damage_mult") + _bonus_global("spell_damage_mult"))
 
 
 func spell_cast_scale() -> float:
-	return 1.0 + engine.stat_for("staff", "spell_cast_mult") if engine != null else 1.0
+	return maxf(0.2, 1.0 + engine.stat_for("staff", "spell_cast_mult") + _bonus_global("cast_speed_mult")) if engine != null else 1.0
 
 
 func bow_draw_scale() -> float:
 	if engine == null:
 		return 1.0
-	return maxf(0.1, 1.0 + engine.stat_for("bow", "bow_draw_mult"))
+	return maxf(0.1, 1.0 + engine.stat_for("bow", "bow_draw_mult") + _bonus_global("bow_draw_mult"))
 
 
 func bow_no_nock() -> bool:
@@ -1000,20 +1567,25 @@ func fire_plan(origin: Vector3, direction: Vector3, damage_only := false) -> Dic
 	if engine == null:
 		return {}
 	# A regular draw uses arrow bonuses, not ability-only power.
-	var arrow_power: float = engine.stat_for("bow", "arrow_damage_mult")
-	var plan: Dictionary = engine.on_weapon_fire(active_profile(), origin, direction, arrow_power, damage_only)
-	plan["damage_scale"] = float(plan.get("damage_scale", 1.0)) \
-		* conditional_multiplier() * timed_damage_multiplier()
+	var arrow_power: float = engine.stat_for("bow", "arrow_damage_mult") + engine.stat("arrow_damage_mult")
+	var plan: Dictionary = engine.on_weapon_fire(active_profile(), origin, direction, arrow_power, damage_only, local_crit_chance())
+	var raw_off: float = engine.stat("damage_mult") + arrow_power \
+		+ (engine.windup_multiplier() - 1.0) + (engine.streak_multiplier() - 1.0) \
+		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0)
+	var eff_off: float = maxf(0.0, 1.0 + EngineScript.diminish(raw_off, 0.65, 1.20)) * engine.stat("compact_damage_factor")
+	var eff_local: float = 1.0 + EngineScript.diminish(local_phys_pct(), 0.55, 0.35)
+	plan["damage_add"] = float(plan.get("damage_add", 0.0)) + local_phys_flat()
+	plan["damage_scale"] = eff_off * eff_local
 	if damage_only: return plan
 	var base_shots := maxi(1, int(plan.get("shots", 1)))
 	var arrow_split := int(engine.stat_for("bow", "arrow_split"))
-	if engine.chance_for("bow", "extra_arrow_chance"):
+	if not extra_attacks.active and (engine.chance_for("bow", "extra_arrow_chance") or engine.chance_roll("extra_attack_chance")):
 		queue_extra_attacks(1)
 	plan["split_shots"] = base_shots - 1
 	plan["arrow_split"] = arrow_split
 	plan["shots"] = base_shots + arrow_split
-	plan["pierce"] = int(plan.get("pierce", 0)) + ability_pierce("bow")
-	plan["ricochet"] = int(plan.get("ricochet", 0)) + ability_bounces("bow")
+	plan["pierce"] = int(plan.get("pierce", 0)) + ability_pierce("bow") + maxi(0, int(round(engine.stat("pierce"))))
+	plan["ricochet"] = int(plan.get("ricochet", 0)) + ability_bounces("bow") + maxi(0, int(round(engine.stat("ricochet"))))
 	plan["homing"] = float(plan.get("homing", 0.0)) + ability_homing("bow")
 	plan["speed"] = maxf(0.2, 1.0 + engine.stat("projectile_speed_mult")
 		+ engine.stat_for("bow", "ability_speed_mult"))
@@ -1037,9 +1609,16 @@ func melee_swing(forward: Vector3, hand := "right", damage_only := false) -> Dic
 	if engine == null:
 		return {"crit": false, "damage_scale": 1.0}
 	var profile := _melee_profile(hand)
-	var out: Dictionary = engine.on_melee_swing(profile, forward, damage_only)
-	out["damage_scale"] = float(out.get("damage_scale", 1.0)) \
-		* conditional_multiplier() * timed_damage_multiplier() * float(profile.get("damage_mult", 1.0))
+	var out: Dictionary = engine.on_melee_swing(profile, forward, damage_only, local_crit_chance(hand))
+	var hand_mult := maxf(0.2, 1.0 + EngineScript.diminish(engine.stat("offhand_damage_mult"), 0.50, 0.45)) if hand == "left" else 1.0
+	var share: float = engine.stat("melee_delay_share")
+	var raw_off: float = engine.stat("damage_mult") + engine.stat("melee_damage_mult") \
+		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0)
+	var eff_off: float = maxf(0.0, 1.0 + EngineScript.diminish(raw_off, 0.65, 1.35)) \
+		* engine.stat("compact_damage_factor") * maxf(0.0, 1.0 - share) * float(out.get("crit_mult", 1.0))
+	var eff_local: float = 1.0 + EngineScript.diminish(local_phys_pct(hand), 0.55, 0.35)
+	out["damage_add"] = local_phys_flat(hand)
+	out["damage_scale"] = eff_off * eff_local * float(profile.get("damage_mult", 1.0)) * hand_mult
 	if damage_only: return out
 	# While Crescent Wave is empowered by a landed hit, its crescents leave on
 	# committed swings rather than waiting for another contact behind the blade.
@@ -1056,28 +1635,30 @@ func melee_swing(forward: Vector3, hand := "right", damage_only := false) -> Dic
 ## A staff's bolt, planned by the ability runner: the same damage mods and crit a
 ## shot gets, expressed as the numbers the projectile needs. `family` is the
 ## ability's family so the tagged staff rows answer only for staff casts.
-func spell_plan(base_damage: float, family: String = "staff") -> Dictionary:
+func spell_plan(base_damage: float, family: String = "staff", _element: String = "") -> Dictionary:
 	if engine == null:
 		return {"damage": base_damage, "crit": false, "proc": 1.0}
 	var rolled: Dictionary = engine.roll_crit()
 	var crit := bool(rolled.get("crit", false))
-	# A cast's matching family and spell rows are one pool. Weapon damage
-	# adds to it, never scales it. Keep the first 35 points whole; subsequent
-	# weapon power (including buffs) approaches +200% in total.
+	# A cast's matching family, global spell rows, and weapon bonuses all add into
+	# ONE unified pool curved smoothly above the knee so late-run spell hits stay bounded.
+	# Note: elemental multipliers (`fire_damage_mult`) apply once in `Elements.multiplier`
+	# at contact, never duplicated here.
 	var penalty: float = engine.stat("damage_penalty")
-	var power: float = engine.stat("damage_mult") - penalty \
-		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0)
-	var weapon_bonus := minf(power, 0.35) + EngineScript.soft_bonus(power - 0.35, 1.65)
-	var mult := maxf(0.0, ability_damage_multiplier(family) + weapon_bonus + penalty)
+	var raw_spell: float = (ability_damage_multiplier(family) - 1.0) \
+		+ (engine.stat("damage_mult") - penalty) \
+		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0) \
+		+ _bonus_global("spell_damage_mult")
+	var mult := maxf(0.0, 1.0 + EngineScript.diminish(raw_spell, 0.65, 1.30) + penalty)
 	return {
 		# Price the compact after the soft cap: half damage is half of the
 		# bolt that would have left this particular staff, even on a late floor.
 		"damage": base_damage * mult * float(rolled.get("mult", 1.0)) * engine.stat("compact_damage_factor") * float(_profile.get("damage_mult", 1.0)),
 		"crit": crit,
 		"proc": float(active_profile().get("proc", 1.0)) * proc_multiplier(),
-		"bounces": ability_bounces(family),
-		"pierce": ability_pierce(family),
-		"speed": ability_speed_scale(family),
+		"bounces": ability_bounces(family) + maxi(0, int(round(_bonus_global("ricochet")))),
+		"pierce": ability_pierce(family) + maxi(0, int(round(_bonus_global("pierce")))),
+		"speed": ability_speed_scale(family) * maxf(0.2, 1.0 + _bonus_global("projectile_speed_mult")),
 		"radius": ability_radius(family),
 		"homing": ability_homing(family),
 	}
@@ -1111,10 +1692,15 @@ func projectile_hit(target, at: Vector3, damage: float, crit: bool, proc: float,
 
 ## A skill may have dozens of overlapping contacts. Status and kill credit
 ## belong to the paid hit, not a new weapon attack or Reflex activation.
-func skill_hit(target: Node3D, damage: float, element: String, crit: bool, serrated: bool) -> void:
+func skill_hit(target: Node3D, damage: float, element: String, crit: bool, serrated: bool,
+		apply_element := true) -> void:
 	if crit: DamageNumbers.critical(target)
 	if target.alive:
-		director.elements.apply(target, element, damage, body.slot, self)
+		if apply_element:
+			director.elements.apply(target, element, damage, body.slot, self)
+		elif element == Elements.PHYSICAL and engine != null \
+				and engine.stacks_of("bleed_shot") > 0 and engine.chance_roll("rend_chance"):
+			director.elements.apply(target, Elements.PHYSICAL, damage, body.slot, self)
 		if serrated: director.elements.apply(target, Elements.PHYSICAL, damage, body.slot, self)
 		apply_skill_coatings(target, damage)
 	elif not target.has_meta(&"admin_practice"):
@@ -1170,7 +1756,10 @@ func _landed(ctx: Dictionary) -> void:
 		var fire: float = ctx.damage * float(ctx.get("fire_share", 0.0))
 		var poison := float(ctx.get("poison_total", 0.0))
 		if poison > 0.0: poison *= 1.0 + engine.stat("nature_damage_mult")
-		director.elements.apply(target, ctx.element, ctx.damage - fire, body.slot, self, poison, float(ctx.get("seconds", Elements.LIFE)))
+		var bow_physical: bool = ctx.kind == "ranged" and ctx.element == Elements.PHYSICAL \
+			and str(ctx.get("profile", {}).get("item_kind", "")) == "bow"
+		if not bow_physical:
+			director.elements.apply(target, ctx.element, ctx.damage - fire, body.slot, self, poison, float(ctx.get("seconds", Elements.LIFE)))
 		if fire > 0.0: director.elements.apply(target, Elements.FIRE, fire, body.slot, self)
 		if ctx.kind == "throw": apply_skill_coatings(target, ctx.damage)
 	if practice: return # Training grants neither on-hit rewards nor kills.
@@ -1183,10 +1772,99 @@ func _landed(ctx: Dictionary) -> void:
 	ctx["fortune_direct"] = not died and (triggers & Traits.Trigger.FORTUNE) != 0 and not is_downed()
 	if triggers & Traits.Trigger.ON_HIT:
 		_execute(engine.on_hit(ctx))
+	if triggers & Traits.Trigger.MELEE_HIT and not extra_attacks.active and engine.chance_roll("extra_attack_chance"):
+		queue_extra_attacks(1)
 	if triggers & Traits.Trigger.MELEE_HIT and engine.stat("melee_throw_chance") > 0.0:
 		_try_melee_throw(target)
+	if triggers & Traits.Trigger.MELEE_HIT and not is_downed():
+		_try_axe_implicit_throw(target, str(ctx.get("hand", "right")))
+		_try_melee_splash(target, ctx)
+	if (triggers & (Traits.Trigger.ON_HIT | Traits.Trigger.MELEE_HIT)) != 0 and not is_downed():
+		_try_skill_triggers(ctx, target, triggers)
 	if died and triggers & Traits.Trigger.KILL:
 		_kill(ctx)
+
+
+func _try_axe_implicit_throw(struck: Node3D, hand := "right") -> void:
+	if not is_instance_valid(director) or not is_instance_valid(body) or not is_instance_valid(body.rig):
+		return
+	var chance: float = engine.stat("axe_throw_chance")
+	if chance <= 0.0:
+		chance = ItemPassives.axe_throw_chance(body.rig.swing_weapon_class(hand))
+	if chance <= 0.0:
+		return
+	if engine.rng.randf() >= chance:
+		return
+	director.proc_axe_throw(self, struck)
+
+
+func _try_melee_splash(struck: Node3D, ctx: Dictionary) -> void:
+	if engine == null or not is_instance_valid(director):
+		return
+	var splash_pct: float = EngineScript.diminish(engine.stat("melee_splash_pct"), 0.50, 0.45)
+	if splash_pct <= 0.0:
+		return
+	var splash_dmg: float = float(ctx.get("damage", 0.0)) * clampf(splash_pct, 0.0, 1.0)
+	if splash_dmg <= 0.0:
+		return
+	var at: Vector3 = ctx.get("position", struck.global_position if is_instance_valid(struck) and struck is Node3D else Vector3.ZERO)
+	director.melee_cleave_splash(self, struck, at, splash_dmg)
+
+
+func _can_trigger_proc(skill_id: String, cooldown_s: float) -> bool:
+	if float(_trigger_cd.get(skill_id, 0.0)) > 0.0:
+		return false
+	_trigger_cd[skill_id] = cooldown_s
+	return true
+
+
+func _try_roll_trigger(stat_key: String, skill_id: String, aim: Vector3, cooldown_s: float) -> bool:
+	var chance: float = engine.stat(stat_key)
+	if chance <= 0.0 or float(_trigger_cd.get(skill_id, 0.0)) > 0.0:
+		return false
+	if engine.rng.randf() >= clampf(chance, 0.0, 1.0):
+		return false
+	if SkillRunner.trigger_skill(director.world, body, skill_id, aim, 1):
+		_trigger_cd[skill_id] = cooldown_s
+		return true
+	return false
+
+
+func _try_skill_triggers(ctx: Dictionary, target, triggers: int) -> void:
+	if engine == null or not is_instance_valid(director) or not is_instance_valid(body) or not is_instance_valid(director.world):
+		return
+	var aim: Vector3 = target.get_aim_position() if is_instance_valid(target) and target.has_method("get_aim_position") \
+		else (ctx.get("position", body.global_position + Vector3.UP) as Vector3)
+	var is_crit := bool(ctx.get("crit", false))
+	if triggers & Traits.Trigger.MELEE_HIT:
+		var is_2h: bool = (is_instance_valid(body.rig) and bool(body.rig.swings_two_handed())) \
+			or str(_main_row().get("category", "")) == "2h"
+		if is_2h:
+			_try_roll_trigger("two_hand_ww_chance", "bladestorm", aim, 1.0)
+		_try_roll_trigger("trigger_whirlwind_on_hit", "bladestorm", aim, 1.0)
+		_try_roll_trigger("trigger_whirling_axe_on_hit", "whirling_axe", aim, 0.45)
+		_try_roll_trigger("trigger_earthquake_on_hit", "earthquake", aim, 1.0)
+	if triggers & Traits.Trigger.ON_HIT:
+		_try_roll_trigger("trigger_fireball_on_hit", "fireball", aim, 0.30)
+		_try_roll_trigger("trigger_bone_spear_on_hit", "bone_spear", aim, 0.30)
+		_try_roll_trigger("trigger_fire_nova_on_hit", "fire_nova", body.global_position, 0.55)
+		_try_roll_trigger("trigger_arrow_rain_on_hit", "arrow_rain", aim, 1.1)
+		_try_roll_trigger("trigger_fan_knives_on_hit", "fan_of_knives", aim, 0.35)
+		if is_crit:
+			_try_roll_trigger("trigger_fireball_on_crit", "fireball", aim, 0.25)
+			_try_roll_trigger("trigger_meteor_on_crit", "meteor", aim, 1.1)
+			_try_roll_trigger("trigger_ember_edge_on_crit", "ember_edge", aim, 2.0)
+
+
+## Jump hook called by WarbandBody on real jump takeoffs (Legendary Fly boots & Sky-Leap passive).
+func on_jump() -> bool:
+	if engine == null or is_downed() or not is_instance_valid(director) or director.is_client() \
+			or not is_instance_valid(body) or not is_instance_valid(director.world):
+		return false
+	if body.skill_effects != null and float(body.skill_effects.fly_left) > 0.0:
+		return false
+	var aim: Vector3 = body.global_position - body.rig.global_basis.z * 6.0 if is_instance_valid(body.rig) else body.global_position + Vector3.FORWARD * 6.0
+	return _try_roll_trigger("trigger_fly_on_jump", "fly", aim, 3.2)
 
 
 func _try_melee_throw(struck: Node3D) -> void:
@@ -1238,6 +1916,9 @@ func _kill(ctx: Dictionary) -> void:
 	ctx["gibbed"] = gibbed
 	var requests: Array = engine.on_kill(ctx)
 	_execute(requests)
+	if not is_downed() and is_instance_valid(director) and is_instance_valid(director.world):
+		_try_roll_trigger("trigger_corpse_explosion_on_kill", "corpse_explosion", position, 0.75)
+		_try_roll_trigger("trigger_raise_dead_on_kill", "raise_dead", position, 1.2)
 	if director != null:
 		director.execute_effect(self, {"kind": "kill_credit", "target": target,
 			"position": position, "gibbed": gibbed})
@@ -1258,6 +1939,13 @@ func filter_incoming(amount: float, source_id: int) -> Dictionary:
 				and bool(rig.get("shield_equipped")) and passive_block_roll():
 			return {"dodged": false, "damage": 0.0, "blocked": true}
 	var answer: Dictionary = engine.on_player_damaged(amount, source_id)
+	if not bool(answer.get("dodged", false)) and engine.stat("dodge_chance") > 0.0 and engine.chance_roll("dodge_chance"):
+		answer["dodged"] = true
+		answer["damage"] = 0.0
+	if not bool(answer.get("dodged", false)) and on_juiced_floor():
+		var risk_dr: float = clampf(engine.stat("portal_risk_dr"), 0.0, 0.40)
+		if risk_dr > 0.0:
+			answer["damage"] = float(answer.get("damage", amount)) * (1.0 - risk_dr)
 	# Shockwave answers a blow that landed; Bribe and Damage Seeker take their
 	# price in the same breath, which is what makes them bargains rather than
 	# bookkeeping.

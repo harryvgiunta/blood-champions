@@ -23,6 +23,8 @@ var _bursts := 1
 var _interval := 0.0
 var _offset: Vector3
 var _radius: float
+var _scenery_radius := 0.14
+var _ground_sweep := false
 var _speed: float
 var _reach: float
 var _damage: float
@@ -35,6 +37,8 @@ var _spent: Array[RID] = []
 var _skipped: Array[RID] = []
 var _sweep := PhysicsShapeQueryParameters3D.new()
 var _capsule := CapsuleShape3D.new()
+var _body_sweep := PhysicsShapeQueryParameters3D.new()
+var _body_box := BoxShape3D.new()
 var _preview := PhysicsShapeQueryParameters3D.new()
 var _space: PhysicsDirectSpaceState3D
 
@@ -56,9 +60,11 @@ func begin(c) -> void:
 			_reach = 36.0
 			_damage = c.weapon_damage * (3.0 + 0.25 * rank)
 		"fan_of_knives":
-			_radius = 0.08
-			_speed = 1.75 * c.actor.rig.throw_speed()
-			_reach = 15.0
+			_radius = 0.45
+			_ground_sweep = true
+			_scenery_radius = 0.14
+			_speed = 1.15 * c.actor.rig.throw_speed()
+			_reach = 18.0
 			_damage = 6.0
 			_interval = 0.16
 			# Double/Triple add individual fans, not recursive storms.
@@ -82,22 +88,25 @@ func begin(c) -> void:
 			_reach = 20.0
 			_damage = c.weapon_damage * (0.9 + 0.05 * rank)
 		"barrage":
-			_radius = 0.085
-			_speed = 70.0
-			_reach = 32.0
-			_damage = c.weapon_damage * (0.42 + 0.02 * rank)
-			_bursts = 6 + rank
-			_interval = 0.095 - 0.004 * rank
+			_radius = 0.12
+			_speed = 82.0
+			_reach = 42.0
+			_damage = c.weapon_damage * (0.70 + 0.10 * rank)
+			_bursts = 3
+			_interval = maxf(0.036, 0.068 - 0.003 * rank)
 		"bone_shrapnel":
 			_radius = 0.09
 			_speed = 46.0
 			_reach = 11.0 + 0.5 * rank
 			_damage = c.weapon_damage * (0.28 + 0.012 * rank)
-	_capsule.radius = _radius
+	_capsule.radius = _scenery_radius if _ground_sweep else _radius
 	_sweep.shape = _capsule
-	_sweep.collision_mask = SCENERY | BODIES
+	_sweep.collision_mask = SCENERY if _ground_sweep else (SCENERY | BODIES)
+	if _ground_sweep:
+		_body_sweep.shape = _body_box
+		_body_sweep.collision_mask = BODIES
 	var sphere := SphereShape3D.new()
-	sphere.radius = _radius
+	sphere.radius = _scenery_radius if _ground_sweep else _radius
 	_preview.shape = sphere
 	_preview.collision_mask = SCENERY if _piercing else SCENERY | BODIES
 
@@ -134,6 +143,7 @@ func _release(c, index: int, travel: float) -> void:
 	var at: Vector3 = c.origin if index == 0 else c.actor.global_position + _offset
 	match c.id:
 		"fan_of_knives":
+			c.fx("ring", at - Vector3.UP * 0.35, c.forward, 5.8, 0.45)
 			var count: int = 10 + 2 * c.bonus
 			var gap := TAU / count
 			# The second burst splits each gap. Storm divides it in thirds.
@@ -145,8 +155,26 @@ func _release(c, index: int, travel: float) -> void:
 			for i in range(-half, half + 1):
 				_launch(c, at, _spread(c, 44.0 * i / half), travel)
 		"barrage":
-			var side := -1.0 if index % 2 else 1.0
-			_launch(c, at, _spread(c, side * 1.25 * index), travel)
+			# Epic multi-salvo arrow storm: 9 arrows at Lv1 + 1 arrow per level (+ split_shots bonus!).
+			var extra_split := 0
+			if is_instance_valid(c.run) and c.run.engine != null:
+				extra_split = maxi(0, int(round(float(c.run.engine.stat("split_shots")))))
+			var total_arrows: int = 9 + c.bonus + extra_split
+			var base_per: int = total_arrows / _bursts
+			var rem: int = total_arrows % _bursts
+			var count: int = base_per + (1 if index < rem else 0)
+			if index == 0:
+				c.fx("ring", at, c.forward, 2.8, 0.28)
+			var spread_step := 3.1
+			var half_span := float(count - 1) * 0.5
+			var right_axis: Vector3 = c.forward.cross(Vector3.UP).normalized()
+			if right_axis.is_zero_approx():
+				right_axis = Vector3.RIGHT
+			var pitch_nudge := deg_to_rad(0.75 * float(index - 1))
+			for i in count:
+				var yaw_deg := (float(i) - half_span) * spread_step + (0.6 if index % 2 == 1 else -0.6)
+				var dir: Vector3 = _spread(c, yaw_deg).rotated(right_axis, pitch_nudge).normalized()
+				_launch(c, at, dir, travel)
 		_:
 			_launch(c, at, c.direction, travel)
 
@@ -177,23 +205,48 @@ func _leg(c, bolt: Bolt, heading: Vector3, distance: float) -> void:
 	c.fx("bolt", bolt.at, bolt.at + heading * length, _radius, length / _speed)
 
 
+func _set_exclude(list: Array[RID]) -> void:
+	_sweep.exclude = list
+	if _ground_sweep:
+		_body_sweep.exclude = list
+
+
 # A sphere swept along a segment is a capsule. Empty lanes take one query;
 # only occupied ones need a search. Nested prefixes include launch overlaps,
 # thin walls and the actual convex sections of a training dummy. Rest info on
 # the whole segment alone would pick the deepest contact, not the first one.
 func _contact(bolt: Bolt, distance: float) -> Dictionary:
-	var height := 2.0 * _radius + distance
+	var height := 2.0 * _capsule.radius + distance
 	if not is_equal_approx(height, _capsule.height):
 		_capsule.height = height
 	_sweep.transform = Transform3D(bolt.basis, bolt.at + bolt.heading * (0.5 * distance))
 	# A sweep spanning the centre of a body can have no usable rest normal.
 	# Test overlap for bodies; only a surface attachment or bounce needs a normal.
 	var overlaps := _space.intersect_shape(_sweep, 1)
-	if overlaps.is_empty(): return {}
-	var hit: Dictionary = overlaps[0]
-	if PhysicsServer3D.body_get_collision_layer(hit.rid) & SCENERY or (_hook != null and hit.collider is StaticBody3D):
-		return _space.get_rest_info(_sweep)
-	return hit
+	if not overlaps.is_empty():
+		var hit: Dictionary = overlaps[0]
+		if PhysicsServer3D.body_get_collision_layer(hit.rid) & SCENERY or (_hook != null and hit.collider is StaticBody3D):
+			return _space.get_rest_info(_sweep)
+		return hit
+	if not _ground_sweep:
+		return {}
+	# Wide, ground-sweeping blade box for enemy bodies: hits small critters on
+	# the floor and down slopes without colliding with the terrain underneath.
+	var fwd := Vector3(bolt.heading.x, 0.0, bolt.heading.z)
+	if fwd.is_zero_approx():
+		fwd = Vector3.FORWARD
+	else:
+		fwd = fwd.normalized()
+	var back_pad := 0.08
+	var span := distance + _radius + back_pad
+	var box_size := Vector3(2.0 * _radius, 2.0, span)
+	if not _body_box.size.is_equal_approx(box_size):
+		_body_box.size = box_size
+	var box_basis := Basis.looking_at(fwd, Vector3.UP)
+	var center := bolt.at + bolt.heading * (0.5 * (distance + _radius - back_pad)) + Vector3.UP * -0.35
+	_body_sweep.transform = Transform3D(box_basis, center)
+	var body_hits := _space.intersect_shape(_body_sweep, 1)
+	return {} if body_hits.is_empty() else body_hits[0]
 
 
 func _first(bolt: Bolt, distance: float) -> Dictionary:
@@ -223,10 +276,10 @@ func _advance(c, bolt: Bolt, travel: float) -> bool:
 			return true
 		var length := minf(travel, bolt.left)
 		if not _skipped.is_empty():
-			_sweep.exclude = _skipped
+			_set_exclude(_skipped)
 		var hit := _first(bolt, length)
 		if not _skipped.is_empty():
-			_sweep.exclude = _spent
+			_set_exclude(_spent)
 		var moved: float = hit.get("distance", length)
 		bolt.at += bolt.heading * moved
 		bolt.left -= moved
@@ -289,7 +342,7 @@ func _strike(c, bolt: Bolt, unit: Node3D, rid: RID) -> bool:
 	if not _piercing and c.id != "shield_ricochet":
 		return false
 	_spent.append(rid)
-	_sweep.exclude = _spent
+	_set_exclude(_spent)
 	if _piercing:
 		return _spent.size() < MAX_PIERCES
 	if _spent.size() >= 4 + c.bonus:
@@ -337,6 +390,6 @@ func _turn(c, bolt: Bolt) -> bool:
 	bolt.returning = true
 	if _piercing:
 		_spent.clear()
-		_sweep.exclude = _spent
+		_set_exclude(_spent)
 	_leg(c, bolt, home.normalized(), minf(home.length(), _reach * 1.75))
 	return true

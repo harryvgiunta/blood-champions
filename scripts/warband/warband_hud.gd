@@ -15,6 +15,7 @@ const State = preload("res://scripts/player_state.gd")
 const ArmorData = preload("res://scripts/armor_data.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 const PointerGate = preload("res://scripts/pointer_gate.gd")
+const GearCompare = preload("res://scripts/ui/gear_compare.gd")
 
 const LAYER := 6
 const MARGIN := 14.0
@@ -87,6 +88,7 @@ var _stamina_readout := Vector2(-1, -1)
 var _last_physics_frame := -1
 var _purse_label: Label
 var _prompt_label: Label
+var _ground_compare: GearCompare.ComparePopup
 var _status_label: Label
 var _status_seconds := 0.0
 var _defense_label: Label
@@ -185,6 +187,20 @@ func set_prompt(text: String) -> void:
 	if _prompt_label != null and _prompt_label.text != text:
 		_prompt_label.text = text
 		_prompt_label.visible = not text.is_empty()
+
+
+## Highlighted ground drop or Town Armory exhibit comparison against worn gear.
+func set_ground_compare(cmp: Dictionary) -> void:
+	if _ground_compare == null:
+		return
+	if cmp.is_empty():
+		_ground_compare.clear()
+	else:
+		_ground_compare.show_ground(cmp)
+
+
+func ground_compare_text() -> String:
+	return _ground_compare.summary_text() if _ground_compare != null else ""
 
 ## The purse strip's text: the band's gold.
 func purse_line() -> String:
@@ -302,6 +318,19 @@ func _build() -> void:
 	_status_label.offset_left = 0
 	_status_label.offset_right = 0
 	_status_label.offset_top = MARGIN + 3
+	_ground_compare = GearCompare.ComparePopup.new()
+	_ground_compare.name = "GroundGearCompare"
+	_ground_compare.anchor_left = 1.0
+	_ground_compare.anchor_right = 1.0
+	_ground_compare.anchor_top = 0.0
+	_ground_compare.anchor_bottom = 0.0
+	_ground_compare.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_ground_compare.grow_vertical = Control.GROW_DIRECTION_END
+	_ground_compare.offset_left = -324.0
+	_ground_compare.offset_right = -MARGIN
+	_ground_compare.offset_top = 56.0
+	_ground_compare.offset_bottom = 56.0
+	root_control.add_child(_ground_compare)
 	_build_coop_widgets(root_control)
 
 
@@ -693,6 +722,11 @@ class SkillIndicator extends PanelContainer:
 
 	func refresh(body, rank: int, charged: bool) -> void:
 		var id: String = body.skill_for(secondary)
+		if id.is_empty():
+			visible = false
+			_id = ""
+			return
+		visible = true
 		if id != _id:
 			_id = id
 			art.texture = SkillIcons.icon(id)

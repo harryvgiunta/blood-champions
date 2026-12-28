@@ -62,6 +62,7 @@ const LootHandScript = preload("res://scripts/warband/loot_hand.gd")
 ## The tiny loot window a plain right click on a body opens, and the looted list
 ## every booked piece is written to.
 const LootFeedScript = preload("res://scripts/warband/loot_feed.gd")
+const GearCompare = preload("res://scripts/ui/gear_compare.gd")
 
 ## Where the square stands. It was the far end of the road once; the road is
 ## gone, so the anchor is frozen here and the town is simply a place.
@@ -181,6 +182,7 @@ var _last_ping_msec: Dictionary = {}
 var _local_ping_msec := 0
 var _prompt_text := ""
 var _focus_pickup: WarbandPickup
+var _ground_pickup_highlighted := false
 var _sell_drop_id := 0
 var _sell_elapsed := 0.0
 var _focus_corpse := 0
@@ -599,7 +601,6 @@ func _build_menu() -> void:
 	layer.add_child(menu)
 	menu.configure("EXIT TO TITLE")
 	menu.resumed.connect(_on_menu_resumed)
-	menu.load_requested.connect(_on_menu_load_requested)
 	menu.exit_requested.connect(_on_menu_exit_requested)
 
 
@@ -1081,8 +1082,10 @@ func _keep_projectile(missile) -> void:
 	projectiles.append(missile)
 	while projectiles.size() > PROJECTILE_CAP:
 		var oldest = projectiles.pop_front()
-		if is_instance_valid(oldest) and not bool(oldest.get("lodged")):
-			oldest.queue_free()
+		if is_instance_valid(oldest):
+			var lodged_v: Variant = oldest.get("lodged")
+			if lodged_v == null or not bool(lodged_v):
+				oldest.queue_free()
 
 
 func _wire_crawl(actor) -> void:
@@ -1724,51 +1727,27 @@ func _sync_run_music() -> void:
 const CHECKPOINT_ORDER := ["trail_start", "town"]
 
 func _check_checkpoints() -> void:
-	if warband == null or controller == null or _wiped:
+	if warband == null or controller == null or _wiped or _client:
 		return
-	# A bookmark taken on an island would name a place the campaign's heightfield
-	# has never stood on. The run does not write the campaign's line.
 	if roguelite != null and roguelite.is_running():
 		return
-	# A guest does not own the campaign: writing its own bookmark would move the
-	# line every machine reloads from to wherever one guest happened to stand.
-	if _client:
-		return
-	# The party's ground: a host watching the last body still checkpoints it.
 	var actor = controller.focus_body()
 	if actor == null or not is_instance_valid(actor) or not bool(actor.get("alive")):
 		return
-	# Resume at the party's road position rather than back inside town.
-	if town != null and not town.in_square(actor) and _checkpoint_ahead("trail_start"):
-		_save_checkpoint("trail_start", "trail",
-			TerrainScript.grounded(actor.global_position), "ON THE ROAD")
-		return
-	if town != null and town.in_square(actor) and _checkpoint_ahead("town"):
-		_save_checkpoint("town", "town", actor.global_position, "HEARTHSTEAD")
-		if tips != null:
-			tips.tip("first_waygate", "R", "Open the blue waygate to begin a run.", 6.0)
+	if town != null and town.in_square(actor) and tips != null:
+		tips.tip("first_waygate", "R", "Open the blue waygate to begin a run.", 6.0)
 
 
-## Whether writing `id` moves the bookmark forward. An id the order does not
-## know (a hand-edited or older file) is behind every stretch.
 func _checkpoint_ahead(id: String) -> bool:
 	return CHECKPOINT_ORDER.find(id) > CHECKPOINT_ORDER.find(warband.checkpoint_id())
 
 
-func _save_checkpoint(id: String, area: String, position: Vector3, label: String) -> void:
-	sync_field_inventories()
-	warband.save_checkpoint(id, area, position, label)
-	if hud != null:
-		hud.set_status("%s  ·  Checkpoint saved" % label.capitalize(), 1.8)
+func _save_checkpoint(_id: String, _area: String, _position: Vector3, _label: String) -> void:
+	pass
 
 
-## Only an active campaign can change scenes to reload a checkpoint.
 func _reload_checkpoint() -> bool:
-	if flow == null or not flow.active or warband == null or not warband.has_checkpoint():
-		return false
-	if hud != null:
-		hud.set_status("The warband falls. It rises again at the last checkpoint.", WIPE_BEAT)
-	return bool(flow.retry_checkpoint())
+	return false
 
 
 # --- interaction -----------------------------------------------------------
@@ -2192,9 +2171,12 @@ func _tick_revive(delta: float) -> void:
 ## over a fight.
 func _update_prompt() -> void:
 	_focus_pickup = null
+	_ground_pickup_highlighted = false
 	_focus_corpse = 0
 	if roguelite_hud != null and roguelite_hud.draft_open():
 		roguelite.clear_item_focus()
+		if hud != null:
+			hud.set_ground_compare({})
 		# The focused specimen already carries its own take and leave bindings.
 		_write_prompt("" if roguelite_hud.draft_highlighted() >= 0 else "Aim at a reward   ·   Esc / B  Leave")
 		return
@@ -2203,6 +2185,8 @@ func _update_prompt() -> void:
 	if hud == null or not can_interact or _reviving:
 		if is_instance_valid(roguelite):
 			roguelite.clear_item_focus()
+		if hud != null:
+			hud.set_ground_compare({})
 		if not can_interact or not _reviving:
 			_write_prompt("")
 		return
@@ -2212,9 +2196,11 @@ func _update_prompt() -> void:
 	if fallen != null:
 		if roguelite != null:
 			roguelite.clear_item_focus()
+		hud.set_ground_compare({})
 		_write_prompt("HOLD R  ·  PICK UP %s" % warband.roster.name_of(
 			int(controller.player_of(fallen))).to_upper())
 		return
+	var armory_item_id := ""
 	if roguelite != null and roguelite.is_running():
 		# The run plate owns the floor, encounter and purse. Only an action or
 		# a destination belongs beside the player; do not poll the full wire state
@@ -2222,6 +2208,8 @@ func _update_prompt() -> void:
 		text = str(roguelite.prompt_line(actor))
 	elif town != null and town.in_square(actor):
 		var service: String = town.service_at(actor.global_position, actor)
+		if service.begins_with("armory_item:"):
+			armory_item_id = service.trim_prefix("armory_item:")
 		if _client and service == "roguelite_portal":
 			text = "R  ·  Open Waygate (Ready Check)"
 		elif _client and not service.is_empty() and not service.begins_with("armory_") and not _guest_counter(service):
@@ -2245,6 +2233,17 @@ func _update_prompt() -> void:
 			else:
 				var hint := "Hold X · Sell for %d gold" % price
 				text = text + "\n" + hint if not text.is_empty() else hint
+	var cmp := {}
+	var ground_visible := _ground_pickup_highlighted
+	if not ground_visible and _focus_pickup != null and is_instance_valid(camera):
+		ground_visible = camera.is_position_in_frustum(_focus_pickup.global_position)
+	if _focus_pickup != null and ground_visible and _focus_pickup.pickup_kind not in ["ability", "mod"]:
+		var p_piece: Dictionary = _focus_pickup.run_payload.get("piece", {}) if _focus_pickup.run_payload is Dictionary else {}
+		var runner = roguelite.player_of_peer(controller.local_peer_id) if (roguelite != null and roguelite.is_running()) else null
+		cmp = GearCompare.for_actor(_focus_pickup.item_id, p_piece, runner, warband, _local_player_id())
+	elif not armory_item_id.is_empty():
+		cmp = GearCompare.for_actor(armory_item_id, {}, null, warband, _local_player_id())
+	hud.set_ground_compare(cmp)
 	_write_prompt(text)
 
 
@@ -2268,6 +2267,7 @@ func _ground_prompt(actor) -> String:
 			actions.append("R · Search")
 		return "Remains of %s\n%s" % [loot.corpse_label(corpse_id), "   ".join(actions)]
 	_focus_pickup = target.get("pickup", near_drop)
+	_ground_pickup_highlighted = _focus_pickup != null and (bool(target.get("sighted", false)) or target.get("pickup") == _focus_pickup)
 	if _focus_pickup == near_drop:
 		actions.append("R / K · Take" if near_corpse == 0 else "K · Take")
 	if not target.get("sighted", false):
@@ -2336,43 +2336,13 @@ func _on_menu_resumed() -> void:
 		controller.input_enabled = true
 
 
-## The menu's LOAD row. The file is read first and the flow is told where to put
-## the warband second: `GameFlow.goto()` writes the warband on its way out, so a
-## load that ran after it would save the world's live roster over the file it was
-## about to read.
-func _on_menu_load_requested() -> void:
-	if menu != null:
-		menu.close()
-	if warband == null or flow == null:
-		return
-	if _client:
-		if hud != null:
-			hud.set_status("Only the host can load this campaign.", 2.5)
-		return
-	if not warband.load_state():
-		if hud != null:
-			hud.set_status("No written warband to load.", 2.5)
-		return
-	flow.world_start = "checkpoint" if warband.has_checkpoint() else "town"
-	# The flow's own constant, read off the instance: the world never spells its
-	# own path a second time.
-	flow.goto(flow.WORLD_SCENE)
-
-
-## GameFlow releases the session before changing scenes, while it still knows
-## whether this is our own campaign or a borrowed one.
 func _on_menu_exit_requested() -> void:
 	if menu != null:
 		menu.close()
-	if flow == null and warband != null:
-		warband.save_state()
 	var tree := get_tree()
 	if tree == null:
 		return
-	# Nothing in this scene pauses the tree, but a title must never open behind a
-	# paused one either way.
 	tree.paused = false
-	# Let the flow clear the active campaign and release its scene references.
 	if flow != null:
 		flow.goto(flow.TITLE_SCENE)
 	else:

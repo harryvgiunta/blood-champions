@@ -25,6 +25,7 @@ func _bake() -> void:
 			quit(1)
 			return
 		var model := packed.instantiate() as Node3D
+		model.scale = Vector3(Layout.XZ_SCALE, 1.0, Layout.XZ_SCALE)
 		root.add_child(model)
 		var source := NavigationMeshSourceGeometryData3D.new()
 		for mesh: MeshInstance3D in model.find_children("*", "MeshInstance3D", true, false):
@@ -34,7 +35,12 @@ func _bake() -> void:
 				continue
 			if str(mesh.name).begins_with("Roof"):
 				continue
-			var faces := mesh.mesh.get_faces()
+			var xf := mesh.global_transform
+			var raw_faces := mesh.mesh.get_faces()
+			var faces := PackedVector3Array()
+			faces.resize(raw_faces.size())
+			for i in raw_faces.size():
+				faces[i] = xf * raw_faces[i]
 			if str(mesh.name).begins_with("Tunnel"):
 				# The passage is walkable, not its sealed exterior. Keep the
 				# underside for headroom and sides for capsule erosion in Recast.
@@ -46,21 +52,21 @@ func _bake() -> void:
 					shell.append(faces[i + 1])
 					shell.append(faces[i + 2])
 				faces = shell
-			source.add_faces(faces, model.global_transform.affine_inverse() * mesh.global_transform)
+			source.add_faces(faces, Transform3D.IDENTITY)
 		var nav := NavigationMesh.new()
-		nav.cell_size = 0.25
-		nav.cell_height = 0.125
+		nav.cell_size = 0.30
+		nav.cell_height = 0.15
 		# Allow one more raster cell at the star's sharp inside corners.
 		nav.agent_radius = Layout.NAV_RADIUS + (nav.cell_size if id == Layout.Sanctuary.ID else 0.0)
 		nav.agent_height = 5.0
-		nav.agent_max_climb = 0.25
+		nav.agent_max_climb = 0.30
 		nav.agent_max_slope = 35.0
-		nav.region_min_size = 2.0
-		nav.region_merge_size = 8.0
-		nav.edge_max_length = 8.0
-		nav.edge_max_error = 0.6
+		nav.region_min_size = 3.0
+		nav.region_merge_size = 10.0
+		nav.edge_max_length = 9.0
+		nav.edge_max_error = 0.9
 		nav.detail_sample_distance = 6.0
-		nav.detail_sample_max_error = 0.125
+		nav.detail_sample_max_error = 0.15
 		NavigationServer3D.bake_from_source_geometry_data(nav, source)
 		if nav.get_polygon_count() == 0:
 			push_error("Empty arena navigation: " + id)

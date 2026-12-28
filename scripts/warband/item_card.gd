@@ -20,6 +20,7 @@ const TrinketStats = preload("res://scripts/trinket_stats.gd")
 const ItemPassives = preload("res://scripts/item_passives.gd")
 const PackScript = preload("res://scripts/warband/player_pack.gd")
 const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
+const GearCompare = preload("res://scripts/ui/gear_compare.gd")
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 
 const WIDTH := 268.0
@@ -81,7 +82,9 @@ static func type_line(item_id: String, item: Dictionary) -> String:
 ## One row per fact, label/value.
 static func detail_rows(item_id: String, item: Dictionary) -> Array:
 	var rows: Array = []
-	if item.get("category") in ["1h", "2h", "bow", "staff"]:
+	if item.get("category") == "bow":
+		rows.append({"label": "BASIC HITS", "value": "Physical"})
+	elif item.get("category") in ["1h", "2h", "staff"]:
 		rows.append({"label": "BASIC HITS", "value": "Physical · Bleed"})
 	var swung := ItemPassives.class_of(item)
 	if not swung.is_empty():
@@ -162,6 +165,16 @@ func compose(item_id: String, warband = null, hint: String = "",
 		_text(column, "LEVEL %d  ·  WHILE EQUIPPED" % piece.level, 10, FAINT)
 		for bonus in GearStats.lines(piece.stats):
 			_text(column, bonus, 12, TEAL)
+	if is_instance_valid(warband) and warband.roster != null and not warband.roster.players.is_empty():
+		var active_pid: int = int(warband.roster.players[0].id)
+		var cmp := GearCompare.for_actor(item_id, piece, null, warband, active_pid)
+		if not cmp.is_empty() and not bool(cmp.get("same_item", false)):
+			_rule(column)
+			var cmp_box := VBoxContainer.new()
+			cmp_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			cmp_box.add_theme_constant_override("separation", 2)
+			column.add_child(cmp_box)
+			GearCompare.populate_inline(cmp_box, cmp, true)
 	var worth := PackScript.value_of(item_id)
 	_rule(column)
 	_stat(column, "WORTH", "%d G" % worth)

@@ -37,14 +37,15 @@ class Batch:
 		return mesh
 
 
-static func plant(stage: Node3D, seed_value: int, pace: Callable = Callable()) -> void:
+static func plant(stage: Node3D, seed_value: int, pace: Callable = Callable(), xz_scale: float = 1.0) -> void:
 	if _mesh == null or seed_value != _last_seed:
 		await _grow(seed_value, pace)
 	var oak := MeshInstance3D.new()
 	oak.name = "BriarWindthrow"
 	oak.mesh = _mesh
 	# Open Bowl: seat the torn stool in the far bank above the doors.
-	oak.position = Vector3(8.5, 8.0, -35.5)
+	oak.position = Vector3(8.5 * xz_scale, 8.0, -35.5 * xz_scale)
+	oak.scale = Vector3.ONE * clampf(xz_scale * 0.78, 1.0, 1.45)
 	oak.rotation.y = 0.14
 	stage.add_child(oak)
 

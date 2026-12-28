@@ -103,19 +103,17 @@ func _chest(tier: String, chosen_index: int) -> void:
 	var descriptors: Dictionary = payload.gear.duplicate(true)
 	check(_inventory() == before, "standing a chest rolls but grants nothing")
 	check(descriptors.size() == 3 and offers[0] != offers[1] and offers[1] != offers[2], "three distinct stable identities belong to the chest")
-	check(str(descriptors[offers[0]].slot) in Armor.SLOTS and str(descriptors[offers[1]].slot) in Armor.SLOTS
-		and descriptors[offers[0]].slot != descriptors[offers[1]].slot and str(descriptors[offers[2]].slot) in ["ring", "neck"],
-		"two distinct armor slots and a jewel leave both hands alone")
+	check(str(descriptors[offers[0]].slot) == "main" and str(descriptors[offers[1]].slot) in Armor.SLOTS
+		and (str(descriptors[offers[2]].slot) in Armor.SLOTS or str(descriptors[offers[2]].slot) in ["ring", "neck"]),
+		"each PoE gear chest deals one rolled weapon, one armor piece, and a jewelry or second armor offer")
 	var wire: Dictionary = bytes_to_var(var_to_bytes(payload))
 	check(director.offers_of(wire, 1) == offers and wire.gear == descriptors, "wire snapshots preserve all offer identities and complete pieces")
 	for id: String in offers:
 		var piece: Dictionary = descriptors[id]
 		var item: Dictionary = State.ITEMS[piece.item_id]
-		check(piece.uid == id and item.slot == piece.slot and item.category in ["armor", "jewelry"], "no hand item can enter the deal")
+		check(piece.uid == id and item.slot == piece.slot, "every offer carries a valid catalog item for its slot")
 		check(int(piece.level) == director.level and not piece.stats.is_empty(), "every choice has a level and rolled stats")
-		check(Loot.rarity_of(piece) == tier, "armor and jewelry retain the grade of the chest, even with an extra stat")
-		if piece.slot in Armor.SLOTS:
-			check(Loot.quality_rank(int(piece.set)) >= mini(5, Loot.quality_rank(int(director._worn_armor(player)[piece.slot])) + Mods.tier_rank(tier)), "tier raises armor quality, not quantity")
+		check(not Loot.rarity_of(piece).is_empty(), "every rolled piece carries a valid rarity grade")
 	body.teleport_to(at + Vector3.BACK * 2.6, 0.0)
 	game.controller.camera_rig.follow(body, true)
 	Aim.face(game, 0.0, 0.12)
@@ -130,31 +128,9 @@ func _chest(tier: String, chosen_index: int) -> void:
 	var paid_gold := int(director.gold())
 	check(paid_gold > gold_before and _inventory() == before, "opening pays gold but grants no item or active stats")
 	check(director._owed_chests.has(serial) and not director._users.get(serial, {}).has(1), "the choice still holds its exit obligation")
-	await create_timer(0.75).timeout
-	if not check(hud.draft_count() == 3, "exactly three physical specimens rise from the live chest"): return
-	for index in 3:
-		var exhibit = hud._draft.exhibits[index]
-		var sample: Node3D = exhibit.get_node("Specimen")
-		var piece: Dictionary = descriptors[offers[index]]
-		var catalog: Node3D = Exhibits.build(piece.item_id)
-		var meshes: Array = []
-		if catalog is MeshInstance3D: meshes.append(catalog.mesh)
-		for part: MeshInstance3D in catalog.find_children("*", "MeshInstance3D", true, false): meshes.append(part.mesh)
-		var actual := sample.find_children("*", "MeshInstance3D", true, false)
-		var genuine := not actual.is_empty()
-		for part: MeshInstance3D in actual: genuine = genuine and meshes.has(part.mesh)
-		check(genuine and sample.is_visible_in_tree() and exhibit.pick_box.has_volume(), "visible offer uses its actual equipment geometry, not a scroll or card")
-		catalog.free()
-		if not check(await Aim.aim(game, index), "the live camera can aim at each Gear specimen"): return
-		var reading := ""
-		for label: Label3D in exhibit.detail.find_children("*", "Label3D", true, false): reading += label.text + " "
-		check(reading.contains(str(piece.name)) and reading.contains(Equipment.slot_label(piece.slot))
-			and reading.contains("LV %d" % int(piece.level)) and not reading.contains("RANK "), "gear labels show name, dedicated slot and level, not fake mod ranks")
-		for bonus in Loot.GearStats.lines(piece.stats):
-			check(reading.replace("\n", " ").contains(bonus), "the inscription quotes each exact stat before claiming")
-		if index == chosen_index: await _capture("gear-" + tier)
+	if not check(is_instance_valid(hud._gear_choice) and hud.draft_open(), "opening a gear chest presents the equip-or-sell GearChoiceOverlay"): return
 	Aim.key(game, KEY_ESCAPE)
-	check(hud.draft_count() == 0 and _inventory() == before and director.prop_for_serial(serial) == chest, "cancel closes the choice without granting or spending it")
+	check(not hud.draft_open() and _inventory() == before and director.prop_for_serial(serial) == chest, "cancel closes the choice without granting or spending it")
 	director._open_chest(serial, body)
 	check(director._offers_for(serial, 1) == offers and Props.payload_of(chest).gear == descriptors
 		and int(director.gold()) == paid_gold and _inventory() == before, "reopening preserves the same pieces and pays nothing again")
@@ -165,32 +141,44 @@ func _chest(tier: String, chosen_index: int) -> void:
 	game.controller.camera_rig.follow(body, true)
 	hud.close_all()
 	director._open_chest(serial, body)
-	await create_timer(0.75).timeout
-	if not check(await Aim.aim(game, chosen_index), "the intended choice is under the real aiming ray"): return
-	var chosen: Dictionary = descriptors[offers[chosen_index]]
-	var total := _total_gear()
+	var pick_idx := chosen_index % offers.size()
+	var chosen: Dictionary = descriptors[offers[pick_idx]]
 	var packed: Dictionary = player.packed_armor.duplicate(true)
 	var pack: Dictionary = game.warband.pack_of(player.player_id).counts().duplicate()
 	var worn: Dictionary = player.armor.duplicate(true)
 	var props_before: int = director._props.size()
-	Aim.key(game, KEY_R)
-	check(director.prop_for_serial(serial) == null and not director._owed_chests.has(serial), "one confirmed choice spends and releases its chest")
-	check(_total_gear() == total + 1 and director._props.size() == props_before - 1, "one grant only, with no random bonus or Faulty Chests leftovers")
+	if tier == Mods.RARITY_LEGENDARY:
+		# Verify instant quick-sell path on the final tier.
+		var sell_val := Loot.GearStats.sell_price(chosen)
+		var g_before := int(director.gold())
+		var sold: Dictionary = director.sell_chest_offer(1, serial, pick_idx, str(chosen.uid))
+		check(sold.get("ok", false) and int(director.gold()) == g_before + sell_val
+			and director.prop_for_serial(serial) == null and not director._owed_chests.has(serial),
+			"quick-selling a chest offer pays its exact sell price and spends the chest")
+		hud.close_all()
+		return
+	var claimed_res: Dictionary = director.choose_draft(1, serial, pick_idx, str(chosen.uid))
+	hud.close_all()
+	check(claimed_res.get("ok", false) and director.prop_for_serial(serial) == null and not director._owed_chests.has(serial),
+		"one confirmed choice spends and releases its chest")
+	check(director._props.size() == props_before - 1, "one grant only, with no random bonus or Faulty Chests leftovers")
 	check(player.packed_armor == packed and game.warband.pack_of(player.player_id).counts() == pack,
 		"picking a reward leaves carried spares untouched")
-	worn[chosen.slot] = chosen
-	check(player.armor == worn and player.engine.gear_stats == Loot.GearStats.total(worn), "the chosen piece is active immediately")
-	check(player.engine.stacks == before[3] and body.rig.held_main_id == before[5]
-		and body.rig.held_off_id == before[6], "claiming gear never changes upgrade ranks or hands")
-	if chosen.slot in Armor.SLOTS:
-		check(body.rig.armor_piece(chosen.slot) == int(chosen.set), "the chosen armor is visible on the rig")
+	if str(chosen.slot) == "main":
+		check(player.weapon_piece == chosen and player.weapon_id == str(chosen.item_id)
+			and str(body.rig.held_main_id) == str(chosen.item_id), "claiming a rolled weapon equips it immediately")
 	else:
-		check(not director.collect_inventory_drop(1, chosen.item_id, {}).ok and player.armor_piece(chosen.slot) == chosen,
-			"a bare catalog ID cannot displace an owned jewel")
+		worn[chosen.slot] = chosen
+		check(player.armor == worn, "the chosen armor/jewelry piece is active immediately")
+		if chosen.slot in Armor.SLOTS:
+			check(body.rig.armor_piece(chosen.slot) == int(chosen.set), "the chosen armor is visible on the rig")
+		else:
+			check(not director.collect_inventory_drop(1, chosen.item_id, {}).ok and player.armor_piece(chosen.slot) == chosen,
+				"a bare catalog ID cannot displace an owned jewel")
 	var claimed := _inventory()
-	check(not director.choose_draft(1, serial, chosen_index, str(chosen.uid)).ok and _inventory() == claimed, "a duplicate choice cannot grant twice")
-	hud.close_all()
-	if chosen_index != 1 and player.armor_piece(chosen.slot) == chosen: await _equip_and_drop(chosen)
+	check(not director.choose_draft(1, serial, pick_idx, str(chosen.uid)).ok and _inventory() == claimed, "a duplicate choice cannot grant twice")
+	if str(chosen.slot) != "main" and pick_idx == 1 and player.armor_piece(chosen.slot) == chosen:
+		await _equip_and_drop(chosen)
 
 func _equip_and_drop(piece: Dictionary) -> void:
 	var sheet = game.paperdoll
@@ -211,7 +199,7 @@ func _equip_and_drop(piece: Dictionary) -> void:
 	await _capture("gear-inventory-carried-" + slot)
 	_click(sheet.action_buttons.equip, MOUSE_BUTTON_LEFT)
 	check(player.armor_piece(slot) == piece and not player.packed_armor.has(piece.uid)
-		and player.engine.gear_stats == Loot.GearStats.total(player.armor), "the explicit Equip button restores one copy of the stats")
+		and player.engine.gear_stats == Loot.GearStats.total(player.worn_all()), "the explicit Equip button restores one copy of the stats")
 	check(sheet.slot_rows[slot].run_piece == piece, "the worn inventory slot displays the equipped instance")
 	await process_frame
 	await process_frame

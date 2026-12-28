@@ -11,6 +11,7 @@ const IDS := [
 	"phoenix", "bone_prison", "bone_shrapnel", "raise_dead", "soul_harvest", "corpse_explosion",
 	"the_boys", "ambush", "fly", "avatar",
 	"big_arrow", "pyromancer", "grapple_hook",
+	"fireball", "fire_ray", "bone_spear", "summon_demon",
 ]
 
 const STEEL := Color("8ce6d7")
@@ -54,8 +55,8 @@ const SKILLS := {
 		"text": "Call down successive volleys over the spot you aim at. Lead moving targets.",
 		"growth": "+1 volley and +0.15 m radius per level."},
 	"barrage": {"cd": 5.0, "color": SKY, "sound": "arrow",
-		"text": "Fire six rapid bolts. The spread widens as you fire.",
-		"growth": "+1 bolt, +2% weapon damage and 4 ms less between shots per level."},
+		"text": "Unleash an epic storm of 9 rapid arrows across three fan volleys (+1 arrow and +10% weapon damage per level).",
+		"growth": "+1 arrow, +10% weapon damage per arrow, and faster volley cadence per level."},
 	"meteor": {"cd": 9.0, "color": FIRE, "sound": "cinder_loose",
 		"text": "Mark your aim point. A meteor crashes down 1.5 seconds later.",
 		"growth": "+22% weapon damage and +0.18 m blast radius per level."},
@@ -78,11 +79,11 @@ const SKILLS := {
 		"text": "Fire nine bone shards in a short cone. Get close to land several on one target.",
 		"growth": "+2 shards, +0.5 m range and +1.2% weapon damage per level."},
 	"raise_dead": {"cd": 14.0, "color": BONE, "sound": "grave_seed",
-		"text": "Bind the spirits of two nearby fallen enemies to fight for you for 8 seconds.",
-		"growth": "+4% weapon damage and +0.5 s per level. One extra spirit every four levels."},
+		"text": "Raise fallen enemies as armed skeletons for 24 s (2 at Lv 1, +1 per level). Each displays an overhead timer and fights beside you with guard, dodge, weapon swaps and abilities.",
+		"growth": "+1 skeleton, +2 s duration, +4.5% damage scale and +6% health per level."},
 	"soul_harvest": {"cd": 10.0, "color": BONE, "sound": "ray",
-		"text": "Drain up to five foes with three pulses. Recover 20% of damage dealt as health.",
-		"growth": "+3.5% weapon damage and +1 point of healing per level. One extra foe every two levels."},
+		"text": "Shoot up to one siphon link per skill level (N = level) that continuously drains linked foes over 4 s, flowing life (30% of damage) and stamina back into you.",
+		"growth": "+1 siphon link, +1.5% weapon damage/tick, +2% life siphon and +4 stamina/s per link per level."},
 	"corpse_explosion": {"cd": 8.0, "color": BONE, "sound": "grave",
 		"text": "Detonate up to three fallen spirits. Each deals 45% of its former maximum health within 4 m.",
 		"growth": "+5 points of damage and +0.2 m per level. One extra corpse every three levels."},
@@ -107,6 +108,18 @@ const SKILLS := {
 	"grapple_hook": {"cd": 8.0, "color": STEEL, "sound": "throw",
 		"text": "Fire a chain hook up to 36 m. Skewer a foe for 300% weapon damage and pull yourself in. Hold to cling to scenery; release to fly free.",
 		"growth": "+25% weapon damage per level."},
+	"fireball": {"cd": 0.75, "color": FIRE, "sound": "cinder_loose",
+		"text": "Hurl an exploding fireball at your aim point. Default Right Click skill on Ember Staff.",
+		"growth": "+14% damage and +0.14 m blast radius per level."},
+	"fire_ray": {"cd": 4.5, "color": FIRE, "sound": "ray",
+		"text": "Channel a searing beam of fire down your sightline that repeatedly burns enemies.",
+		"growth": "+14% damage, +0.75 m range, and +0.12 s duration per level."},
+	"bone_spear": {"cd": 2.70, "color": BONE, "sound": "marrow",
+		"text": "Fire a high-velocity piercing shard of bone. Default Right Click skill on Bone Staff.",
+		"growth": "+18% damage, +1 pierce, and -0.14 s cooldown per level."},
+	"summon_demon": {"cd": 24.0, "color": Color("ff4428"), "sound": "cinder_land",
+		"text": "Call forth a towering crimson Dreadlord demon wielding a blazing fire greatsword for 30 s. Cleaves enemies with hellfire arcs and infernal ground slams.",
+		"growth": "+4 s duration, +18% cleave damage, +15% health, and -0.8 s cooldown per level."},
 }
 
 # Keep old bindings playable without offering them to new loadouts.
@@ -114,7 +127,7 @@ static var lectern_ids: Array[String] = []
 
 static func _static_init() -> void:
 	for id: String in IDS:
-		if id not in ["shield_ricochet", "arrow_rain", "barrage"]:
+		if id not in ["shield_ricochet", "arrow_rain", "barrage", "fireball", "fire_ray", "bone_spear", "summon_demon"]:
 			lectern_ids.append(id)
 	lectern_ids.make_read_only()
 
@@ -125,21 +138,26 @@ static func title(id: String) -> String:
 	return "Fan of Knives" if id == "fan_of_knives" else id.capitalize()
 
 static func description(id: String) -> String:
-	return SKILLS[id].text
+	return str(SKILLS[id].text) if SKILLS.has(id) else ""
 
 static func growth(id: String) -> String:
-	return SKILLS[id].growth
+	return str(SKILLS[id].growth) if SKILLS.has(id) else ""
 
 static func color(id: String) -> Color:
-	return SKILLS[id].color
+	return SKILLS[id].color if SKILLS.has(id) else Color.WHITE
 
 static func cooldown(id: String, rank := 1) -> float:
+	if not SKILLS.has(id):
+		return 0.0
 	var reduction := 0.0
 	match id:
 		"ambush": reduction = 0.4
 		"fly": reduction = 0.3
 		"avatar": reduction = 0.6
-	return SKILLS[id].cd - reduction * (rank - 1)
+		"bone_spear": reduction = 0.14
+		"summon_demon": reduction = 0.8
+	var floor_cd := 0.85 if id == "bone_spear" else (8.0 if id == "summon_demon" else 0.0)
+	return maxf(floor_cd, float(SKILLS[id].cd) - reduction * float(maxi(0, rank - 1)))
 
 static func level(actor) -> int:
 	var run = actor.get("roguelite") if is_instance_valid(actor) else null

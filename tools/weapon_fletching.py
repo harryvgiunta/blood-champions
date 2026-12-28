@@ -53,6 +53,30 @@ def _palm(m, hide, thread, trim):
                      (-.018, -.024, -.012, .026), (-.009, -.021, -.016, .017)], .021)
 
 
+def _twig(m):
+    # A bent forest sapling bound with hemp cord and rawhide: gnarled, slender,
+    # unvarnished wood with crude cord collars and zero metal fittings.
+    m.tube('bark', [(0, y, 0) for y in (-.105, -.075, -.035, .0, .038, .078, .108)],
+           [.021, .024, .026, .025, .027, .023, .019], 9, ref=_X)
+    m.tube('leather', [(0, y, 0) for y in (-.072, -.04, .0, .04, .072)],
+           [.027, .028, .0275, .028, .027], 10, ref=_X)
+    seam = []
+    for i in range(65):
+        a = tau * i / 12
+        seam.append((.0285 * cos(a), -.068 + .136 * i / 64, .0285 * sin(a)))
+    m.tube('cord', seam, .0018, 5)
+    for s in _SIDES:
+        _petal(m, 'bark', s, [(.076, 0, .022, .022), (.092, .003, .024, .025),
+                              (.112, .006, .021, .022), (.136, .009, .017, .018)], n=8)
+        for y, z, r in ((.080, .001, .026), (.087, .002, .026), (.118, .007, .022)):
+            _petal(m, 'cord', s, [(y, z, r, r), (y + .005, z, r, r)], n=8)
+        # Small snipped twig nub near the riser for unmistakable sapling silhouette.
+        if s > 0:
+            m.tube('bark', [(.012, .095, .004), (.029, .112, .014), (.038, .122, .018)],
+                   [.008, .005, .003], 6, False)
+            m.tube('ash', [(.037, .121, .0175), (.040, .124, .019)], .0028, 6)
+
+
 def _short(m):
     # Honey ash, a pip of dark horn and a paired flax border like a hazelnut cup.
     _palm(m, 'leather', ('cord', .54), _OLD_GOLD)
@@ -388,6 +412,7 @@ def build(make):
         ('bow_long', _long, ('brass', 'iron', 'red', .0175, -.006, 8)),
         ('xbow_heavy', _heavy, ('bone', 'iron', 'brass', .0175, -.004, 8)),
         ('xbow_auto', _auto, ('brass', _BLUE, 'teal', .0115, -.005, 6)),
+        ('bow_twig', _twig, ('bark', 'cord', 'ash', .012, -.002, 7)),
     ):
         sculpt(make(item))
         _tip(make(item + '_tip'), *tip)

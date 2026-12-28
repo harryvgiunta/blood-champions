@@ -15,6 +15,7 @@ extends Node
 
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const Boys = preload("res://scripts/skills/the_boys.gd")
+const Raised = preload("res://scripts/skills/raised_skeletons.gd")
 const Elements = preload("res://scripts/elements.gd")
 const AbilityFx = preload("res://scripts/ability_fx.gd")
 const AbilitySignatures = preload("res://scripts/ability_signatures.gd")
@@ -378,6 +379,8 @@ func _launch_spell(actor, runner, definition: Dictionary, damage: float) -> void
 	var spell_damage := damage
 	var speed := float(effect.get("speed", 22.0))
 	var pierce := int(effect.get("pierce", 0))
+	if str(definition.id) == "bone_spear":
+		pierce += maxi(0, int(runner.active_level) - 1)
 	var radius := float(effect.get("radius", 0.0))
 	var bounces := 0
 	var plan: Dictionary = {}
@@ -481,6 +484,111 @@ func _on_beam_exit(ray, header: Dictionary) -> void:
 	_staff_send(header, "end", {"interrupted": ray.interrupted})
 
 
+## Active Lectern/RMB spell cast (`fireball`, `bone_spear`, `fire_ray`) launched
+## through `SkillRunner`: reuses the exact same `SpellProjectile`, `FireRay`,
+## `ability_blast`, `run.spell_plan`, `StaffInk`, and ENet guest mirror wire as
+## performed staff cues so blast AoE, piercing, beams, and guest visuals all stay unified.
+func launch_skill_spell(actor, id: String, rank: int, aim_point: Vector3, strike = null) -> Node3D:
+	if not _can_act(actor):
+		return null
+	var definition := AbilityRules.by_id(id)
+	if definition.is_empty():
+		return null
+	var rig = actor.rig
+	var body_combat = actor.combat
+	if rig == null or not is_instance_valid(rig) or body_combat == null or not is_instance_valid(body_combat):
+		return null
+	var effect: Dictionary = definition.get("effect", {})
+	var kind := str(effect.get("kind", ""))
+	var bonus := maxi(0, rank - 1)
+	var per_level_dmg := 0.18 if id == "bone_spear" else 0.14
+	var base_damage: float = AbilityRules.damage_for(definition, rig) * (1.0 + per_level_dmg * float(bonus))
+	var element := str(definition.get("element", Elements.FIRE))
+	var run = actor.get("roguelite")
+	if kind == "projectile":
+		var excluded: Array[RID] = [actor.get_rid()]
+		var ray := SpellProjectile.cast_ray(actor, aim_point, excluded, TARGET_MASK, body_combat.launch_direction)
+		ActionInk.cancel_load(rig, id)
+		StaffInk.release(_fx_parent(), rig, id, ray.at, ray.direction)
+		_send_release_ray(actor, id, ray.at, ray.direction, false)
+		var spell_damage := base_damage
+		var speed := float(effect.get("speed", 22.0))
+		var base_pierce := int(effect.get("pierce", 0))
+		var pierce := base_pierce + (bonus if id == "bone_spear" else 0)
+		var base_radius := float(effect.get("radius", 0.0))
+		var radius := (base_radius + 0.14 * float(bonus)) if base_radius > 0.0 else 0.0
+		var bounces := 0
+		var plan: Dictionary = {}
+		if run != null:
+			plan = run.spell_plan(spell_damage, "staff", element)
+			spell_damage = float(plan.get("damage", spell_damage))
+			speed *= float(plan.get("speed", 1.0))
+			pierce += int(plan.get("pierce", 0))
+			if radius > 0.0:
+				radius += float(plan.get("radius", 0.0))
+			bounces = int(plan.get("bounces", 0))
+		var spell := SpellProjectile.new()
+		spell.performance_id = id
+		spell.strike = strike
+		spell.element = element
+		spell.on_hit = projectile_hook(actor, spell.element)
+		spell.kind = str(effect.get("projectile", id))
+		spell.hit_mask = TARGET_MASK
+		spell.shooter = actor
+		spell.source_id = int(actor.slot)
+		spell.authoritative_damage = true
+		spell.crit = bool(plan.get("crit", false))
+		spell.proc_coeff = float(plan.get("proc", 1.0))
+		spell.bounces = bounces
+		if run != null:
+			spell.bounce_scale = run.engine.hop_scale()
+			if run.director != null:
+				spell.bounce_provider = Callable(run.director, "bounce_target")
+		if is_instance_valid(_world) and _world.has_method("_arm_projectile"):
+			_world.call("_arm_projectile", spell, actor)
+		add_child(spell)
+		spell.launch(ray.at, ray.direction, speed, spell_damage,
+			excluded, spell.hit_mask, true, rig.global_position, radius, pierce)
+		spell.source_rig = rig
+		spell.set_meta("stagger", float(effect.get("stagger", 0.0)))
+		if radius > 0.0:
+			spell.detonated.connect(_on_spell_detonated.bind(spell, body_combat))
+		_track(spell)
+		_wire_flight(spell, actor, false)
+		return spell
+	if kind == "beam":
+		var dps := base_damage * 1.4
+		var radius := float(effect.get("radius", 0.55)) + 0.04 * float(bonus)
+		var plan: Dictionary = {}
+		if run != null:
+			plan = run.spell_plan(dps, "staff", element)
+			dps = float(plan.get("damage", dps))
+			radius += float(plan.get("radius", 0.0))
+		var life := 1.15 + 0.12 * float(bonus)
+		var tick := float(effect.get("tick_seconds", 0.2))
+		var reach := float(effect.get("range", 16.0)) + 0.75 * float(bonus)
+		var stagger := float(effect.get("stagger", 0.0))
+		var ray := FireRay.new()
+		ray.name = "FireRay"
+		add_child(ray)
+		ray.ability_id = id
+		ray.strike = strike
+		ray.set_hold_source(func() -> bool: return _can_act(actor) and is_instance_valid(body_combat) and body_combat.stagger_time <= 0.0)
+		ray.launch(actor, body_combat, rig, dps, life, tick, reach, maxf(radius, 0.05), stagger)
+		ActionInk.cancel_load(rig, id)
+		ray.open_ink(ray.beam_origin, ray.beam_direction)
+		_track_beam(ray)
+		var header := _staff_header(actor, id, true)
+		if not header.is_empty():
+			_staff_send(header, "beam", {"aim": body_combat.aim_point,
+				"life": life, "reach": ray.reach, "radius": ray.radius,
+				"at": ray.beam_origin, "direction": ray.beam_direction,
+				"tick": _controller.sim_tick()})
+			ray.tree_exiting.connect(_on_beam_exit.bind(ray, header), CONNECT_ONE_SHOT)
+		return ray
+	return null
+
+
 # --- performed signs (players and hostile clones) ----------------------------
 
 func _present(actor, definition: Dictionary, cue: String, index: int,
@@ -501,6 +609,27 @@ func bind_clone(actor) -> void:
 		actor.sign_contact.connect(_on_clone_contact.bind(actor))
 		actor.spell_released.connect(_wire_flight.bind(actor, true))
 		actor.overhead_landed.connect(_on_overhead_land.bind(actor, true))
+
+
+func bind_skeleton(actor) -> void:
+	if not is_instance_valid(actor):
+		return
+	var listener := _on_skeleton_sign.bind(actor)
+	if not actor.sign_performed.is_connected(listener):
+		actor.sign_performed.connect(listener)
+		actor.sign_contact.connect(_on_skeleton_contact.bind(actor))
+		actor.spell_released.connect(_wire_flight.bind(actor, false))
+
+
+func _on_skeleton_sign(definition: Dictionary, cue: String, index: int,
+		heading: Vector3, aim: Vector3, actor) -> void:
+	if not actor.replica and not StaffInk.STAFF_IDS.has(definition.get("signature", definition.id)):
+		_send_sign(actor, definition, cue, index, heading, aim, false)
+
+
+func _on_skeleton_contact(id: String, cue: String, index: int, at: Vector3, normal: Vector3, actor) -> void:
+	if not actor.replica:
+		_send_sign(actor, {"id": id}, cue, index, normal, at, false, true)
 
 
 # Only the authority's completed downstroke can send this sign. The ordinary
@@ -545,8 +674,12 @@ func _send_sign(actor, definition: Dictionary, cue: String, index: int,
 		if actor.has_meta(&"admin_practice"):
 			event["practice_epoch"] = director.practice.run_seed
 	else:
-		event["player_id"] = _controller.player_of(actor.get_parent().caster if actor.is_boy else actor)
-		if actor.is_boy: event["boy"] = Boys.tag(actor)
+		var is_skel: bool = actor.get("skeleton_index") != null
+		var is_boy: bool = bool(actor.get("is_boy"))
+		var owner_actor = actor.caster if is_skel else (actor.get_parent().caster if is_boy else actor)
+		event["player_id"] = _controller.player_of(owner_actor)
+		if is_boy: event["boy"] = Boys.tag(actor)
+		elif is_skel: event["skeleton"] = Raised.tag(actor)
 		if int(event.player_id) <= 0:
 			return
 	if contact:
@@ -661,6 +794,7 @@ func apply_sign(event: Dictionary) -> void:
 	elif is_instance_valid(_controller):
 		actor = _controller.body_of(int(event.player_id))
 		if event.has("boy"): actor = Boys.mirror(actor, event.boy)
+		elif event.has("skeleton"): actor = Raised.mirror(actor, event.skeleton)
 	var rig: Node3D = actor.rig if is_instance_valid(actor) else null
 	var id := str(event.id)
 	var cue := str(event.cue)
@@ -740,8 +874,8 @@ func _send_release_ray(actor, id: String, at: Vector3, direction: Vector3, clone
 
 func _wire_flight(spell, actor, clone: bool) -> void:
 	var id := str(spell.performance_id)
-	if clone:
-		_send_release_ray(actor, id, spell.global_position, spell.velocity.normalized(), true)
+	if clone or actor.get("skeleton_index") != null:
+		_send_release_ray(actor, id, spell.global_position, spell.velocity.normalized(), clone)
 	var header := _staff_header(actor, id, true, clone)
 	if not header.is_empty():
 		_staff_send(header, "flight", {"at": spell.global_position, "velocity": spell.velocity})
@@ -765,16 +899,21 @@ func _staff_header(actor, id: String, travelling: bool = false, clone: bool = fa
 	if _staff_director() == null or not is_instance_valid(_controller):
 		return {}
 	# Hostile clone keys cannot collide with positive player record IDs.
-	var boy: bool = not clone and actor.is_boy
-	var caster := -1 - int(actor.clone_id) if clone else int(_controller.player_of(actor.get_parent().caster if boy else actor))
+	var skel: bool = not clone and actor.get("skeleton_index") != null
+	var boy: bool = not clone and not skel and bool(actor.get("is_boy"))
+	var owner_actor = actor.caster if skel else (actor.get_parent().caster if boy else actor)
+	var caster := -1 - int(actor.clone_id) if clone else int(_controller.player_of(owner_actor))
 	if not clone and caster <= 0:
 		return {}
 	var seq := -int(actor.ability.activation_serial)
+	if skel and not travelling:
+		seq = -100000 - int(actor.skeleton_index) * 1000 - int(actor.ability.activation_serial)
 	if travelling:
 		_next_staff_object += 1
 		seq = _next_staff_object
 	var header := {"t": "staff_fx", "player_id": caster, "seq": seq, "id": id, "hostile": clone}
 	if boy: header["boy"] = Boys.tag(actor)
+	elif skel: header["skeleton"] = Raised.tag(actor)
 	if clone:
 		header["clone"] = str(actor.name)
 		if actor.has_meta(&"admin_practice"):
@@ -838,6 +977,7 @@ func apply_staff_fx(event: Dictionary) -> void:
 			elif is_instance_valid(_controller):
 				actor = _controller.body_of(int(event.player_id))
 				if event.has("boy"): actor = Boys.mirror(actor, event.boy)
+				elif event.has("skeleton"): actor = Raised.mirror(actor, event.skeleton)
 			if not is_instance_valid(actor) or not is_instance_valid(actor.rig):
 				return
 			match str(event.beat):
@@ -1095,10 +1235,13 @@ func projectile_hook(actor, element := Elements.PHYSICAL, poison := 0.0, seconds
 	if run != null and is_instance_valid(run.director):
 		return run.hit_hook({}, element, poison, seconds)
 	var source := int(actor.slot)
+	var bow_physical := element == Elements.PHYSICAL and is_instance_valid(actor) \
+		and is_instance_valid(actor.get("rig")) and str(actor.rig.get("weapon")) == "bow"
 	return func(target, _at: Vector3, paid: float, _crit: bool, _proc: float, fire_share := 0.0) -> void:
 		if target.has_meta(&"admin_practice") or poison > 0.0:
 			var fire := paid * fire_share
-			practice_elements.apply(target, element, paid - fire, source, null, poison, seconds)
+			if not bow_physical:
+				practice_elements.apply(target, element, paid - fire, source, null, poison, seconds)
 			if fire > 0.0: practice_elements.apply(target, Elements.FIRE, fire, source)
 
 

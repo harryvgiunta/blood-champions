@@ -153,7 +153,7 @@ func live_floor() -> void:
 		await physics_frame
 		await physics_frame
 		mother.take_damage(1.0e7, hero.slot)
-		check(run.live_mobs().size() == 5 and not run.level_cleared, "a Forest sac releases a quarter brood that still counts toward the clear")
+		check(run.live_mobs().size() == 20 and not run.level_cleared, "a Forest sac releases its full brood (no 0.25 throttle) that still counts toward the clear")
 		for baby in run.live_mobs():
 			check(baby is Ocular and run._mob_events.has(str(baby.name)) and world.guards.has(baby),
 				"run births participate in targeting, kill accounting and network construction")

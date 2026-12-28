@@ -29,9 +29,6 @@ const DEFAULT_PORT := 7777
 const MIN_PORT := 1024
 const MAX_PORT := 65535
 const NAME_LENGTH := 16
-## The one world this machine plays. A folder of its own under `SaveSlots`, so a
-## save written by another build of the engine can never sit in its way.
-const WORLD_NAME := "Blood Champions"
 
 var _status: Label
 ## PLAY: open (or resume) the world and host it for friends.
@@ -269,26 +266,14 @@ func _enter_score() -> void:
 
 # --- PLAY -------------------------------------------------------------------
 
-## One footer: the world on this machine and a session opened on it. The save
-## slot is the game's own - the first launch makes it, every later launch resumes
-## it - and the port is the one this machine last hosted on, so a friend who
-## joined yesterday can join the same way today.
+## One footer: start a fresh session in Hearthstead and host it on the last
+## remembered host port so friends can join on this machine's UDP port.
 func _play() -> void:
 	if play_button.disabled:
 		return
 	var flow := get_node_or_null("/root/GameFlow")
 	if flow == null:
 		_set_status("The game is unavailable.", WARN)
-		return
-	var slots := get_node_or_null("/root/SaveSlots")
-	if slots == null:
-		_set_status("The save ledger is unavailable.", WARN)
-		return
-	var id := str(slots.active)
-	if id.is_empty() or slots.find(id) < 0:
-		id = str(slots.new_slot(WORLD_NAME))
-	if not bool(slots.bind(id)):
-		_set_status("The world could not be opened.", WARN)
 		return
 	var cache := get_node_or_null("/root/NetCache")
 	var player_name := DEFAULT_NAME if cache == null else str(cache.player_name)
@@ -304,8 +289,8 @@ func _play() -> void:
 	if cache != null:
 		cache.remember_host(player_name, port)
 	_set_status("Hosting on UDP %d. Friends JOIN on this port." % port)
-	print("BLOOD_CHAMPIONS_MENU_PLAY port=%d name=%s slot=%s" % [port, player_name, id])
-	_note("menu_play", {"port": port, "name": player_name, "slot": id})
+	print("BLOOD_CHAMPIONS_MENU_PLAY port=%d name=%s" % [port, player_name])
+	_note("menu_play", {"port": port, "name": player_name})
 	flow.play(port, player_name)
 	if play_button.disabled:
 		# Start the score at the hand-off, not while a cancelable door is open.

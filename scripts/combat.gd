@@ -35,7 +35,7 @@ const TWO_HAND_STAMINA := 24.0
 ## the arena's two crossbows. The scout bow is priced for a rapid hand - almost
 ## a recurve's shaft (35) on a nock clock (`Archer.BOW_DATA`'s
 ## `recover_seconds`) that runs at half a war bow's.
-const BASE_DAMAGE := [35.0, 38.0, 60.0, 90.0, 16.0]
+const BASE_DAMAGE := [35.0, 38.0, 60.0, 90.0, 16.0, 20.0]
 ## How far from a body an aim point may lie and still be a place that body could
 ## be shooting at. The longest ray either mode casts is 120 m, so this is the
 ## sanity bound with room to spare, not a reach.
@@ -146,6 +146,9 @@ func begin_staff() -> bool:
 # converging from the animated bow tip to the crosshair point.
 var launch_origin := Vector3.INF
 var launch_direction := Vector3.ZERO
+## Horizontal camera look direction from the latest valid camera ray, preserved
+## across close-range shoulder-parallax hits so melee stays facing the view.
+var camera_forward := Vector3.ZERO
 const CAMERA_MUZZLE_FORWARD := 0.08
 var blocking := false
 var block_time := 0.0
@@ -305,9 +308,11 @@ func set_aim(point: Vector3) -> void:
 		aim_point = point
 		update_aim()
 
-func clear_camera_ray() -> void:
+func clear_camera_ray(clear_view: bool = false) -> void:
 	launch_origin = Vector3.INF
 	launch_direction = Vector3.ZERO
+	if clear_view:
+		camera_forward = Vector3.ZERO
 
 func set_camera_ray(ray_origin: Vector3, ray_direction: Vector3) -> void:
 	# Physics arrows follow the exact center crosshair, not a converging line
@@ -322,6 +327,9 @@ func set_camera_ray(ray_origin: Vector3, ray_direction: Vector3) -> void:
 	var direction := ray_direction.normalized()
 	if direction.length_squared() < 0.5:
 		return
+	var cam_flat := Vector3(direction.x, 0.0, direction.z)
+	if cam_flat.length_squared() >= 0.0001:
+		camera_forward = cam_flat.normalized()
 	var anchor: Vector3 = actor.global_position
 	var crouch = actor.get("crouch")
 	anchor.y += crouch.camera_height() if is_instance_valid(crouch) else 1.2
@@ -415,12 +423,18 @@ static func throw_interval(reduction: float, skill_id: String = "throw", rank :=
 	return maxf(MIN_THROW_COOLDOWN, base * (1.0 - reduction))
 
 func _skill(secondary: bool) -> String:
-	return actor.skill_for(secondary) if is_instance_valid(actor) and actor.has_method("skill_for") else "throw"
+	return actor.skill_for(secondary) if is_instance_valid(actor) and actor.has_method("skill_for") else ""
 
 func skill_interval(secondary := false) -> float:
+	var id := _skill(secondary)
+	if id.is_empty():
+		return MIN_THROW_COOLDOWN
 	var run = actor.get("roguelite") if is_instance_valid(actor) else null
 	var reduction: float = run.engine.stat("throw_cooldown_reduction") if is_instance_valid(run) else 0.0
-	return throw_interval(reduction, _skill(secondary), SkillRules.level(actor))
+	var rank := SkillRules.level(actor)
+	if is_instance_valid(run) and run.has_method("effective_skill_level") and id != "throw":
+		rank = maxi(rank, int(run.effective_skill_level(id)))
+	return throw_interval(reduction, id, rank)
 
 func skill_cooldown(secondary := false) -> float:
 	return skill_f_cooldown if secondary else throw_cooldown
@@ -432,6 +446,9 @@ func set_skill_cooldown(secondary: bool, seconds: float) -> void:
 ## An instant skill does not steal the weapon's action. In particular the
 ## player may keep a spell or bow button held.
 func _instant_skill(predicted: bool, secondary: bool) -> bool:
+	var id := _skill(secondary)
+	if id.is_empty():
+		return false
 	if not actor.alive or actor.downed or actor.floor_pending or rig.weapon == "none" \
 			or stagger_time > 0.0 or rig.is_consuming() or not _throw_available(secondary):
 		return false
@@ -463,7 +480,10 @@ func can_throw(secondary := false) -> bool:
 
 ## The press commits the selected skill, with no second input or draw timer.
 func begin_throw(secondary := false) -> bool:
-	if _skill(secondary) != "throw":
+	var id := _skill(secondary)
+	if id.is_empty():
+		return false
+	if id != "throw":
 		return _instant_skill(false, secondary)
 	return _human_ready() and _throw_weapon(secondary, weapon_attack.is_valid())
 
@@ -487,16 +507,19 @@ func _throw_weapon(secondary: bool, pay_stamina: bool) -> bool:
 ## A melee proc launches a copy without interrupting the swing, redirecting
 ## the player's aim, or resetting the hand's independent recovery clock.
 func can_trigger_throw(secondary := false) -> bool:
-	return rig.weapon != "none" and stagger_time <= 0.0 and _throw_available(secondary) \
-		and actor.stamina >= skill_stamina(actor)
+	return not _skill(secondary).is_empty() and rig.weapon != "none" and stagger_time <= 0.0 \
+		and _throw_available(secondary) and actor.stamina >= skill_stamina(actor)
 
 func trigger_throw(at: Vector3, secondary := false) -> void:
+	var id := _skill(secondary)
+	if id.is_empty():
+		return
 	var origin: Vector3 = rig.get_throw_origin()
 	var direction := origin.direction_to(at)
 	if direction.is_zero_approx() or not _throw_available(secondary) or not Stamina.spend_price(actor, skill_stamina(actor)):
 		return
 	set_skill_cooldown(secondary, skill_interval(secondary))
-	if _skill(secondary) != "throw":
+	if id != "throw":
 		skill_requested.emit(at, secondary)
 	else:
 		_emit_throw(origin, direction, rig.throw_speed(), 1.0, rig.throw_weapon_name(), rig.throw_weapon_index(), secondary)
@@ -893,14 +916,16 @@ func _on_melee_started(hand: String) -> void:
 	# a horizontal shaft must not pass harmlessly over short grounded foes.
 	# Overheads and thrusts retain their precise moving-weapon contacts.
 	state.diagonal = rig.is_diagonal_swing(hand)
+	state.variant = rig.melee_variant(hand)
+	state.cleave = state.diagonal or state.variant in ["rising_return", "hewing_cut"]
 	state.follows_edge = state.diagonal and hand == "right" and rig.is_one_hand_shortsword()
 	state.reach = rig.melee_reach(hand) + extra_reach
 	state.half_angle = rig.melee_half_angle(hand)
-	state.variant = rig.melee_variant(hand)
 	# Whether the piece in the main hand is swung with both: a two-handed
 	# overhead that kills is the one cut that takes a body in two.
 	state.two_handed = hand == "right" and not state.staff and rig.swings_two_handed()
-	state.side = 1.0 if rig.melee_variant(hand) == "diagonal_right" else -1.0
+	state.side = -1.0 if state.variant == "diagonal_left" else 1.0
+	state.forward = _melee_forward(actor.global_position if is_instance_valid(actor) else rig.global_position)
 	state.cut = 0.0
 	state.max_victims = _swing_victim_cap(hand)
 	# Snapshot lag window for this swing so a later RPC/frame cannot overwrite it mid-cut.
@@ -963,6 +988,21 @@ func _clear_shortsword_guide() -> void:
 
 func _presentation_aim() -> Vector3:
 	if _shortsword_guide == Vector3.INF:
+		if is_instance_valid(rig) and rig.weapon in ["sword", "dagger", "dual"]:
+			var feet_pos: Vector3 = rig.global_position
+			var to_aim: Vector3 = aim_point - feet_pos
+			to_aim.y = 0.0
+			var dist_sq := to_aim.length_squared()
+			if camera_forward.length_squared() > 0.5:
+				if dist_sq < 1.25 * 1.25 and (dist_sq < 0.0001 or to_aim.normalized().dot(camera_forward) < 0.75):
+					return Vector3(feet_pos.x + camera_forward.x * 2.5, aim_point.y, feet_pos.z + camera_forward.z * 2.5)
+			else:
+				var face: Vector3 = -rig.global_basis.z
+				face.y = 0.0
+				if face.length_squared() >= 0.0001 and dist_sq < 0.85 * 0.85:
+					var f := face.normalized()
+					if dist_sq < 0.0001 or to_aim.normalized().dot(f) < 0.35:
+						return Vector3(feet_pos.x + f.x * 2.5, aim_point.y, feet_pos.z + f.z * 2.5)
 		return aim_point
 	if rig.has_melee("right") and rig._roll_progress < 0.0:
 		var feet: Vector3 = rig.global_position
@@ -1010,11 +1050,16 @@ func _on_melee_sweep(hand: String, previous_base: Vector3, previous_tip: Vector3
 		return
 	# Present and rewound sector contacts share one crossing order and cap.
 	# Both worlds consume the same angular interval, not just its final angle.
-	if state.diagonal or (not state.staff and rig._roll_progress >= 0.0):
+	if bool(state.get("cleave", state.diagonal)) or (not state.staff and rig._roll_progress >= 0.0):
 		_sweep_cleave(hand, state, previous_tip, current_tip)
 		return
 	_sweep_blade(hand,state,previous_base,previous_tip,current_base,current_tip,radius)
 	_lag_melee_strike(hand,state,previous_base,previous_tip,current_base,current_tip,radius)
+	if _can_damage_melee(hand, state):
+		var progress: float = rig.melee_cut_progress(hand)
+		var assist_at := 0.38 if str(state.get("variant", "")) == "stab" else 0.44
+		if progress >= assist_at:
+			_sweep_frontal_assist(hand, state)
 
 func _sweep_blade(hand: String, state: Dictionary, previous_base: Vector3, previous_tip: Vector3,
 		current_base: Vector3, current_tip: Vector3, radius: float) -> void:
@@ -1117,16 +1162,123 @@ class CleaveSlice:
 			previous = corner
 		return false
 
+## Stable horizontal forward vector for melee sweeps and cones.
+## When the shoulder camera's aim_point hits a hugging foe or the ground right
+## beside/behind the player's torso, fall back to camera/character facing so
+## point-blank swings never twist sideways or backwards.
+func _melee_forward(origin: Vector3) -> Vector3:
+	var face: Vector3 = -rig.global_basis.z if is_instance_valid(rig) else Vector3.FORWARD
+	face.y = 0.0
+	var has_face: bool = face.length_squared() >= 0.0001
+	if has_face:
+		face = face.normalized()
+	var to_aim: Vector3 = aim_point - origin
+	to_aim.y = 0.0
+	var dist_sq := to_aim.length_squared()
+	if camera_forward.length_squared() > 0.5:
+		if dist_sq < 1.25 * 1.25:
+			if dist_sq < 0.0001 or to_aim.normalized().dot(camera_forward) < 0.75:
+				return camera_forward
+		elif to_aim.normalized().dot(camera_forward) < 0.0:
+			return camera_forward
+		return to_aim.normalized()
+	if dist_sq < 0.85 * 0.85:
+		if has_face and (dist_sq < 0.0001 or to_aim.normalized().dot(face) < 0.35):
+			return face
+		return to_aim.normalized() if dist_sq >= 0.0001 else Vector3.FORWARD
+	return to_aim.normalized()
+
+
+## Scenery-only melee sight check: vertical walls/pillars block, while gentle
+## floor slopes under low or point-blank targets do not swallow a hit.
+func _melee_line_clear(space: PhysicsDirectSpaceState3D, contact: Vector3, excluded: Array) -> bool:
+	var chest: Vector3 = actor.global_position + Vector3(0, 1.0 - 0.45 * float(rig._crouch_amount), 0)
+	var rids: Array[RID] = []
+	for item in excluded:
+		if item is RID:
+			rids.append(item)
+	_melee_sight_query.from = chest
+	_melee_sight_query.to = contact
+	_melee_sight_query.exclude = rids
+	var ray_hit: Dictionary = space.intersect_ray(_melee_sight_query)
+	if ray_hit.is_empty():
+		return true
+	if float((ray_hit.get("normal", Vector3.ZERO) as Vector3).y) > 0.65:
+		var raised := Vector3(contact.x, maxf(contact.y, actor.global_position.y + 0.55), contact.z)
+		if raised.y > contact.y + 0.02:
+			_melee_sight_query.to = raised
+			return space.intersect_ray(_melee_sight_query).is_empty()
+	return false
+
+
+## Point-blank and frontal lane guarantee for overhead chops and thrusts:
+## runs after precision blade contact (preserving headshots) so enemies right on
+## top of the player or inside weapon reach never slip under or around the arc.
+func _sweep_frontal_assist(hand: String, state: Dictionary) -> void:
+	if not _can_damage_melee(hand, state):
+		return
+	var forward: Vector3 = state.get("forward", Vector3.ZERO) as Vector3
+	if forward.length_squared() < 0.5:
+		forward = _melee_forward(actor.global_position)
+	var right := forward.cross(Vector3.UP)
+	var reach := maxf(0.8, float(state.reach))
+	var is_stab := str(state.get("variant", "")) == "stab"
+	var half_width := 0.42 if is_stab else 0.58
+	var space := actor.get_world_3d().direct_space_state
+	_blast_shape.radius = reach * 0.55 + half_width
+	_blast_query.transform = Transform3D(Basis.IDENTITY, actor.global_position + forward * (reach * 0.45) + Vector3.UP * 0.85)
+	_blast_query.collision_mask = target_mask
+	_blast_query.exclude = state.exclude
+	var hits := space.intersect_shape(_blast_query, MAX_CLEAVE_CONTACTS)
+	if hits.is_empty():
+		return
+	var origin := actor.global_position
+	var candidates: Array[Dictionary] = []
+	for hit in hits:
+		var body: CollisionObject3D = hit.collider
+		if body == actor or not _strikeable(body) or state.victims.has(body.get_instance_id()):
+			continue
+		var owner_id := body.shape_find_owner(hit.shape)
+		var centre := body.to_global(body.shape_owner_get_transform(owner_id).origin)
+		var dy := centre.y - origin.y
+		if dy < CLEAVE_BOTTOM - 0.55 or dy > CLEAVE_TOP + 0.55:
+			continue
+		var flat := centre - origin
+		flat.y = 0.0
+		var along := flat.dot(forward)
+		var across := absf(flat.dot(right))
+		# Include enemies hugging the chest (-0.12m) out to full weapon reach.
+		if along < -0.12 or along > reach + 0.35:
+			continue
+		var lane_half := half_width + (0.22 if along < 0.75 else 0.12)
+		if across > lane_half:
+			continue
+		hit.centre = centre
+		hit.dist_sq = flat.length_squared()
+		candidates.append(hit)
+	if candidates.size() > 1:
+		candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return float(a.dist_sq) < float(b.dist_sq))
+	for hit in candidates:
+		if not _can_damage_melee(hand, state):
+			return
+		var unit = hit.collider
+		if state.victims.has(unit.get_instance_id()):
+			continue
+		var contact: Vector3 = hit.centre
+		if unit.has_method("get_aim_position"):
+			contact.y = unit.get_aim_position().y
+		contact.y = clampf(contact.y, origin.y + CLEAVE_BOTTOM + 0.05, origin.y + CLEAVE_TOP - 0.05)
+		if not _melee_line_clear(space, contact, state.exclude):
+			continue
+		state.exclude.append(hit.rid)
+		_resolve_melee_contact(hand, state, unit, contact, false)
+
+
 func _sweep_cleave(hand: String, state: Dictionary, previous_tip: Vector3, current_tip: Vector3) -> void:
 	# Sweep a body-height sector in the same direction and active interval as
 	# the visible diagonal. It reaches point-blank and short foes without
 	# demanding that a thin animated blade cross their exact height.
-	var forward: Vector3 = aim_point-rig.global_position
-	forward.y = 0.0
-	if forward.length_squared() < 0.0001:
-		forward = -rig.global_basis.z
-		forward.y = 0.0
-	forward = forward.normalized()
+	var forward := _melee_forward(rig.global_position)
 	var right := forward.cross(Vector3.UP)
 	var cut: float = rig.melee_cut_curve(hand)
 	var angle_from: float
@@ -1171,10 +1323,33 @@ func _sweep_cleave(hand: String, state: Dictionary, previous_tip: Vector3, curre
 		_cleave_query.exclude = merged_exclude
 	var space := actor.get_world_3d().direct_space_state
 	var hits := space.intersect_shape(_cleave_query,MAX_CLEAVE_CONTACTS)
+	var seen_rids: Dictionary = {}
 	for hit in hits:
 		var body: CollisionObject3D = hit.collider
 		var owner_id := body.shape_find_owner(hit.shape)
 		hit.centre = body.to_global(body.shape_owner_get_transform(owner_id).origin)
+		seen_rids[hit.rid] = true
+	# Point-blank chest/shoulder overlap once the swing crosses into the frontal sector:
+	# ensures foes crowding directly on top of the player are never missed by the
+	# 0-width wedge apex while never hitting foes behind the player's back.
+	if cut >= 0.30:
+		_blast_shape.radius = 0.58
+		_blast_query.transform = Transform3D(Basis.IDENTITY, actor.global_position + forward * 0.38 + Vector3.UP * 0.85)
+		_blast_query.collision_mask = target_mask
+		_blast_query.exclude = _cleave_query.exclude
+		for pb_hit in space.intersect_shape(_blast_query, 16):
+			if seen_rids.has(pb_hit.rid):
+				continue
+			var pb_body: CollisionObject3D = pb_hit.collider
+			var pb_owner := pb_body.shape_find_owner(pb_hit.shape)
+			var pb_centre := pb_body.to_global(pb_body.shape_owner_get_transform(pb_owner).origin)
+			var pb_flat := pb_centre - actor.global_position
+			pb_flat.y = 0.0
+			if pb_flat.dot(forward) < -0.12:
+				continue
+			pb_hit.centre = pb_centre
+			seen_rids[pb_hit.rid] = true
+			hits.append(pb_hit)
 	if not frame.is_empty():
 		_append_rewound_cleave_hits(hits, state, frame, slice)
 	_sort_cleave_hits(hits,forward,right,float(state.side))
@@ -1189,12 +1364,9 @@ func _sweep_cleave(hand: String, state: Dictionary, previous_tip: Vector3, curre
 			contact.y = unit.get_aim_position().y + float(hit.get("height_shift", 0.0))
 		contact.y = clampf(contact.y,actor.global_position.y+CLEAVE_BOTTOM+0.05,
 			actor.global_position.y+CLEAVE_TOP-0.05)
-		_melee_sight_query.from = actor.global_position+Vector3(0,1.0-0.45*rig._crouch_amount,0)
-		_melee_sight_query.to = contact
-		_melee_sight_query.exclude = state.exclude
 		# Scenery occludes each target, not the entire crowd: hitting a wall on
 		# one flank cannot swallow the clear part of the same cut.
-		if not space.intersect_ray(_melee_sight_query).is_empty():
+		if not _melee_line_clear(space, contact, state.exclude):
 			continue
 		state.exclude.append(hit.rid)
 		_resolve_melee_contact(hand,state,unit,contact,false)
@@ -1267,16 +1439,27 @@ func _sweep_capsule(space: PhysicsDirectSpaceState3D, hand: String, state: Dicti
 	_melee_query.transform = pose
 	_melee_query.motion = Vector3.ZERO
 	var world_fraction := 1.0
+	var world_blocked_wall := false
 	_melee_query.collision_mask = 1
 	_melee_query.exclude = state.exclude
 	# cast_motion ignores initial overlaps; test those explicitly first.
-	if not space.get_rest_info(_melee_query).is_empty():
+	# Only solid walls/cover block a blade — grazing the walkable floor beneath
+	# your feet during a downward or low swing must never cancel damage.
+	var rest_world: Dictionary = space.get_rest_info(_melee_query)
+	if not rest_world.is_empty() and float((rest_world.get("normal", Vector3.ZERO) as Vector3).y) <= 0.65:
 		state.blocked = true
 		return
 	_melee_query.motion = motion
 	if not motion.is_zero_approx():
 		var world_cast := space.cast_motion(_melee_query)
-		world_fraction = world_cast[0]
+		if world_cast[0] < 1.0:
+			_melee_query.transform.origin = center + motion * world_cast[1]
+			_melee_query.motion = Vector3.ZERO
+			var cast_world: Dictionary = space.get_rest_info(_melee_query)
+			if cast_world.is_empty() or float((cast_world.get("normal", Vector3.ZERO) as Vector3).y) <= 0.65:
+				world_fraction = world_cast[0]
+				world_blocked_wall = true
+			_melee_query.transform = pose
 	_melee_query.collision_mask = target_mask
 	for contact in MAX_SWEEP_CONTACTS:
 		if not _can_damage_melee(hand,state):
@@ -1322,7 +1505,7 @@ func _sweep_capsule(space: PhysicsDirectSpaceState3D, hand: String, state: Dicti
 		var headshot: bool = not rig.is_diagonal_swing(hand) and (Hitbox.blade_headshot(unit,base_from,tip_from,radius) \
 			or Hitbox.blade_headshot(unit,base_to,tip_to,radius))
 		_resolve_melee_contact(hand,state,unit,hit.point,headshot)
-	if world_fraction < 1.0:
+	if world_blocked_wall and world_fraction < 1.0:
 		# An authored animation may continue beyond a wall; it must not resume
 		# damage on the far side in the next sample of this same swing.
 		state.blocked = true
@@ -1723,12 +1906,9 @@ func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 	if frame.is_empty():
 		return 0
 	var space := actor.get_world_3d().direct_space_state
-	var forward: Vector3 = aim_point - centre if heading.is_zero_approx() else heading
-	forward.y = 0.0
+	var forward: Vector3 = _melee_forward(centre) if heading.is_zero_approx() else Vector3(heading.x, 0.0, heading.z).normalized()
 	if forward.length_squared() < 0.0001:
-		forward = -rig.global_basis.z
-		forward.y = 0.0
-	forward = forward.normalized()
+		forward = _melee_forward(centre)
 	var right := forward.cross(Vector3.UP)
 	var half := deg_to_rad(clampf(arc_degrees,0.0,360.0))*0.5
 	var struck := 0
@@ -1753,7 +1933,9 @@ func _lag_area_strike(centre: Vector3, radius: float, damage: float,
 		if not ring and arc_degrees < 359.5:
 			var offset: Vector3 = historical - centre
 			offset.y = 0.0
-			if absf(atan2(offset.dot(right),offset.dot(forward))) > half:
+			var planar_dist := offset.length()
+			var body_angle := asin(clampf(0.42 / maxf(planar_dist, 0.42), 0.0, 1.0)) if planar_dist < 0.85 and offset.dot(forward) >= -0.15 else 0.0
+			if absf(atan2(offset.dot(right),offset.dot(forward))) > half + body_angle:
 				continue
 		matched.append([historical.distance_squared_to(centre), row, candidate])
 	if matched.size() > max_victims - victims.size():
@@ -1802,19 +1984,17 @@ func _ability_area(centre: Vector3, radius: float, damage: float,
 		return 0
 	if actor.get("alive") == false or radius <= 0.0:
 		return 0
+	var area_exclude: Array[RID] = [actor.get_rid()]
 	var state := {
 		"active": true, "blocked": false, "weapon": rig.weapon,
 		"damage": damage, "diagonal": false, "reach": radius, "strike": strike,
-		"victims": victims, "exclude": [actor.get_rid()],
+		"victims": victims, "exclude": area_exclude,
 		"variant": "ability", "force_origin": centre,
 		"melee_foley": melee_foley, "element": element,
 	}
-	var forward: Vector3 = aim_point - centre if heading.is_zero_approx() else heading
-	forward.y = 0.0
+	var forward: Vector3 = _melee_forward(centre) if heading.is_zero_approx() else Vector3(heading.x, 0.0, heading.z).normalized()
 	if forward.length_squared() < 0.0001:
-		forward = -rig.global_basis.z
-		forward.y = 0.0
-	forward = forward.normalized()
+		forward = _melee_forward(centre)
 	var right := forward.cross(Vector3.UP)
 	var half := deg_to_rad(clampf(arc_degrees,0.0,360.0))*0.5
 	_blast_shape.radius = radius
@@ -1845,17 +2025,15 @@ func _ability_area(centre: Vector3, radius: float, damage: float,
 		var offset: Vector3 = unit.global_position - centre
 		offset.y = 0.0
 		if not ring and float(arc_degrees) < 359.5:
+			var planar_dist := offset.length()
+			var body_angle := asin(clampf(0.42 / maxf(planar_dist, 0.42), 0.0, 1.0)) if planar_dist < 0.85 and offset.dot(forward) >= -0.15 else 0.0
 			var angle := atan2(offset.dot(right),offset.dot(forward))
-			if absf(angle) > half:
+			if absf(angle) > half + body_angle:
 				continue
 		var contact: Vector3 = unit.get_aim_position() if unit.has_method("get_aim_position") \
 			else unit.global_position
-		if require_sight:
-			_melee_sight_query.from = actor.global_position+Vector3(0,1.1-0.45*rig._crouch_amount,0)
-			_melee_sight_query.to = contact
-			_melee_sight_query.exclude = state.exclude
-			if not space.intersect_ray(_melee_sight_query).is_empty():
-				continue
+		if require_sight and not _melee_line_clear(space, contact, state.exclude):
+			continue
 		state.exclude.append(hit.rid)
 		var outcome := _resolve_melee_contact("right",state,unit,contact,false)
 		if on_contact.is_valid(): on_contact.call(contact, contact.direction_to(centre))

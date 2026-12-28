@@ -84,10 +84,10 @@ const BOW := {
 	"briar_volley": ["bow_short", [0.0], 2, 30.4, 1, 0.26],
 }
 ## weapon, release time, damage, pierce contacts, blast reaches flank, duration.
-## Nonstarters deliberately execute beside the guaranteed 36-damage Fireball.
+## Nonstarters deliberately execute beside the guaranteed 18-damage Fireball.
 const STAFF := {
-	"fireball": ["staff_fire", 0.50, 36.0, 1, true, 1.2],
-	"bone_spear": ["staff_bone", 0.46, 55.0, 4, false, 1.15],
+	"fireball": ["staff_fire", 0.50, 18.0, 1, true, 1.2],
+	"bone_spear": ["staff_bone", 0.46, 38.5, 4, false, 1.15],
 	"cinder_lance": ["staff_fire", 0.26, 70.0, 5, false, 0.55],
 	"grave_bloom": ["staff_bone", 0.34, 50.0, 1, true, 0.7],
 	"splinter_bolt": ["staff_bone", 0.28, 32.0, 2, false, 0.70],
@@ -447,21 +447,29 @@ func staff_case(id: String, row: Array) -> void:
 	await synchronize()
 	start()
 	var rate: float = body.ability.playback_rate
-	var primary: bool = id in ["fireball", "splinter_bolt", "orrery_seed"]
+	var primary_id: String = Rules.primary_starter(body.rig)
+	var primary: bool = id == primary_id or id in ["fireball", "splinter_bolt", "orrery_seed"]
 	until((minf(float(row[1]), 0.50) - 0.001) / rate)
 	near(total_paid(), 0.0, "staff windup cannot wound before release")
 	until((float(row[5]) - 0.001) / rate)
 	check(not finished.has(id), "spell retains its own authored duration")
 	until((maxf(float(row[5]), 1.2) + 0.02) / rate + 1.5)
 	completed(id)
-	var expected: float = float(row[2]) * case_power * (int(row[3]) + (1 if row[4] else 0))
+	var direct_hits: int = mini(6, int(row[3]) + (case_rank - 1 if id == "bone_spear" else 0))
+	var expected: float = float(row[2]) * case_power * (direct_hits + (1 if row[4] else 0))
+	var primary_flank := 0.0
 	if not primary:
-		expected += 36.0
-		if terminal == 0: expected += 36.0
+		if primary_id == "bone_spear":
+			expected += 38.5 * 4.0
+		else:
+			expected += 18.0
+			if terminal == 0:
+				expected += 18.0
+				primary_flank = 18.0
 	near(total_paid(), expected, "real direct/piercing/blast damage plus guaranteed primary")
 	check(launched.size() == (1 if primary else 2), "exact primary and parallel spell launches")
 	near(targets[7].health, 10000.0, "spell cannot wound outside blast radius")
-	if row[4]: near(10000.0 - targets[6].health, float(row[2]) * case_power + (36.0 if not primary and terminal == 0 else 0.0), "terminal blast reaches off-axis body exactly once")
+	if row[4]: near(10000.0 - targets[6].health, float(row[2]) * case_power + primary_flank, "terminal blast reaches off-axis body exactly once")
 	else: near(targets[6].health, 10000.0, "nonexplosive spell leaves off-axis body untouched")
 	await drain()
 	print("CATALOG_CASE id=", id, " rank=", case_rank, " class=player health_loss=", total_paid(), " hits=", receipts())
@@ -502,7 +510,7 @@ func beam_case() -> void:
 	check(not body.ability.active and not body.ability._layers.is_empty(), "ray layer keeps its own long clock after primary recovery")
 	until(2.42)
 	completed("fire_ray")
-	near(10000.0 - targets[0].health, 120.0 * case_power + 36.0, "ranked beam plus unranked primary burst")
+	near(10000.0 - targets[0].health, 120.0 * case_power + 18.0, "ranked beam plus unranked primary burst")
 	near(10000.0 - targets[1].health, 120.0 * case_power, "far body takes full two-point-four-second beam integral")
 	near(targets[2].health, 10000.0, "off-axis body never burns")
 	check(targets[1].paid.size() == 12, "twelve authored beam ticks, no finish tick duplication")

@@ -64,7 +64,8 @@ static func apply(rig, loadout: Dictionary, hands_only := false) -> void:
 	var armor: Variant = loadout.get("armor")
 	if armor is int and armor >= 0 and armor <= ArmorData.PIECE_MASK:
 		pieces = ArmorData.unpack(armor)
-	var kit := State.build_loadout(main, off, pieces)
+	var starter_mask := int(rig.starter_armor_mask) if hands_only else int(loadout.get("starter_armor_mask", 0))
+	var kit := State.build_loadout(main, off, pieces, starter_mask)
 	if hands_only:
 		kit["gear_stats"] = rig.gear_stats # Never accept stat values from a wire kit.
 	var choices: Variant = loadout.get("starter_choices")

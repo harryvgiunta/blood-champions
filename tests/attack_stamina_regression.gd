@@ -65,6 +65,8 @@ func equip(main: String, off := "", discount := 0) -> void:
 	body.revive()
 	body.teleport_to(Vector3.ZERO, 0.0)
 	body.rig.apply_loadout(State.build_loadout(main, off, {}))
+	body.skill_id = "throw"
+	body.skill_f_id = "fan_of_knives"
 	player.engine.replace_stacks({"efficient_attacks": discount} if discount > 0 else {})
 	player.set_weapon(main)
 	player.apply_stats()
@@ -270,7 +272,7 @@ func wearable_power() -> void:
 	world.abilities.bind_body(body)
 	player.ability_levels["fireball"] = 2
 	check(body.combat.begin_staff(), "powered staff begins its starter")
-	var expected: float = (50.0 + 5.0) * 1.2 * 0.72 * Rules.proc_power("fireball", 2) * player.active_profile().damage_mult
+	var expected: float = (50.0 + 5.0) * 1.2 * 0.36 * Rules.proc_power("fireball", 2) * player.active_profile().damage_mult
 	body.ability.advance(0.51 / body.ability.playback_rate)
 	var bolts: Array = world.abilities.missiles()
 	check(bolts.size() == 1, "starter releases one live projectile")

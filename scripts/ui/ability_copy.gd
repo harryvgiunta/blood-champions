@@ -39,14 +39,17 @@ func _init(row: Dictionary, rank: int, staff_cast: bool) -> void:
 	element = str(row.element)
 	tint = Elements.tint(element)
 	if damage > 0.0:
-		var benefit := Elements.summary(element)
-		if effect.has("poison_dps"):
-			# This arrow replaces the standard dose; it doesn't apply both.
-			benefit = "Poison: %s damage/s for %ss at full draw. Slows %d%%." % [
-				_num(float(effect.poison_dps) * power), _num(effect.poison_seconds), Elements.POISON_SLOW * 100]
-		status = "%s · %s Max %d stacks." % [element.capitalize(), benefit, Elements.CAP]
-		if element == Elements.ICE:
-			status += " Freeze cooldown: %ds." % Elements.FREEZE_REST
+		if Rules.type_of(row) == Rules.TYPE_BOW and element == Elements.PHYSICAL:
+			status = "Physical · No innate bleed."
+		else:
+			var benefit := Elements.summary(element)
+			if effect.has("poison_dps"):
+				# This arrow replaces the standard dose; it doesn't apply both.
+				benefit = "Poison: %s damage/s for %ss at full draw. Slows %d%%." % [
+					_num(float(effect.poison_dps) * power), _num(effect.poison_seconds), Elements.POISON_SLOW * 100]
+			status = "%s · %s Max %d stacks." % [element.capitalize(), benefit, Elements.CAP]
+			if element == Elements.ICE:
+				status += " Freeze cooldown: %ds." % Elements.FREEZE_REST
 	outcome = _result(row, effect, power, damage)
 	# Keep the specific gesture (a hooked cut, a headbutt, two high/low
 	# stabs) separate from the numbers shared by a whole effect family.

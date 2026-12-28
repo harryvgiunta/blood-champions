@@ -29,6 +29,7 @@ def flexible_parts(make):
         ('bow_long', 'oak', 'red', 'ash', .019, .027),
         ('xbow_heavy', 'iron', 'steel', 'brass', .017, .025),
         ('xbow_auto', 'iron', 'steel', 'edge', .012, .016),
+        ('bow_twig', 'bark', 'ash', 'char', .011, .015),
     ]:
         m = make(name + '_limb')
         # A tiny scarf beyond the end planes closes the outside of a bent

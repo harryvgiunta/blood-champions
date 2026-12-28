@@ -48,16 +48,17 @@ func _run() -> void:
 	var second: int = warband.enlist_player("The visitor", [town.controller.player_for_peer(1)])
 	other = town.controller.spawn_player(2, second, town.spawn_posts()[1], true)
 	check(other != null and other != actor, "the visitor has an independent character")
-	ids = Registry.all_ids().filter(func(id): return State.ITEMS.get(id, {}).get("slot") == "main")
-	ids.append_array(["shield_wood", "shield_buckler", "shield_kite", "shield_tower"])
+	ids = Registry.armory_ids()
+	check(ids.size() == 6, "starter armory displays exactly the 6 starter kits (%d)" % ids.size())
 	for id: String in State.ITEMS:
 		if id not in ids:
-			check(not room.service_point("armory_item:" + id).is_finite(), "no town stand for field gear: " + id)
+			check(not room.service_point("armory_item:" + id).is_finite(), "no town stand for non-starter gear: " + id)
+	check(not room.service_point("armory_skills").is_finite(), "no town Skill Lectern exists in the starter armory")
 	var entrance: Vector3 = room.threshold_point()
 	var outward: Vector3 = room.global_basis.z.normalized()
 	var approach := entrance + outward * 12.0
 	var inside := entrance - outward * 8.0
-	var foot: Vector3 = town.service_point("armory_item:bow_long")
+	var foot: Vector3 = town.service_point("armory_item:bow_twig")
 	check(room.contains(foot) and not room.contains(approach) and room.contains(inside), "the open threshold separates the square from the benches")
 	check(absf(entrance.y - town.global_position.y) < .15 and town.to_local(approach).length() < town.WALL_RADIUS, "the approach starts within the stockade on the hall's ground level")
 	check(town.service_at(entrance).is_empty(), "crossing the doorway has no R action")

@@ -377,7 +377,8 @@ func check_bodies() -> void:
 ## fitted watcher skins keep their source armature in the scene, and the blood
 ## field used to measure that dead rest pose: the stains stayed behind in the
 ## air while the body walked and swung. One body per species is measured, and
-## the stain's parent chain is the check, because that is what makes it move.
+## Body blood tints the skin/armor material actually rendered on the live
+## creature without spawning detached floating decal meshes.
 func check_blood() -> void:
 	var seen := {}
 	for raw in _samples:
@@ -402,13 +403,33 @@ func check_blood() -> void:
 			if child.has_meta("blood_stain"):
 				soak = child as MeshInstance3D
 				break
-		check(soak != null, "%s's wound leaves body blood" % species)
-		if soak != null:
-			check(rig.skeleton.is_ancestor_of(soak),
-				"%s's wound rides the animated skeleton" % species)
+		check(soak == null, "%s's wound leaves no floating BloodSoak mesh" % species)
+		check(_blood_tint_amount(skin_root) > 0.0,
+			"%s's wound tints its worn armor/skin material" % species)
 		field.clear_all()
+		check(is_zero_approx(_blood_tint_amount(skin_root)),
+			"%s's blood tint clears cleanly" % species)
 		field.queue_free()
 		await process_frame
+
+
+func _blood_tint_amount(skin_root: Node3D) -> float:
+	var best := 0.0
+	for child in skin_root.find_children("*", "MeshInstance3D", true, false):
+		var part := child as MeshInstance3D
+		if part == null or part.mesh == null or part.skin == null or not part.is_visible_in_tree():
+			continue
+		for surface in part.mesh.get_surface_count():
+			var mat := part.get_active_material(surface)
+			if mat == null:
+				continue
+			var next := mat.next_pass as ShaderMaterial
+			while next != null:
+				if next.has_meta("blood_tint"):
+					best = maxf(best, float(next.get_shader_parameter(&"amount")))
+					break
+				next = next.next_pass as ShaderMaterial
+	return best
 
 
 func check_pairs() -> void:

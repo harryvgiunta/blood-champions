@@ -126,12 +126,17 @@ func _personal_gear() -> void:
 		check(at > index, "all four sections appear in reading order: " + str(heading))
 		index = at
 	var starter := Rules.primary_starter(game.controller.active_body().rig)
-	check(sheet.ability_rows.has(starter) and sheet.slot_rows.main.item_id == "bow_long", "starter and equipped weapon coexist on one screen")
+	check(sheet.ability_rows.has(starter) and sheet.slot_rows.main.item_id == "bow_twig", "starter and equipped weapon coexist on one screen")
 	check(sheet.slot_rows.size() == Equipment.SLOTS.size(), "all seven worn slots remain distinct")
 	for slot: String in Equipment.SLOTS:
 		check(_words(sheet.slot_rows[slot].button.get_parent()).contains(Equipment.slot_label(slot)), "the worn slot has its plain label: " + slot)
 	check(_words(sheet._column).contains("Right-click an owned item to drop it."), "the inventory explains its right-click drop gesture")
 	var body = game.controller.active_body()
+	check(not sheet._shelves.cells.has("skill:F") and not sheet._shelves.cells.has("skill:G"),
+		"fresh characters show no unearned F/G skills before buying at a Lectern")
+	body.skill_id = "throw"
+	body.skill_f_id = "fan_of_knives"
+	sheet.refresh()
 	for binding: String in ["F", "G"]:
 		var special: Button = sheet._shelves.cells.get("skill:" + binding)
 		if not check(special != null and special.icon != null, "the inventory separates %s from the starter" % binding): return
@@ -151,7 +156,8 @@ func _personal_gear() -> void:
 	check(sheet._shelves.cells["skill:G"].has_focus() and sheet._detail._title.text == Skills.title(body.skill_id)
 		and sheet._detail._type.text.contains("[G]") and sheet._shelves.cells["skill:F"] != sheet._shelves.cells["skill:G"],
 		"identical skills remain separately selectable and preserve G focus")
-	body.skill_f_id = previous
+	body.skill_id = ""
+	body.skill_f_id = ""
 	sheet.refresh()
 	var town_drops := _ground_count()
 	var town_gear: Dictionary = game.warband.roster.equipped_of(who).duplicate()
@@ -174,14 +180,23 @@ func _personal_gear() -> void:
 	var sword: Button = sheet.pack_rows.sword_short
 	sword.mouse_entered.emit()
 	sword.pressed.emit()
-	check(sheet.slot_rows.main.item_id == "bow_long" and pack.count("sword_short") == 1, "inspecting a carried weapon never equips it")
-	check(_words(sheet._detail).contains(State.ITEMS.sword_short.name) and _words(sheet._detail).contains(State.ITEMS.bow_long.name)
+	check(sheet.slot_rows.main.item_id == "bow_twig" and pack.count("sword_short") == 1, "inspecting a carried weapon never equips it")
+	check(_words(sheet._detail).contains(State.ITEMS.sword_short.name) and _words(sheet._detail).contains(State.ITEMS.bow_twig.name)
 		and sheet.action_buttons.equip.text == "Replace", "the inspector names both sides of the proposed replacement")
 	var field_drops := _ground_count()
 	await _right_click(sheet.slot_rows.main.button, sword)
-	check(sheet.slot_rows.main.item_id == "bow_long" and pack.count("sword_short") == 1 and _ground_count() == field_drops,
+	check(sheet.slot_rows.main.item_id == "bow_twig" and pack.count("sword_short") == 1 and _ground_count() == field_drops,
 		"right-clicking an armory-issued weapon in the field does not drop it or the selected carried sword")
+	await _layout()
+	var row_before_equip: Rect2 = sheet._row.get_global_rect()
+	var detail_before_equip: Rect2 = sheet._detail.get_global_rect()
+	var shelves_before_equip: Rect2 = sheet._shelves.get_global_rect()
 	if not _action(sword, "equip"): return
+	await _layout()
+	check(sheet._row.get_global_rect().is_equal_approx(row_before_equip)
+		and sheet._detail.get_global_rect().is_equal_approx(detail_before_equip)
+		and sheet._shelves.get_global_rect().is_equal_approx(shelves_before_equip),
+		"equipping an item and showing status never resizes the inventory layout")
 	if not _action(sheet.pack_rows.shield_buckler, "equip"): return
 	check(sheet.slot_rows.main.item_id == "sword_short" and sheet.slot_rows.off.item_id == "shield_buckler", "explicit actions equip both legal slots")
 	var dagger: Button = sheet.pack_rows.dagger_iron
@@ -354,7 +369,7 @@ func _categories_and_details() -> void:
 	await _layout()
 	sheet.open(who)
 	check(game.warband.is_in_town(who) and sheet.pack_rows.is_empty() and sheet.run_pack_rows.is_empty()
-		and sheet.slot_rows.main.item_id == "bow_long" and sheet.slot_rows.chest.item_id != "armor_mail_chest",
+		and sheet.slot_rows.main.item_id == "bow_twig" and sheet.slot_rows.chest.item_id != "armor_mail_chest",
 		"town shows only the original starting weapon, not carried or worn expedition loot")
 	sheet.close()
 

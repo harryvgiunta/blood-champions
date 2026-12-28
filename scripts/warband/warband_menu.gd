@@ -105,15 +105,13 @@ func page() -> String:
 	return _page
 
 
-## The six rows, by their contract key. A caller (a scene, a test, a hint) reads
-## these instead of walking the tree, so renaming a node cannot break it.
+## The session menu rows, by their contract key.
 func action_buttons() -> Dictionary:
 	_build()
 	return {
 		"resume": resume_button,
-		"save": save_button,
-		"load": load_button,
 		"settings": settings_button,
+		"keys": keys_button,
 		"exit": exit_button,
 		"quit": quit_button,
 	}
@@ -219,43 +217,10 @@ func set_status(message: String) -> void:
 
 # --- moves -----------------------------------------------------------------
 
-## Write the warband exactly as `Warband.save_state()` writes it. The menu adds
-## no arithmetic: the status line and the `saved` signal report the real file.
+## Gameplay state is strictly session-only; nothing is saved to disk.
 func save_game() -> bool:
-	var warband := _warband()
-	if warband == null or not warband.has_method("save_state"):
-		set_status("No warband to write in this scene.")
-		_note("save_skipped")
-		return false
-	# A co-op guest is playing the host's warband: there is no file of its own to
-	# write, and the host's ledger is the host's to keep.
-	if bool(warband.get("lent")):
-		set_status("This is the host's campaign: the host keeps its ledger.")
-		_note("save_skipped", {"lent": true})
-		return false
-	var path := _save_path()
-	if path.is_empty():
-		set_status("No warband file is configured.")
-		_note("save_skipped")
-		return false
-	if not warband.save_state():
-		set_status("The ledger could not be written.")
-		_note("save_failed", {"path": path})
-		return false
-	var roster := _roster_count(warband)
-	# Every campaign's warband file is called `warband_state.json`, so the line
-	# says which campaign was written, not which file.
-	var where := path.get_file()
-	var slots := get_node_or_null("/root/SaveSlots")
-	if slots != null:
-		var campaign := str(slots.campaign_of(path))
-		if not campaign.is_empty():
-			where = campaign
-	set_status("Warband written  /  %s  /  %d in the roster" % [where, roster])
-	_note("save", {"path": path, "campaign": where, "roster": roster})
-	saved.emit(path)
-	_refresh_load()
-	return true
+	set_status("Sessions are not saved to disk.")
+	return false
 
 
 # --- build -----------------------------------------------------------------
@@ -306,36 +271,20 @@ func _build() -> void:
 	resume_button = _button("RESUME", "PrimaryButton", 44)
 	resume_button.pressed.connect(close)
 	column.add_child(resume_button)
-	_section(column, "THE CAMPAIGN")
+	_section(column, "OPTIONS")
 
-	# The four page rows stand two by two: they are all the same weight and none of
-	# them is a decision, so a column of four was 4 x 46 px of the window spent on
-	# nothing the player has to read in order.
 	var pages := HBoxContainer.new()
 	pages.name = "Pages"
-	pages.add_theme_constant_override("separation", 5)
+	pages.add_theme_constant_override("separation", 6)
 	column.add_child(pages)
-	var save_column := VBoxContainer.new()
-	save_column.add_theme_constant_override("separation", 5)
-	save_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pages.add_child(save_column)
-	var page_column := VBoxContainer.new()
-	page_column.add_theme_constant_override("separation", 5)
-	page_column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	pages.add_child(page_column)
-
-	save_button = _button("SAVE GAME", "", 36)
-	save_button.pressed.connect(save_game)
-	save_column.add_child(save_button)
-	load_button = _button("LOAD GAME", "", 36)
-	load_button.pressed.connect(_on_load_pressed)
-	save_column.add_child(load_button)
 	settings_button = _button("SETTINGS", "", 36)
+	settings_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	settings_button.pressed.connect(show_page.bind(PAGE_SOUND))
-	page_column.add_child(settings_button)
+	pages.add_child(settings_button)
 	keys_button = _button("KEYS", "", 36)
+	keys_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	keys_button.pressed.connect(show_page.bind(PAGE_KEYS))
-	page_column.add_child(keys_button)
+	pages.add_child(keys_button)
 
 	_coop_box = VBoxContainer.new()
 	_coop_box.name = "CoopSession"

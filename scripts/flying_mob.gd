@@ -14,10 +14,10 @@ const BOSS_SPRAY_MIN := 2.5
 const BOSS_SPRAY_MAX := 4.0
 const SPRAY_RECOVER := 0.35
 const BAT_ATTACK_RATE := 0.5
-const BAT_FLIGHT_RATE := 0.7
+const BAT_FLIGHT_RATE := 0.52
 const FLIGHT_CLEARANCE := 1.1
 const HOLD_FAR := 14.0
-const ZIG_PERIODS := [0.19, 0.31, 0.23, 0.27, 0.17, 0.29]
+const ZIG_PERIODS := [0.75, 0.95, 0.82, 1.05, 0.70, 0.90]
 const FLYING_PROFILES := {
 	"cursed_grimoire": {
 		"display": "Cursed grimoire", "kind": 94,
@@ -467,7 +467,7 @@ func _choose_flight_goal() -> void:
 	flight_goal = _target.global_position + crossing * _rng.randf_range(7.0, 17.0)
 	_flight_high = not _flight_high
 	flight_goal.y = _target.global_position.y + flight_clearance() \
-		+ (_rng.randf_range(3.5, 5.5) if _flight_high else _rng.randf_range(0.0, 0.9))
+		+ (_rng.randf_range(1.2, 2.4) if _flight_high else _rng.randf_range(0.0, 0.7))
 	flight_goal_left = _rng.randf_range(1.5, 2.5)
 
 func _drive_bat(delta: float) -> void:
@@ -485,6 +485,9 @@ func _drive_bat(delta: float) -> void:
 		# Reuse the shared, cached body-width obstacle fan, not ground navmesh
 		# waypoints that would force a flyer to land before taking a crossing.
 		desired = _steer(bearing.normalized()) * float(profile.run_speed)
+		if state == "CAST":
+			# Give players a clean punish window while the bat winds up its screech.
+			desired *= 0.25
 		height = flight_goal.y
 	var space := get_world_3d().direct_space_state
 	var ahead := global_position + desired * 0.25

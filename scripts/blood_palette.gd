@@ -17,6 +17,7 @@ const SOAKS := [
 const SPLAT_VARIANTS := 3
 const POOL := preload("res://assets/vfx/blood/pool.png")
 const FOOTPRINT := preload("res://assets/vfx/blood/footprint.png")
+const BLOOD_TINT_SHADER := preload("res://scripts/world/shaders/blood_tint.gdshader")
 static var _patch_materials: Array[StandardMaterial3D] = []
 static var _soak_materials: Array[StandardMaterial3D] = []
 static var _pool_material: StandardMaterial3D
@@ -78,6 +79,14 @@ static func drop_mesh() -> SphereMesh:
 static func drop_material() -> StandardMaterial3D:
 	prepare()
 	return _drop_material
+
+## Per-rig blood tint pass applied to armor/body surfaces via `next_pass`.
+static func new_blood_tint_material() -> ShaderMaterial:
+	var mat := ShaderMaterial.new()
+	mat.shader = BLOOD_TINT_SHADER
+	mat.set_meta("blood_tint", true)
+	mat.set_shader_parameter(&"amount", 0.0)
+	return mat
 
 
 static func prepare() -> void:

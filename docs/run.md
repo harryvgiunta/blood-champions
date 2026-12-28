@@ -1,4 +1,4 @@
-# The run — levels, shops, bosses, keys
+# The run — levels, markets, bosses, keys
 
 A run is thirty stages: **Forest 1–10, Cave 11–20, Black Sanctuary 21–30**.
 Kit up at the town Armory and take the Start Run Portal to the Forest. Claiming
@@ -6,12 +6,14 @@ all rewards after the Sanctuary boss wins the run.
 
 > **Design record:** the Crab Champions-shaped loop — gate contracts, typed
 > chests, trials, and the decisions behind them — is in
-> [run-loop-design.md](run-loop-design.md). The market cadence is now in this
-> file; the gate contracts, typed chests and trials below are playable. The wider
-> feature research is in [crab-feature-backlog.md](crab-feature-backlog.md).
+> [run-loop-design.md](run-loop-design.md). The gate contracts, typed chests,
+> trials and the market below are playable. The wider feature research is in
+> [crab-feature-backlog.md](crab-feature-backlog.md).
 >
-> **Pacing:** two fights, then a shopping stop. Repeat three times, then fight
-> the boss. The rhythm starts over in each new biome.
+> **Pacing:** every counted level is a fight or a boss. Claiming a match's
+> rewards reveals the next-level portals beside a small shop portal; the market
+> is its own uncounted floor and holds the identical next-level portals rolled
+> before the party chose to shop.
 
 ## The counters
 
@@ -20,23 +22,34 @@ all rewards after the Sanctuary boss wins the run.
 | `level` | the global stage, 1..30 |
 | `wave` | the level inside its depth block, 1..10 |
 | `stage_index` | the depth block, 0-based (`(level - 1) / 10`) |
-| `shop_level` | wave 3, 6 or 9 — protected stalls; claiming the reward reveals the gates. Perimeter Blood Spawn need not be cleared. |
-| `market_level` | wave 3 or 6 - the smaller market: main stall, gear stall and a reward chest |
+| `shop_level` | true on the market floor — the trading floor with protected stalls, gear stall and training. Perimeter Blood Spawn need not be cleared. False on fights. |
+| `market_level` | true on the uncounted market floor, which does not change `level` |
 | `boss_level` | `level % 10 == 0` - the faction's boss and its escort |
 | `level_cleared` | the objective is complete (wave swept or faction boss defeated) and the rewards stand on the ground |
 | `active_contract` | the gate the party took: its trial, biome/faction and promised chest |
 | `run_biome_id` | Forest (`wilderness`) for 1–10, Cave (`caves`) for 11–20, Black Sanctuary (`sanctuary`) for 21–30; a Blood Pit does not change it |
 | `biome_id` | the current encounter ground, including a possible `arena` combat detour |
 
-Each biome has fights at **1–2, 4–5 and 7–8**, **markets at 3 and 6**,
-a **full shop at 9** and a **boss at 10**. Claiming every floor reward
-reveals the next routes. Combat stages offer three current-biome contracts; a
-seeded **50% chance** replaces exactly one destination with the Blood Pit.
-Markets, shops and bosses each have one current-biome gate. Claim every reward
-on floor 10 to enter the Cave and on floor 20 to enter **Black Sanctuary**.
-Neither transition can divert you to the Pit. Every floor rebuilds the ground.
-Forest and Cave rotate through five layouts each. Black Sanctuary has a fixed
-pentagram layout, with its own encounters, markets, trials and final boss.
+Each biome has fights at **waves 1–9** and a **boss at wave 10**: all thirty
+counted levels are combat or boss stages. Claiming every floor reward reveals
+the next routes. An ordinary combat stage offers three current-biome contracts;
+a seeded **50% chance** replaces exactly one destination with the Blood Pit.
+Bosses and biome transitions have one guaranteed current-biome gate. Claim every
+reward on floor 10 to enter the Cave and on floor 20 to enter **Black
+Sanctuary**. Neither transition can divert you to the Pit. Every floor rebuilds
+the ground. Forest and Cave rotate through five layouts each. Black Sanctuary
+has a fixed pentagram layout, with its own encounters, trials and final boss.
+
+At the end of every cleared match, once every reward is settled, the board
+stands the next-level portals beside a **small shop portal**. Taking the next
+level's portal skips shopping and starts the next match. Taking the small
+portal enters the **market**: a distinct floor that does not advance `level`.
+The market keeps the **identical portals**
+that were randomly selected for the next level before the party chose to shop —
+same destinations, trials, promises and order — so shopping cannot reroll or
+price the route forward. Its exits are those portals. The market carries the
+main stall, the gear stall, training and 1–4 healing fountains, with a
+protected hatch perimeter, and keeps no reward chest.
 
 Each gate is a **contract**, not just a door: the biome, a trial, and the next
 chest's surface and tier. The three trials:
@@ -121,7 +134,7 @@ identity and eligibility before awarding it.
 
 **Ability chests** offer two level-ups and one new technique when possible. Your free starter counts as a known ability. If one category runs short, the chest fills the remaining slots from the other. Offers must fit your gear, never repeat a technique in the same hand and stop at rank 10. Ranks reset between runs.
 
-When everyone can still gain an ability, each biome opens with an Ability chest and one of the three gates after each market offers another (floors 4, 7, 14, 17, 24 and 27). Other gates can also roll Ability. The separate common Damage chest on floors 1, 11 and 21 offers **Level Up Skill** for both F and G unless they are already at level 11.
+When everyone can still gain an ability, each biome opens with an Ability chest, and in the fourth and seventh fights of each biome one of the three gates offers another (floors 4, 7, 14, 17, 24 and 27). Other gates can also roll Ability. The separate common Damage chest on floors 1, 11 and 21 offers **Level Up Skill** for both F and G unless they are already at level 11.
 
 Speed Demon adds 5% movement speed per rank. Long Roll adds 0.5 m of travel
 per rank without changing the roll's duration. Low Slide adds 7% slide duration
@@ -334,19 +347,19 @@ as much gold per floor as a common item's sale price does. Mini chests pay 8.
 Add 6 in the Cave. Kill, clear and chest payouts all benefit from gold bonuses.
 Armory keys are paid separately, when a boss's Key chest is opened.
 
-Markets offer five goods, full shops six. Markets initially reserve two places
+The market offers five goods. It initially reserves two places
 for Collector's Bounty and Special Delivery unless capped. Every Special Delivery
 rank adds another half-price offer immediately, favoring legal copies of held
 items. Removing and re-equipping the perk does not reroll them. Ring of Value
 reduces non-Greed prices by 4% per rank, including training and deliveries.
 
-A **DPS dummy** stands to the right of the main counter at each stop, inside the
+A **DPS dummy** stands to the right of the main counter at each market, inside the
 protected area. Its meter shows the party's combined damage per second over the
 last two seconds. Practice hits don't grant gold or loot.
 
-At markets (3, 6, 13, 16, 23, 26), press **R** at the blue **Gear Stall** to the left of the
+At the market, press **R** at the blue **Gear Stall** to the left of the
 main counter. It shares stock, sales and re-roll prices with **Gear Shop** at
-the main counter. Full shops (9, 19, 29) have only the main counter. Each shelf
+the main counter. Each shelf
 rolls makeshift or leather armor for all five slots. Common pieces have two
 stats. One or two pieces are Uncommon with a third stat. Buying equips the
 displayed piece and drops any replaced owned gear at your feet.
@@ -366,7 +379,7 @@ are personal and reset at the next stop, not when you close the window.
 Training allowances and Greed compacts are unchanged. Gold is shared.
 
 Training buys one rank of an equipped starter, learned skill or usable carried
-upgrade. Each player has two lessons per market and three per full shop. Lessons
+upgrade. Each player has two lessons per market visit. Lessons
 cost the item's list price (common for skills) plus 12 gold per rank already
 held beyond the first. All skills and upgrades stop at 10 except the one-time
 signed compacts. A capped item drops out of training and ordinary offers.
@@ -394,15 +407,18 @@ signed compacts. A capped item drops out of training and ordinary offers.
    player can claim the shared Key chest. Only then, with all rewards settled, do the next routes appear; disconnected owners don't
    strand survivors. Optional kill caches and leftover cards never block
    travel. The host chooses the next gate.
-5. The **markets** at levels 3, 6, 13, 16, 23 and 26 have two stalls, a reward chest and
-   **1–4 breakable health fountains**. Breaking a fountain restores 35 HP to each
-   standing player within 4 m and in line of sight. Rich Ground doesn't change
-   the count. Claim the chest to reveal three gates back to combat.
-6. Levels 9, 19 and 29 have a full **shop**: a larger stall and reward chest, with no weapon replacements.
-   Claim the reward to reveal one current-biome boss gate. All three trading stops
-   pay the chest promised by their incoming gate, including its surface and tier.
-7. Defeating each boss leaves a hoard for each player and one Key chest for the party. Opening the Key chest banks three unlock keys per player, once. Surviving escorts and pending births leave without extra kill income. Travel still waits for every floor reward claim.
-8. The Forest's final claim reveals one Cave portal to stage 11; the Cave's
+5. The settled board stands the next level's portals beside a **small shop
+   portal**. Taking a next-level portal starts the next match immediately.
+   Taking the small portal enters the **market** without advancing the level
+   counter and on fresh ground. The market holds the **identical next-level
+   portals** rolled before shopping — same contracts, promises and order — and
+   its stalls, gear counter, training and **1–4 breakable health fountains**.
+   Breaking a fountain restores 35 HP to each standing player within 4 m and in
+   line of sight. Rich Ground doesn't change the count; the market keeps no
+   reward chest and its portals are open at once. Its perimeter Blood Spawn
+   need not be cleared.
+6. Defeating each boss leaves a hoard for each player and one Key chest for the party. Opening the Key chest banks three unlock keys per player, once. Surviving escorts and pending births leave without extra kill income. Travel still waits for every floor reward claim, and the boss board still offers the small shop portal before the next match.
+7. The Forest's final claim reveals one Cave portal to stage 11; the Cave's
    final claim reveals one Black Sanctuary portal to stage 21.
 
 Nothing dead follows the party: `_begin_level` clears the field through
@@ -464,7 +480,7 @@ in the Cave, starting at level 11. The regular flying allotment is one per
 three global levels, rounded up, reduced to one on levels
 5–10. Flying elites fill an allotment slot; a flying boss
 does not replace its escorts. A reduced budget can shorten the group. The rest
-of the roster stays grounded. Markets, shops and Blood Pit detours do not add
+of the roster stays grounded. The market and Blood Pit detours do not add
 these groups.
 
 **Cursed grimoires** are winged, leather-bound books with moving pages and an
@@ -589,7 +605,7 @@ a chest pays and a re-stood gate is the gate `_spawn_gates` builds.
 | GEAR | Click a piece to wear it in town or on a run. Filter by slot or search by name or set. Choose **Off-Hand** to pair two one-handed weapons. **Equip Set** fits all five armor pieces. Drag the figure to turn it. Base gear has no enchantments, costs nothing and grants no unlocks. Replaced owned gear returns to your pack. | `admin_equip_gear`, `admin_equip_armor_set` |
 | ABILITIES | Grant a compatible automatic ability or raise its run rank. | `admin_give_ability` |
 | BESTIARY | Search by name, role or family. Select a living possessed host or guest, rank, and 1–8 threats. They stand on clear connected ground near that body, in town or on the current floor. Dismiss clears training only. They are real opponents but pay no gold, keys, upgrade drops or floor credit. | `admin_spawn_mob`, `admin_clear_spawned` |
-| TRAVEL | `TO HEARTHSTEAD` closes the run without booking a wipe; `NEXT LEVEL` and `NEXT BOSS` jump the counters; a floor box stands the party on any level. A jump across a depth block rebuilds the island, and the floor landed on carries the surface and tier the route rolls for that depth | `admin_goto_town`, `admin_goto_level` |
+| TRAVEL | `TO HEARTHSTEAD` closes the run without booking a wipe; `NEXT LEVEL` and `NEXT BOSS` jump the counters; `VISIT MARKET` opens the uncounted market on the current floor's board; a floor box stands the party on any level. A jump across a depth block rebuilds the island, and the floor landed on carries the surface and tier the route rolls for that depth | `admin_goto_town`, `admin_goto_level`, `admin_goto_market` |
 
 A re-stood chest is fresh: its books are cleared, so every box is stood again for
 its soul with its own three cards and may be opened again. A **rolled** chest
@@ -788,7 +804,7 @@ owner’s name and colour. Only that player can open it.
 A box draws a row of cards **for the soul it stands for** (`RunPlayer.chest_draft`,
 on that body's own engine rng, excluding what it has already maxed): up to three,
 one more per `Big Chests` stack and one fewer per `Hoarder`, all from the surface
-and tier the gate promised—or the route rolled at a market or shop stop.
+and tier the gate promised.
 Changing equipment or exhausting that shelf can reduce the count, never widen
 the category. Not one row the party shares. The table rides
 the chest's payload as `offers`, so every machine shows its own body's cards and
@@ -1197,7 +1213,7 @@ digest of every output.
 
 | File | Owns |
 | --- | --- |
-| `scripts/roguelite/run_director.gd` | levels, depth blocks, waves, bosses, shops, props, gates, wire |
+| `scripts/roguelite/run_director.gd` | levels, depth blocks, waves, bosses, market, props, gates, wire |
 | `scripts/roguelite/run_player.gd` | one body's upgrades, stats, hand slot and hooks |
 | `scripts/roguelite/roguelite_meta.gd` | the player's keys, unlocks and record |
 | `scripts/roguelite/weapon_registry.gd` | every weapon's firing profile and unlock price |
@@ -1247,8 +1263,9 @@ immediately when thrown in the air.
 
 The regression checks full zero-key Armory access and preservation of existing
 ledgers, a full level clear, the gate contracts and their one-each trials, the typed chest and
-its three promised offers, the market at 6, the shop at 9, the boss at 10 and
-its keys, the island change at 11, and the close back onto the square. It also
+its three promised offers, the uncounted market with the identical next-level
+portals, the boss at 10 and its keys, the island change at 11, and the close
+back onto the square. It also
 holds the two contracts a run pays for: a spawned wave has no town safe ring, is
 hunting the party from the frame it lands and lands a blow on a standing body,
 and every gold figure on the plate is the shared purse the town's vendors spend.

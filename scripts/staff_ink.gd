@@ -21,6 +21,7 @@ const STAFF_IDS := ["fireball", "cinder_lance", "bone_spear", "grave_bloom", "fi
 ## Exact catalog IDs using pre-ActionInk school sculptures instead of ActionInk.
 const LEGACY_STAFF := {
 	"fireball": Furnace,
+	"bone_spear": Ossuary,
 	"grave_bloom": Bloom,
 	"ember_ward": Mantle,
 	"orrery_seed": Orrery,
@@ -31,7 +32,7 @@ const LEGACY_STAFF := {
 const FLIGHTS := {
 	"fireball": [Color("ff9e36"), Color("72463d")],
 	"cinder_lance": [Color("ffcc82"), Color("bd7567")],
-	"bone_spear": [Color("ff3754"), Color("96243e")],
+	"bone_spear": [Color("f0e6cc"), Color("78629c")],
 	"splinter_bolt": [Color("66dfff"), Color("448fd4")],
 	"grave_bloom": [Color("a4df65"), Color("56635b")],
 	"orrery_seed": [Color("84f368"), Color("208451")],
@@ -215,7 +216,7 @@ static func contact(parent: Node3D, id: String, at: Vector3, outward: Vector3,
 	if LEGACY_STAFF.has(id):
 		var legacy_node = new()
 		var mark := &"burst" if radius > 0.0 else &"contact"
-		if not continues and radius <= 0.0 and id == "splinter_bolt":
+		if not continues and radius <= 0.0 and id in ["splinter_bolt", "bone_spear"]:
 			mark = &"burst"
 		legacy_node._life = (1.10 if id == "grave_bloom" else 0.78) if radius > 0.0 else 0.44
 		legacy_node._setup_school(LEGACY_STAFF[id], id, mark, Motion.STRIKE)

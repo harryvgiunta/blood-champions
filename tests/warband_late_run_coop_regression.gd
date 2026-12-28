@@ -63,22 +63,37 @@ func _start_before_join() -> void:
 	director.admin_kill_all()
 	director.tick(0.2)
 	var player = director.players[1]
-	for pick in [0, 0, 2]:
+	for step_i in 3:
 		var box = director._stand_reward_chest(Mods.promise(Mods.CHEST_GEAR, Mods.RARITY_EPIC),
 			1, player.body.global_position + Vector3.BACK)
 		var serial := int(box.get_meta("serial"))
 		var offers: Array = director._offers_for(serial, 1)
+		var gear_map: Dictionary = Props.payload_of(box).gear
 		var before := int(player.packed_armor.size())
 		director._open_chest(serial, player.body)
 		check(offers.size() == 3 and player.packed_armor.size() == before,
 			"Host Gear chest opens three choices without granting armor")
 		if offers.size() != 3: return
-		var chosen: Dictionary = Props.payload_of(box).gear[offers[pick]]
+		# Pick non-weapon pieces so host keeps HOST_WEAPON while packing 1 armor and wearing 2 distinct slots.
+		var pick := 1
+		if step_i == 2:
+			for idx in offers.size():
+				var sl := str(gear_map[offers[idx]].slot)
+				if sl in ["neck", "ring"] and not player.armor.has(sl):
+					pick = idx
+					break
+			if str(gear_map[offers[pick]].slot) == "main" or player.armor.has(str(gear_map[offers[pick]].slot)):
+				for idx in offers.size():
+					var sl := str(gear_map[offers[idx]].slot)
+					if sl != "main" and not player.armor.has(sl):
+						pick = idx
+						break
+		var chosen: Dictionary = gear_map[offers[pick]]
 		check(director.choose_draft(1, serial, pick, str(offers[pick])).ok, "Host claims only the selected gear")
 		world.roguelite_hud.close_all()
-		if pick == 2:
-			check(chosen.slot in ["neck", "ring"] and player.armor_piece(chosen.slot) == chosen
-				and player.weapon_id == HOST_WEAPON, "Host wears the jewel without changing hands")
+		if step_i == 2:
+			check(chosen.slot != "main" and player.armor_piece(chosen.slot) == chosen
+				and player.weapon_id == HOST_WEAPON, "Host wears the second piece without changing hands")
 		elif before == 0:
 			check(world.inventory_action("unequip", "run_worn", chosen.slot, chosen.uid).ok, "Host puts away the first auto-equipped piece")
 			check(not world.inventory_action("equip", "run_pack", chosen.uid, "stale").ok and player.packed_armor.has(chosen.uid),

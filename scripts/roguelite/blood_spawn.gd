@@ -1090,6 +1090,8 @@ func take_damage(amount: float, source_id: int, headshot := false) -> void:
 		return
 	DamageNumbers.begin_hit(self)
 	var paid := amount * Hitbox.damage_multiplier(headshot)
+	if has_meta(&"armor_dr"):
+		paid *= 1.0 - clampf(float(get_meta(&"armor_dr", 0.0)), 0.0, 0.85)
 	last_hitter = source_id
 	var before := health
 	health = maxf(health - paid, 0.0)

@@ -69,60 +69,47 @@ func run() -> void:
 	var first: int = world.controller.player_for_peer(1)
 	check(world.hud.body_lines()[0] == "Rowan", "a new host's portrait shows the name entered for PLAY")
 	var gear: Dictionary = warband.roster.equipped_of(first)
-	check(gear.get("main") == "bow_long" and gear.get("off") == "",
-		"the host starts with one bow and an empty off hand")
+	check(gear.get("main") == "bow_twig" and gear.get("off") == ""
+		and gear.get("chest") == "armor_starter_bow_chest",
+		"the host starts with the Twig Bow, an empty off hand, and Forest Scout starter garb")
 	check(flow.transitions == 1, "one transition so far")
 	check(int(state.credits) > 0, "the purse is the new-game purse, not a previous run's")
 
-	# --- the warband survives the hand-off ----------------------------------
+	# --- the warband stays strictly in-memory (no disk persistence) ---------
 	var live: int = warband.roster.count()
 	var reloaded := RosterScript.new()
 	reloaded.from_dict(warband.to_dict().get("roster", {}))
-	check(reloaded.count() == live, "the saved roster matches the live one")
+	check(reloaded.count() == live, "the replicated roster snapshot matches the live one")
+	warband.add_supply("bandage", 4)
+	warband.add_supply("potion", 3)
+	state.add_credits(777)
+	check(not warband.save_state() and not state.save_state(), "gameplay state refuses writing to disk")
+	check(not FileAccess.file_exists(WARBAND_SAVE) and not FileAccess.file_exists(TEST_SAVE),
+		"no warband or purse save files are written to disk")
 
-	# --- the world is on disk ------------------------------------------------
-	var body = world.bodies[0]
-	warband.save_checkpoint("trail", "trail", body.global_position, "TRAIL")
-	check(warband.has_checkpoint(), "the world writes a bookmark")
-	warband.save_state()
-	check(FileAccess.file_exists(WARBAND_SAVE), "the world is on disk")
-
-	# --- PLAY again resumes the same world ----------------------------------
-	# The warband on disk is what a relaunch reads: reset, load, then PLAY.
-	# A saved guest must not receive the host's body when PLAY wakes the host.
-	var player_id := first
-	var other_id: int = warband.enlist_player("Het", [player_id])
+	# --- PLAY again starts a completely fresh session -----------------------
+	var other_id: int = warband.enlist_player("Het", [first])
 	warband.enter_field(other_id)
 	warband.grant_gear(other_id, "dagger_iron", 2)
-	warband.roster.set_state(player_id, Contracts.HealthState.DOWNED)
-	warband.roster.set_health(player_id, 0.0)
-	warband.save_state()
-	warband.reset_state()
-	check(not warband.has_checkpoint(), "a reset forgets the bookmark")
-	warband.load_state()
-	check(warband.pack_of(other_id).count("dagger_iron") == 2, "The trail checkpoint retains the guest's field pack before returning to town.")
-	check(warband.roster.state_of(player_id) == Contracts.HealthState.ALIVE,
-		"the load wakes the body the file carried down")
-	check(warband.roster.health_of(player_id)
-		>= warband.roster.max_health_of(player_id) * 0.5,
-		"at half its own pool (%f)" % warband.roster.health_of(player_id))
 	flow.play(port, "Kestrel")
 	var resumed = await _wait_scene(WORLD, 12.0)
 	check(resumed != null, "a second PLAY opens the world")
 	if resumed == null:
 		_finish()
 		return
-	check(flow.world_start == "town", "in Hearthstead, not on the bookmark (%s)" % flow.world_start)
-	check(warband.has_checkpoint(), "and the bookmark is still on the save")
+	check(flow.world_start == "town", "in Hearthstead (%s)" % flow.world_start)
 	check(flow.transitions == 2, "each door is one transition (%d)" % flow.transitions)
 	var host_body = resumed.controller.body_for_peer(1)
-	check(host_body != null and resumed.bodies == [host_body],
-		"the square fields the host, not a disconnected guest")
-	check(resumed.controller.player_of(host_body) == player_id and warband.roster.has(other_id),
-		"the host resumes the same character without discarding the guest's record")
-	check(resumed.hud.body_lines()[0] == "Kestrel" and host_body.display_name == "Kestrel"
-		and warband.roster.name_of(other_id) == "Het", "a new PLAY name updates the returning host, not the guest")
-	check(warband.is_in_town(other_id) and warband.pack_of(other_id).counts().is_empty() and warband.pack_of(player_id).counts().is_empty(), "PLAY returns the whole campaign to town; a disconnected guest cannot recover field stock by rejoining.")
+	check(host_body != null and resumed.bodies == [host_body] and warband.roster.count() == 1,
+		"a fresh PLAY session starts cleanly with only the host (no persisted guests)")
+	check(resumed.hud.body_lines()[0] == "Kestrel" and host_body.display_name == "Kestrel",
+		"the new PLAY name is applied to the fresh host")
+	check(warband.supply_count("bandage") == 0 and warband.supply_count("potion") == 0,
+		"bandages and potions reset to 0 on a new session")
+	check(int(state.credits) == state.STARTING_CREDITS,
+		"gold resets to starting session amount on a new session (%d)" % int(state.credits))
+	check(not FileAccess.file_exists(WARBAND_SAVE) and not FileAccess.file_exists(TEST_SAVE),
+		"still no gameplay save files exist on disk")
 
 	# --- EXIT TO TITLE leaves the flow usable -------------------------------
 	flow.active = false

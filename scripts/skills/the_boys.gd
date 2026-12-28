@@ -2,6 +2,7 @@ extends Node3D
 ## One floor-owned formation. Members are ordinary combat bodies but are never
 ## seated, registered with a run, or given a player's inventory or input stream.
 const Rules = preload("res://scripts/skills/skill_rules.gd")
+const AbilityRules = preload("res://scripts/ability_rules.gd")
 const SeatLoadout = preload("res://scripts/seat_loadout.gd")
 const Wire = preload("res://scripts/skills/the_boys_wire.gd")
 const KEY := &"the_boys"
@@ -25,6 +26,7 @@ var _ray: PhysicsRayQueryParameters3D
 var _field := 0
 var _run_id := 0
 var _host := false
+var _world: Node3D
 
 static func summon(world: Node3D, stage: Node3D, actor, level: int) -> void:
 	if not actor.authoritative or actor.is_boy or not _standing(actor) or actor.floor_pending \
@@ -42,6 +44,8 @@ static func summon(world: Node3D, stage: Node3D, actor, level: int) -> void:
 	if run != null:
 		crew._field = run.director.pose_field()
 		crew._run_id = run.get_instance_id()
+		var dur_mult := 1.0 + maxf(-0.5, float(run.engine.stat("minion_duration_mult")))
+		crew.left = LIFE * dur_mult
 	crew._mount(actor, stage, clampi(level, 1, Rules.MAX_LEVEL))
 	crew._deploy(world)
 
@@ -54,6 +58,7 @@ func _mount(actor, stage: Node, count: int) -> void:
 	stage.add_child(self)
 
 func _deploy(world: Node3D) -> void:
+	_world = world
 	_targets.resize(members.size())
 	_scores.resize(members.size())
 	_origins.resize(members.size())
@@ -65,15 +70,36 @@ func _deploy(world: Node3D) -> void:
 	_query = PhysicsShapeQueryParameters3D.new()
 	_query.collision_mask = 2
 	_query.shape = sphere
+	var boy_abilities: Dictionary = {}
+	var boy_skill_ranks: Dictionary = {}
+	if is_instance_valid(caster.roguelite):
+		boy_abilities = caster.roguelite.ability_levels.duplicate()
+		if caster.roguelite.has_method("effective_skill_level"):
+			var inspect_skills: Array[String] = []
+			for sk_slot in ["rmb", "f", "g", "1", "2", "3", "4"]:
+				var sk := str(caster.skill_for_slot(sk_slot)) if caster.has_method("skill_for_slot") else ""
+				if not sk.is_empty() and not inspect_skills.has(sk):
+					inspect_skills.append(sk)
+			var primary_sk := AbilityRules.primary_starter(caster.rig)
+			if not primary_sk.is_empty() and not inspect_skills.has(primary_sk):
+				inspect_skills.append(primary_sk)
+			for sk in inspect_skills:
+				var eff := int(caster.roguelite.effective_skill_level(sk))
+				if eff > 0:
+					boy_skill_ranks[sk] = eff
+					boy_abilities[sk] = maxi(int(boy_abilities.get(sk, 0)), eff)
 	for i in members.size():
 		var boy = _body(i, _post(i), caster.rig.packed_hand_kit, caster.rig.armor_bits())
 		boy.set_meta(&"boy_level", members.size())
-		if caster.roguelite != null:
-			boy.set_meta(&"boy_abilities", caster.roguelite.ability_levels.duplicate())
+		if not boy_abilities.is_empty():
+			boy.set_meta(&"boy_abilities", boy_abilities.duplicate())
+		if not boy_skill_ranks.is_empty():
+			boy.set_meta(&"boy_skill_ranks", boy_skill_ranks.duplicate())
 		boy.rig.gear_stats.assign(caster.rig.gear_stats)
 		boy.apply_trinkets(caster.rig.trinkets)
 		# Dressing recomputes the campaign limits; restore the cast's actual pools.
-		boy.max_health = caster.max_health
+		var life_mult := 1.0 + maxf(-0.5, float(caster.roguelite.engine.stat("minion_life_mult"))) if is_instance_valid(caster.roguelite) else 1.0
+		boy.max_health = caster.max_health * life_mult
 		boy.health = boy.max_health
 
 		boy.max_stamina = caster.max_stamina
@@ -97,11 +123,15 @@ func _body(i: int, at: Vector3, hands: int, armor: int):
 	boy.configure(0, caster.display_name, at)
 	boy.skill_id = caster.skill_id
 	boy.skill_f_id = caster.skill_f_id
+	if caster.get("extra_skills") is Dictionary and boy.get("extra_skills") is Dictionary:
+		boy.extra_skills = (caster.extra_skills as Dictionary).duplicate()
 	boy.combat.target_mask = 2
 	boy.rig.global_rotation.y = caster.rig.global_rotation.y
 	boy.combat.set_aim(caster.combat.aim_point)
 	boy.rig.set_armor_bits(armor)
 	SeatLoadout.restore_hands(boy.rig, hands)
+	if is_instance_valid(caster.rig) and caster.rig.starter_choices is Dictionary:
+		boy.rig.starter_choices = caster.rig.starter_choices.duplicate()
 	# Both authority and mirrors run the copied attack clocks at twice the
 	# caster's rate. Bow recovery uses its own clock; crossbows use attack_rate.
 	boy.rig.run_rate_scale = caster.rig.run_rate_scale * ATTACK_RATE
@@ -207,7 +237,7 @@ func _drive(boy, i: int) -> void:
 	var reach := clampf(rig.melee_reach("right") * 0.78, 0.75, 1.45) if not ranged else 13.0
 	var secondary: bool = boy.skill_id == ID
 	var other: String = boy.skill_for(secondary)
-	var can_cast: bool = engaged and other != ID and combat.skill_cooldown(secondary) <= 0.0
+	var can_cast: bool = engaged and not other.is_empty() and other not in [ID, "summon_demon", "raise_dead"] and combat.skill_cooldown(secondary) <= 0.0
 	var close_cast := can_cast and other in ["bladestorm", "earthquake", "fire_nova", "phoenix", "soul_harvest"]
 	var stop := minf(reach, 3.5) if close_cast else reach
 	if not engaged: stop = 0.55
@@ -220,7 +250,7 @@ func _drive(boy, i: int) -> void:
 		combat.begin_throw(secondary)
 	if distance > reach + 0.2 or boy.ability.active: return
 	if rig.staff_active:
-		combat.begin_staff()
+		boy.cast_staff_primary(_world, aim)
 	elif rig.weapon == "bow":
 		if rig.phase in ["DRAWING", "HOLDING"]:
 			if rig.draw_amount >= 0.9: combat.release_draw()

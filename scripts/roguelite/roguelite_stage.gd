@@ -43,8 +43,8 @@ var _spawn_solids := Footprints.new()
 ## How fine the island's turf is cut: nine rings of ninety-six spokes is 1,632
 ## triangles, and every ring is a little over three metres wide, so the wear the
 ## shader reads reads as patches instead of as a smear.
-const FLOOR_RINGS := 9
-const FLOOR_SPOKES := 96
+const FLOOR_RINGS := 14
+const FLOOR_SPOKES := 120
 
 const BIOMES := [
 	{
@@ -61,11 +61,11 @@ const BIOMES := [
 	},
 	{
 		"id": "arena", "name": "THE BLOOD PIT", "subtitle": "ARENA  ·  BLOOD CLONES",
-		"radius": 31.0, "wall_height": 7.5,
+		"radius": 53.7, "wall_height": 9.5,
 		"earth": Color(0.27, 0.22, 0.17), "sky": Color(0.14, 0.09, 0.08),
 		"fog": Color(0.30, 0.12, 0.09, 0.28), "light": Color(1.0, 0.62, 0.42),
 		"faction": "clones",
-		"grass": 0.06,
+		"grass": 0.05,
 	},
 ]
 
@@ -430,6 +430,63 @@ func reward_point(slot: int, of: int = 3, reach: float = 2.5) -> Vector3:
 	return anchor + Vector3(cos(angle) * reach, 0.0, sin(angle) * reach)
 
 
+## The mid-way hub of the level: halfway along every authored layout's clear
+## progression (the Reward sanctuary) or the centre of the circular Blood Pit.
+func midway_point() -> Vector3:
+	if arena_layout != null:
+		var anchor := arena_layout.marker("Reward")
+		return floor_point(Vector2(anchor.x, anchor.z))
+	return floor_point(Vector2.ZERO)
+
+
+## Flanking mid-way positions for the floor's Peddler and Arcane Lectern:
+## inside the guaranteed flat mid-way clearing, spaced clear of reward chests.
+func midway_camp_posts() -> Array[Vector3]:
+	var mid := midway_point()
+	var origin_local := Vector2(mid.x - global_position.x, mid.z - global_position.z)
+	var peddler_at := _first_valid_camp_post(origin_local, [
+		Vector2(-3.0, 2.2), Vector2(-2.6, 1.6), Vector2(-3.0, -1.8), Vector2(-2.4, 0.0),
+	], mid + Vector3(-2.6, 0.0, 1.8))
+	var lectern_at := _first_valid_camp_post(origin_local, [
+		Vector2(3.0, 2.2), Vector2(2.6, 1.6), Vector2(3.0, -1.8), Vector2(2.4, 0.0),
+	], mid + Vector3(2.6, 0.0, 1.8))
+	return [peddler_at, lectern_at]
+
+
+func _first_valid_camp_post(origin_local: Vector2, offsets: Array[Vector2], fallback: Vector3) -> Vector3:
+	for off in offsets:
+		var local := origin_local + off
+		if crowd_ground(local, 0.8):
+			var pt := floor_point(local)
+			if pt.is_finite() and contains(pt):
+				return pt
+	for off in offsets:
+		var pt := floor_point(origin_local + off)
+		if pt.is_finite() and contains(pt):
+			return pt
+	return fallback
+
+
+## Post-clear Risk Shrine position right beside the exit portal arch.
+func risk_shrine_point(gate_slot: int = 1, fan: float = 0.4189, reach: float = 13.5) -> Vector3:
+	var main_gate := gate_point(gate_slot, fan, reach)
+	var flank_gate := gate_point(0, fan, reach)
+	var main_xz := Vector2(main_gate.x - global_position.x, main_gate.z - global_position.z)
+	var flank_xz := Vector2(flank_gate.x - global_position.x, flank_gate.z - global_position.z)
+	var span := flank_xz - main_xz
+	var dir := span.normalized() if span.length_squared() > 0.01 else Vector2(-1.0, 0.0)
+	var inward := Vector2(0.0, 1.2) if arena_layout != null else (-main_xz.normalized() * 1.4 if main_xz.length_squared() > 0.01 else Vector2(0.0, -1.2))
+	for dist: float in [5.6, 6.8, 4.6]:
+		var local: Vector2 = main_xz + dir * minf(dist, maxf(4.6, span.length())) + inward
+		if crowd_ground(local, 0.8):
+			var pt := floor_point(local)
+			if pt.is_finite() and contains(pt):
+				return pt
+	if flank_gate.is_finite() and contains(flank_gate):
+		return flank_gate
+	return main_gate + Vector3(-5.0, 0.0, 1.2)
+
+
 ## The island's rim, for portals, chests and the shop: evenly spaced around the
 ## back half so nothing lands on the party's own entry line. In the Hollow it is
 ## the party half of the room, placed by the room.
@@ -673,8 +730,8 @@ func _floor_noise(x: float, z: float, scale: float) -> float:
 ## stays scoured clean, with no repeated slope queries on the flat bowl.
 func _scatter_ground_cover(data: Dictionary) -> void:
 	var cover := WorldStyleScript.night()
-	cover.grass["count"] = roundi(PI * radius * radius * float(data.grass))
-	cover.grass["range"] = 64.0
+	cover.grass["count"] = mini(3200, roundi(PI * radius * radius * float(data.grass)))
+	cover.grass["range"] = 120.0
 	cover.grass["radius"] = radius
 	cover.grass["max_slope"] = 90.0
 	cover.grass["tints"] = [Color("dac38e"), Color("dac99d"), Color("c6b489")]
@@ -786,7 +843,7 @@ func _plant_bounds_wood(solid: StaticBody3D) -> void:
 		for variant in variants:
 			var trunks: Array[Dictionary] = []
 			var leaves: Array[Dictionary] = []
-			for _copy in 7:
+			for _copy in 12:
 				await _checkpoint()
 				var angle := _rng.randf_range(0.0, TAU)
 				var distance := radius + _rng.randf_range(1.0, OUTER_DEPTH - 2.0)
@@ -843,7 +900,7 @@ func _build_pit(_data: Dictionary) -> void:
 	var fire_rng := RandomNumberGenerator.new()
 	fire_rng.seed = seed_value + 191
 	var embers := PackedVector3Array()
-	var columns := 16
+	var columns := 24
 	for index in columns:
 		await _checkpoint()
 		var angle := TAU * float(index) / float(columns)
@@ -863,15 +920,15 @@ func _build_pit(_data: Dictionary) -> void:
 			FireFx.flame_cards(fire, TextureLibrary.flame_material(), fire_rng, 1.30, 1.56)
 			var light := OmniLight3D.new()
 			light.light_color = Color(1.0, 0.58, 0.24)
-			light.light_energy = 2.0
-			light.omni_range = 12.0
+			light.light_energy = 2.4
+			light.omni_range = 18.0
 			light.position = bowl_at + Vector3.UP * 1.9
 			embers.append(light.position)
 			_props.add_child(light)
 	fire.commit(_props, "BrazierFlames", false)
 	Drift.scatter(_props, embers, _scenery_seed(), true)
 	# Broken stones scattered across the floor: cover, not decoration.
-	_scatter_rocks("cobble", 9, 0.7, 1.4)
+	_scatter_rocks("cobble", 16, 0.85, 1.65)
 	await _checkpoint()
 	await _dress_pit()
 	WorldEnvironmentKit.budget_practicals(self)
@@ -916,9 +973,9 @@ func _dress_pit() -> void:
 	# shoulders: the colonnade is where the pit keeps what is left of the last
 	# bodies it took.
 	var hung := CampKit.Merged.new()
-	for index in range(0, 16, 4):
+	for index in range(0, 24, 4):
 		await _checkpoint()
-		var pier_angle := TAU * float(index) / 16.0
+		var pier_angle := TAU * float(index) / 24.0
 		var pier := Vector3(cos(pier_angle), 0.0, sin(pier_angle)) * (radius - 3.0)
 		var hook := pier + Vector3(-sin(pier_angle), 0.0, cos(pier_angle)) * 1.35
 		hung.group = Transform3D.IDENTITY
@@ -1000,7 +1057,7 @@ func _dress_pit() -> void:
 	# The blood of the last fight, laid flat on the sand where the waves met.
 	var stains := CampKit.Merged.new()
 	var variants := CampDressing.stain_materials()
-	for index in 9:
+	for index in 16:
 		var angle := rng.randf_range(0.0, TAU)
 		var distance := sqrt(rng.randf()) * (radius - 6.0)
 		var at := Vector3(cos(angle) * distance, 0.03, sin(angle) * distance)
@@ -1118,7 +1175,7 @@ func _build_litter(data: Dictionary) -> void:
 	# A pebble, not a hole: the second litter tone is mid-stone, never near-black,
 	# because a flat dark decal on a lit floor reads as a gap in it.
 	var stone := Geo.material(Color(0.34, 0.31, 0.26), 0.0, 0.95)
-	for index in 20:
+	for index in 36:
 		var angle := _rng.randf_range(0.0, TAU)
 		var distance := sqrt(_rng.randf()) * (radius - 3.0)
 		var at := Vector3(cos(angle) * distance, 0.02, sin(angle) * distance)

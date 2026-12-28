@@ -57,8 +57,11 @@ const SeveredHead = preload("res://scripts/severed_head.gd")
 const HostileStatus = preload("res://scripts/warband/hostile_status.gd")
 const EmberEdge = preload("res://scripts/ember_edge.gd")
 const Skills = preload("res://scripts/skills/skill_rules.gd")
+const SkillRunner = preload("res://scripts/skills/skill_runner.gd")
+const LecternTree = preload("res://scripts/roguelite/lectern_tree.gd")
 const SkillEffects = preload("res://scripts/skills/skill_effects.gd")
 const Boys = preload("res://scripts/skills/the_boys.gd")
+const Raised = preload("res://scripts/skills/raised_skeletons.gd")
 const Elements = preload("res://scripts/elements.gd")
 const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 var practice_elements: Elements
@@ -82,22 +85,38 @@ var afflictions := HostileStatus.new()
 var ember_edge := EmberEdge.new()
 var skill_effects := SkillEffects.new()
 var is_boy := false
+const EMPTY_SKILL_CODE := 255
 var _skill_code := 0
 var _skill_f_code := Skills.IDS.find(Skills.DEFAULT_F)
 var skill_id := "throw":
 	set(value):
 		if value == skill_id: return
 		var previous := skill_id
-		_skill_code = maxi(0, Skills.IDS.find(value))
-		skill_id = Skills.IDS[_skill_code]
+		if value.is_empty():
+			_skill_code = EMPTY_SKILL_CODE
+			skill_id = ""
+		else:
+			var idx := Skills.IDS.find(value)
+			if idx < 0:
+				_skill_code = EMPTY_SKILL_CODE
+				skill_id = ""
+			else:
+				_skill_code = idx
+				skill_id = Skills.IDS[idx]
 		_unbind_skill(previous)
 var skill_f_id := Skills.DEFAULT_F:
 	set(value):
 		if value == skill_f_id: return
 		var previous := skill_f_id
-		skill_f_id = value if Skills.valid(value) else Skills.DEFAULT_F
-		_skill_f_code = Skills.IDS.find(skill_f_id)
+		if value.is_empty() or not Skills.valid(value):
+			skill_f_id = ""
+			_skill_f_code = EMPTY_SKILL_CODE
+		else:
+			skill_f_id = value
+			_skill_f_code = Skills.IDS.find(skill_f_id)
 		_unbind_skill(previous)
+## Customizable extra hotkeys for Lectern active skills (`rmb` for staves, plus `1`..`4`).
+var extra_skills: Dictionary = {"rmb": "", "1": "", "2": "", "3": "", "4": ""}
 var roll
 var slide
 var crouch: Crouch
@@ -1234,6 +1253,73 @@ func note_attack_landed(target: Node3D, hand: String,
 func skill_for(secondary := false) -> String:
 	return skill_f_id if secondary else skill_id
 
+
+func skill_for_slot(slot_key: String) -> String:
+	match slot_key:
+		"f": return skill_id
+		"g": return skill_f_id
+		"rmb":
+			var bound := str(extra_skills.get("rmb", ""))
+			if not bound.is_empty():
+				return bound
+			if is_instance_valid(rig) and rig.staff_active:
+				return AbilityRules.staff_cast(rig)
+			return ""
+		_:
+			return str(extra_skills.get(slot_key, ""))
+
+
+## Single authoritative entry point for casting a staff's primary (RMB) spell.
+## Shared by human players (tap & held RMB) and The Boys so clones can never
+## diverge from the caster's equipped staff, starter pick, or Lectern RMB binding.
+func cast_staff_primary(world_node: Node3D, aim: Vector3) -> bool:
+	if not is_instance_valid(rig) or not rig.staff_active:
+		return false
+	var rmb_skill := skill_for_slot("rmb")
+	var native_cast := AbilityRules.staff_cast(rig)
+	var legacy_run: bool = roguelite != null and not roguelite.ability_levels.is_empty()
+	if not legacy_run and not rmb_skill.is_empty() and rmb_skill != native_cast:
+		var sw: Node3D = world_node
+		if sw == null and roguelite != null and is_instance_valid(roguelite.director) and is_instance_valid(roguelite.director.world):
+			sw = roguelite.director.world
+		if is_instance_valid(sw):
+			return SkillRunner.launch_slot(sw, self, "rmb", aim)
+	if not is_boy and not legacy_run and is_instance_valid(roguelite) and is_instance_valid(roguelite.director) \
+			and roguelite.director.is_running() and not native_cast.is_empty() and Skills.valid(native_cast):
+		if float(roguelite.slot_cooldowns.get("rmb", 0.0)) > 0.0001:
+			return false
+		if not combat.begin_staff():
+			return false
+		roguelite.director.spend_skill_slot(roguelite, "rmb", native_cast, true)
+		return true
+	if is_boy and not native_cast.is_empty() and Skills.valid(native_cast):
+		var now_s := Time.get_ticks_msec() * 0.001
+		if now_s < float(get_meta(&"boy_rmb_until", 0.0)):
+			return false
+		if not combat.begin_staff():
+			return false
+		var boy_ranks: Dictionary = get_meta(&"boy_skill_ranks", {})
+		var b_rank := maxi(1, int(boy_ranks.get(native_cast, int(get_meta(&"boy_level", 1)))))
+		var base_cd := Skills.cooldown(native_cast, b_rank)
+		if base_cd > 1.2:
+			set_meta(&"boy_rmb_until", now_s + maxf(0.35, base_cd * 0.5))
+		return true
+	return combat.begin_staff()
+
+
+func bind_skill_slot(slot_key: String, id: String) -> void:
+	var clean := id if (id.is_empty() or Skills.valid(id)) else ""
+	match slot_key:
+		"f":
+			skill_id = clean
+		"g":
+			skill_f_id = clean
+		"rmb", "1", "2", "3", "4":
+			var prev := str(extra_skills.get(slot_key, ""))
+			extra_skills[slot_key] = clean
+			if not prev.is_empty() and prev != clean:
+				_unbind_skill(prev)
+
 func ambushing() -> bool:
 	return skill_effects.hidden
 
@@ -1244,23 +1330,26 @@ func active_skill_time(id: String) -> float:
 		"avatar": return skill_effects.avatar_left
 		"fly": return skill_effects.fly_left
 		"the_boys": return Boys.time_left(self)
+		"raise_dead": return Raised.time_left(self)
 		"pyromancer": return skill_effects.root_left
 	return 0.0
 
 func _unbind_skill(id: String) -> void:
-	if not is_instance_valid(rig) or id == skill_id or id == skill_f_id: return
+	if not is_instance_valid(rig) or id == skill_id or id == skill_f_id or extra_skills.values().has(id): return
 	match id:
 		"ember_edge": _clear_ember_edge()
 		"ambush": skill_effects.reveal(self)
 		"avatar": skill_effects.receive(self, ambushing(), skill_effects.fly_left, 0.0)
 		"fly": skill_effects.fly_left = 0.0
 		"the_boys": Boys.clear(self)
+		"raise_dead": Raised.clear(self)
 		"grapple_hook": skill_effects.grapple.clear()
 
 func _clear_skills() -> void:
 	_clear_ember_edge()
 	skill_effects.clear(self)
 	if not is_boy: Boys.clear(self)
+	if not is_boy: Raised.clear(self)
 
 func _clear_ember_edge() -> void:
 	ember_edge.clear(self)
@@ -1285,7 +1374,7 @@ func roguelite_melee_swing(damage: float, hand: String = "right",
 		forward = forward.normalized()
 	var answer: Dictionary = roguelite.melee_swing(forward, hand)
 	return {
-		"damage": damage * float(answer.get("damage_scale", 1.0)),
+		"damage": (damage + float(answer.get("damage_add", 0.0))) * float(answer.get("damage_scale", 1.0)),
 		"crit": bool(answer.get("crit", false)),
 		"knockback": float(answer.get("knockback", 1.0)),
 		# Big Claws' own metre, so `Combat` can widen one hand's sweep.
@@ -1336,7 +1425,8 @@ func _sync_trinket_limits() -> void:
 ## from the dressed kit apply once. A larger pool never grants free stamina.
 func refresh_stamina_limit() -> void:
 	var bonus: float = roguelite.engine.stat("max_stamina_mult") if roguelite != null else 0.0
-	max_stamina = TrinketStats.max_stamina(Stamina.MAX * (1.0 + bonus), trinket_stats)
+	var lectern_flat: float = float(roguelite.engine.lectern_stats.get("stamina", 0.0)) if roguelite != null else 0.0
+	max_stamina = TrinketStats.max_stamina(Stamina.MAX * (1.0 + bonus), trinket_stats) + lectern_flat
 	stamina = minf(stamina, max_stamina)
 
 ## Only a completed channel produces a receipt; its receiver never applies a heal.
@@ -1826,7 +1916,8 @@ func _resolve_motion(delta: float, travel: Vector3) -> Dictionary:
 	elif running or slide.active:
 		stamina_rate = -Stamina.SPRINT_DRAIN_PER_SECOND
 	elif not ability.casting_spell:
-		stamina_rate = Stamina.REGEN_PER_SECOND * TrinketStats.stamina_regen(trinket_stats)
+		var lectern_regen: float = float(roguelite.engine.lectern_stats.get("stamina_regen", 0.0)) if roguelite != null else 0.0
+		stamina_rate = Stamina.REGEN_PER_SECOND * maxf(0.15, TrinketStats.stamina_regen(trinket_stats) + lectern_regen)
 	stamina = clampf(stamina + delta * stamina_rate,0,max_stamina)
 	if combat.blocking and stamina <= 0.0:
 		# Out of wind the arm comes down by itself, and that is the only thing
@@ -1912,6 +2003,8 @@ func _integrate(delta: float, record: Dictionary, actors: Array, replay := false
 			rig.relaunch_air_pose()
 			JumpEnergy.spawn(get_parent() as Node3D, rig.global_position)
 		velocity.y = air.launch()
+		if not replay and authoritative and roguelite != null and roguelite.has_method("on_jump"):
+			roguelite.on_jump()
 	elif roll.takeoff_pending and air.grounded:
 		velocity.y = AirJump.ROLL_LIFT
 	elif record.has("strike_lift"):
@@ -2523,7 +2616,7 @@ const BODY_WIRE_KEYS := ["slot", "peer", "position", "velocity", "health", "maxh
 	"ward", "alive", "weapon_skill", "armor", "weapon", "gear", "weapon_blood",
 	"stamina", "ability", "animation", "progress", "movement", "aim", "grounded",
 	"crouch", "air", "wi", "ack", "sever", "hit", "afflictions", "ember", "throw_cooldown", "defense",
-	"floor_pending", "downed_sec", "skills", "boys"]
+	"floor_pending", "downed_sec", "skills", "boys", "skeletons"]
 
 func pack_body_snapshot() -> Array:
 	var flight: Variant = null
@@ -2548,7 +2641,8 @@ func pack_body_snapshot() -> Array:
 		_hit_serial, afflictions.packet(), ember_edge.left if ember_edge.left > 0.0 else null,
 		combat.throw_cooldown if combat.throw_cooldown > 0.0 else null, _defense_receipt,
 		true if floor_pending else null, snappedf(downed_seconds, 0.1) if downed else null,
-		timers if timers != Vector4.ZERO else null, Boys.pack(self) if not is_boy else null]
+		timers if timers != Vector4.ZERO else null, Boys.pack(self) if not is_boy else null,
+		Raised.pack(self) if not is_boy else null]
 
 static func unpack_body_snapshot(packed: Array) -> Dictionary:
 	if packed.size() != BODY_WIRE_KEYS.size():
@@ -2562,8 +2656,8 @@ static func unpack_body_snapshot(packed: Array) -> Dictionary:
 			var skill := (value >> 8) & 255
 			var skill_f := (value >> 16) & 255
 			state.weapon_index = value & 255
-			state.skill_id = Skills.IDS[skill] if skill < Skills.IDS.size() else "throw"
-			state.skill_f_id = Skills.IDS[skill_f] if skill_f < Skills.IDS.size() else Skills.DEFAULT_F
+			state.skill_id = "" if skill == EMPTY_SKILL_CODE else (Skills.IDS[skill] if skill < Skills.IDS.size() else "")
+			state.skill_f_id = "" if skill_f == EMPTY_SKILL_CODE else (Skills.IDS[skill_f] if skill_f < Skills.IDS.size() else "")
 			state.ambush = bool(value & (1 << 24))
 			state.grapple = bool(value & (1 << 25))
 		else:
@@ -2687,8 +2781,8 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 	# reliable loadout/starter update applied by receive_warband.
 	var gear_current := tick < 0 or tick >= int(get_meta(&"gear_sync_tick", -1))
 	if gear_current:
-		skill_id = state.get("skill_id", "throw")
-		skill_f_id = state.get("skill_f_id", Skills.DEFAULT_F)
+		skill_id = state.get("skill_id", "")
+		skill_f_id = state.get("skill_f_id", "")
 		var armor_bits := int(state.armor) & ArmorData.PIECE_MASK
 		var shield_state := (int(state.armor) & ArmorData.SHIELD_BIT) != 0
 		if rig.armor_bits() != armor_bits:
@@ -2794,6 +2888,7 @@ func apply_snapshot(state: Dictionary, tick: int = -1, actors: Array = []) -> vo
 		skill_effects.receive(self, bool(state.get("ambush", false)), timers.y, timers.z)
 		skill_effects.root_left = timers.w
 		if not is_boy: Boys.receive(self, state.get("boys"), tick)
+		if not is_boy: Raised.receive(self, state.get("skeletons"), tick)
 	if not authoritative and alive and not downed and rig.local_locomotion:
 		AbilitySignatures.observe_pose(get_parent() as Node3D, rig, tick, ability)
 	if not authoritative:

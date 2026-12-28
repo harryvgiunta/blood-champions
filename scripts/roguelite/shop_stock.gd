@@ -1,13 +1,21 @@
 extends RefCounted
-## Host-authored personal stock. Seeded separately from the next encounter and
-## chest. Buying or removing an economy perk never rerolls an existing offer.
+## Host-authored Peddler stock available at the start of every floor.
+## 4 clean tabs in the UI: WEAPONS (archetype-diverse rolls + occasional teasing
+## high-tier Unique you have to save for!), GEAR (PoE-style armor & jewelry with
+## luck + skill bonuses), FORGE (upgrade equipped weapon +1..+5 & reforge affixes),
+## and SUPPLIES (bandages, potions, paid field triage replacing free fountains).
 
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
-const Skills = preload("res://scripts/ability_rules.gd")
 const Armor = preload("res://scripts/armor_data.gd")
 const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
-const MARKET_INVESTMENTS := ["collectors_bounty", "special_delivery"]
-const TRAINING_STEP := 12
+const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
+
+const ARCHETYPE_SHELVES := [
+	["staff_fire", "staff_bone"],
+	["bow_short", "bow_recurve", "bow_long", "xbow_heavy", "xbow_auto"],
+	["sword_short", "sword_arming", "throwing_axe", "javelin_iron"],
+	["sword_great", "dagger_iron", "dagger_throwing"],
+]
 
 
 static func _dice(run, level: int, slot: int, roll: int) -> RandomNumberGenerator:
@@ -16,124 +24,179 @@ static func _dice(run, level: int, slot: int, roll: int) -> RandomNumberGenerato
 	return rng
 
 
-static func _ware(id: String, level: int) -> Dictionary:
-	var tier := Mods.rarity_of(id)
-	var price := Mods.stall_price(tier, level)
-	return {"id": id, "name": Mods.name_of(id), "rarity": tier,
-		"list_price": price, "price": price}
+static func _price(ware: Dictionary, discount: float) -> int:
+	var scale := clampf(1.0 - discount, 0.25, 1.0)
+	return maxi(5, roundi(float(ware.list_price) * scale))
 
 
-static func deal(run, level: int, island: int, count: int, market: bool, roll: int) -> Array[Dictionary]:
+static func _weapon_list_price(piece: Dictionary, level: int) -> int:
+	var rar := str(piece.get("rarity", "common"))
+	var base := 92
+	match rar:
+		"uncommon": base = 132
+		"rare": base = 182
+		"epic": base = 248
+		"legendary": base = 345
+		GearStats.RARITY_UNIQUE: base = 465
+	var count := int((piece.get("stats", {}) as Dictionary).size())
+	var bonus := 28 if piece.has("skill_bonus") else 0
+	return maxi(70, base + count * 10 + maxi(0, level - 1) * 7 + bonus)
+
+
+static func _gear_list_price(piece: Dictionary, level: int) -> int:
+	var rar := str(piece.get("rarity", "common"))
+	var base := 58
+	match rar:
+		"uncommon": base = 88
+		"rare": base = 128
+		"epic": base = 180
+		"legendary": base = 255
+		GearStats.RARITY_UNIQUE: base = 390
+	var count := int((piece.get("stats", {}) as Dictionary).size())
+	var bonus := 22 if piece.has("skill_bonus") else 0
+	return maxi(45, base + count * 8 + maxi(0, level - 1) * 6 + bonus)
+
+
+## Rolled PoE-style weapons spanning staves, bows/xbows, blades, axes, javelins & daggers.
+## Occasionally stocks a gleaming Chase Unique as a deliberate carrot-on-a-stick goal!
+static func _floor_boost(rng: RandomNumberGenerator, island: int, base_chance: float, luck: int, rarity_bonus: float) -> int:
+	var boost := 1 if (island >= 2 or rng.randf() < clampf(base_chance + 0.04 * float(luck) + rarity_bonus, 0.0, 1.0)) else 0
+	if rarity_bonus > 0.0 and rng.randf() < clampf(rarity_bonus * 0.75, 0.0, 0.90):
+		boost += 1
+	return mini(3, boost)
+
+
+static func weapons(run, level: int, island: int, field: int, roll: int) -> Array[Dictionary]:
 	var stock: Array[Dictionary] = []
-	var tags: Array = run.carrier_tags()
-	var taken: Array = run.maxed_mods()
-	# A player can commit to the economy at the first market even without
-	# seeing a Luck gate. A capped investment frees its slot for a new roll.
-	if market and roll == 0:
-		for id in MARKET_INVESTMENTS:
-			if not taken.has(id) and Mods.row_fits_carrier(id, tags):
-				stock.append(_ware(id, level))
-				taken.append(id)
-	for id in Mods.roll_shelf(_dice(run, level, 0, roll), Mods.SOURCE_STALL, island,
-			count - stock.size(), run.luck(), taken, tags):
-		stock.append(_ware(id, level))
-	for ware in stock: ware.roll = roll
-	update(run, stock, level, island, roll)
+	var rng := _dice(run, level, -2, roll)
+	var discount := float(run.engine.stat("shop_discount"))
+	var luck := int(run.luck())
+	var rarity_bonus := maxf(0.0, float(run.engine.stat("peddler_rarity_bonus")))
+	var unique_bonus := maxf(0.0, float(run.engine.stat("peddler_unique_chance")))
+	var extra_weapons := clampi(int(round(float(run.engine.stat("peddler_extra_weapons")))), 0, 8)
+	var eff_luck := luck + int(round(rarity_bonus * 6.0))
+	for i in ARCHETYPE_SHELVES.size():
+		var group: Array = ARCHETYPE_SHELVES[i]
+		var w_id: String = str(group[rng.randi_range(0, group.size() - 1)])
+		var floor_add := _floor_boost(rng, island, 0.28, luck, rarity_bonus)
+		var piece := ArmorLoot.roll_weapon(rng, level, island, w_id, floor_add, false, eff_luck)
+		piece["uid"] = "wep:%d:%d:%d:%d:%d" % [run.engine.run_seed, field, run.player_id, roll, i]
+		var rarity := ArmorLoot.rarity_of(piece)
+		piece["rarity"] = rarity
+		if GearStats.archetype_of(str(piece.item_id)) != GearStats.archetype_of(str(run.weapon_id)):
+			piece["pivot"] = true
+		var ware := {
+			"id": piece.uid, "name": piece.name, "kind": "weapon", "tab": "weapons",
+			"piece": piece, "rarity": rarity, "list_price": _weapon_list_price(piece, level),
+		}
+		ware["price"] = _price(ware, discount)
+		stock.append(ware)
+	# Wildcard showcase slot: escalating chance for a high-tier Unique tease!
+	var unique_chance := clampf(0.10 + 0.06 * float(island - 1) + 0.02 * float(luck) + unique_bonus, 0.10, 1.0)
+	var unique_roll := rng.randf() < unique_chance
+	var showcase_floor := _floor_boost(rng, island, 0.45, luck, rarity_bonus)
+	var extra_piece: Dictionary = ArmorLoot.roll_unique(rng, level, "", true) if unique_roll \
+		else ArmorLoot.roll_weapon(rng, level, island, "", showcase_floor, false, eff_luck)
+	extra_piece["uid"] = "wep:%d:%d:%d:%d:extra" % [run.engine.run_seed, field, run.player_id, roll]
+	var extra_rarity := ArmorLoot.rarity_of(extra_piece)
+	extra_piece["rarity"] = extra_rarity
+	if GearStats.archetype_of(str(extra_piece.item_id)) != GearStats.archetype_of(str(run.weapon_id)):
+		extra_piece["pivot"] = true
+	var extra_ware := {
+		"id": extra_piece.uid, "name": extra_piece.name, "kind": "weapon", "tab": "weapons",
+		"piece": extra_piece, "rarity": extra_rarity, "list_price": _weapon_list_price(extra_piece, level),
+	}
+	extra_ware["price"] = _price(extra_ware, discount)
+	stock.append(extra_ware)
+	# Extra weapons unlocked by the Peddler tree (Armory Cart / Master Anvil / Caravan / Guild Charter).
+	for e_idx in extra_weapons:
+		var group: Array = ARCHETYPE_SHELVES[e_idx % ARCHETYPE_SHELVES.size()]
+		var w_id: String = str(group[rng.randi_range(0, group.size() - 1)])
+		var b_unique := unique_bonus > 0.0 and rng.randf() < clampf(unique_bonus * 0.35, 0.0, 0.55)
+		var b_floor := _floor_boost(rng, island, 0.35, luck, rarity_bonus)
+		var b_piece: Dictionary = ArmorLoot.roll_unique(rng, level, "", true) if b_unique \
+			else ArmorLoot.roll_weapon(rng, level, island, w_id, b_floor, false, eff_luck)
+		b_piece["uid"] = "wep:%d:%d:%d:%d:bonus_%d" % [run.engine.run_seed, field, run.player_id, roll, e_idx]
+		var b_rar := ArmorLoot.rarity_of(b_piece)
+		b_piece["rarity"] = b_rar
+		if GearStats.archetype_of(str(b_piece.item_id)) != GearStats.archetype_of(str(run.weapon_id)):
+			b_piece["pivot"] = true
+		var b_ware := {
+			"id": b_piece.uid, "name": b_piece.name, "kind": "weapon", "tab": "weapons",
+			"piece": b_piece, "rarity": b_rar, "list_price": _weapon_list_price(b_piece, level),
+		}
+		b_ware["price"] = _price(b_ware, discount)
+		stock.append(b_ware)
 	return stock
 
 
-## One affordable piece per slot, with one or two three-stat pieces per shelf.
-static func gear(run, level: int, field: int, roll: int) -> Array[Dictionary]:
+## Rolled PoE-style armor & jewelry (one per slot + extra slots & rarer rolls from Peddler tree).
+static func gear(run, level: int, field: int, roll: int, island: int = 1) -> Array[Dictionary]:
 	var stock: Array[Dictionary] = []
 	var rng := _dice(run, level, -1, roll)
-	var ordinary := Armor.SLOTS.duplicate()
-	for _index in rng.randi_range(1, 2):
-		ordinary.remove_at(rng.randi_range(0, ordinary.size() - 1))
 	var discount := float(run.engine.stat("shop_discount"))
-	for slot: String in Armor.SLOTS:
-		var set_id := Armor.SET_IDS.find("leather" if rng.randi_range(0, 1) else "makeshift")
-		var premium := not ordinary.has(slot)
-		var piece := ArmorLoot.make_piece(rng, level, slot, set_id, ArmorLoot.quality_rank(set_id), 3 if premium else 2)
-		piece.uid = "shop:%d:%d:%d:%d:%s" % [run.engine.run_seed, field, run.player_id, roll, slot]
-		piece.rarity = Mods.RARITY_UNCOMMON if premium else Mods.RARITY_COMMON
-		var ware := {"id":piece.uid, "name":piece.name, "kind":"gear", "piece":piece,
-			"rarity":piece.rarity, "list_price":Mods.stall_price(piece.rarity, level)}
-		ware.price = _price(ware, discount)
+	var luck := int(run.luck())
+	var rarity_bonus := maxf(0.0, float(run.engine.stat("peddler_rarity_bonus")))
+	var unique_bonus := maxf(0.0, float(run.engine.stat("peddler_unique_chance")))
+	var extra_gear := clampi(int(round(float(run.engine.stat("peddler_extra_gear")))), 0, 10)
+	var eff_luck := luck + int(round(rarity_bonus * 6.0))
+	var all_slots: Array = Armor.SLOTS.duplicate()
+	all_slots.append_array(["ring", "neck"])
+	for slot_var in all_slots:
+		var slot := str(slot_var)
+		var floor_add := _floor_boost(rng, island, 0.30, luck, rarity_bonus)
+		var piece := ArmorLoot.roll(rng, level, island, {}, eff_luck, floor_add, slot)
+		piece["uid"] = "shop:%d:%d:%d:%d:%s" % [run.engine.run_seed, field, run.player_id, roll, slot]
+		var rarity := ArmorLoot.rarity_of(piece)
+		piece["rarity"] = rarity
+		var ware := {
+			"id": piece.uid, "name": piece.name, "kind": "gear", "tab": "gear",
+			"piece": piece, "rarity": rarity, "list_price": _gear_list_price(piece, level),
+		}
+		ware["price"] = _price(ware, discount)
+		stock.append(ware)
+	# Extra armor/jewelry slots from Peddler tree (Wide Pack / Grand Caravan / Guild Charter).
+	for e_idx in extra_gear:
+		var slot := str(all_slots[rng.randi_range(0, all_slots.size() - 1)])
+		var floor_add := _floor_boost(rng, island, 0.40, luck, rarity_bonus)
+		var u_roll := unique_bonus > 0.0 and e_idx == 0 and rng.randf() < clampf(unique_bonus * 0.65, 0.0, 0.90)
+		var piece: Dictionary = ArmorLoot.roll_unique_armor(rng, level) if u_roll else {}
+		if piece.is_empty():
+			piece = ArmorLoot.roll(rng, level, island, {}, eff_luck, floor_add, slot)
+		piece["uid"] = "shop:%d:%d:%d:%d:extra_%d" % [run.engine.run_seed, field, run.player_id, roll, e_idx]
+		var rarity := ArmorLoot.rarity_of(piece)
+		piece["rarity"] = rarity
+		var ware := {
+			"id": piece.uid, "name": piece.name, "kind": "gear", "tab": "gear",
+			"piece": piece, "rarity": rarity, "list_price": _gear_list_price(piece, level),
+		}
+		ware["price"] = _price(ware, discount)
 		stock.append(ware)
 	return stock
 
 
-static func _price(ware: Dictionary, discount: float) -> int:
-	var scale := 0.5 if ware.get("bargain", false) else 1.0
-	if ware.rarity != Mods.RARITY_GREED:
-		scale *= 1.0 - discount
-	return maxi(1, roundi(ware.list_price * scale))
-
-
-## First try to restock an eligible item the buyer uses. Fall back to normal
-## stock, never a duplicate, compact, or discounted Greed obligation.
-static func _delivery(run, stock: Array, slot: int, level: int, island: int, roll: int) -> String:
-	var rng := _dice(run, level, slot, roll)
-	var tags: Array = run.carrier_tags()
-	var taken: Array = run.maxed_mods()
-	for ware in stock:
-		if not ware.has("piece"): taken.append(ware.id)
-	var tiers := Mods.source_tiers(Mods.SOURCE_STALL, island)
-	var owned: Array[String] = []
-	for id in run.engine.stacks:
-		var tier := Mods.rarity_of(id)
-		if tier != Mods.RARITY_GREED and tiers.has(tier) and not taken.has(id) and Mods.row_fits_carrier(id, tags):
-			owned.append(id)
-	if not owned.is_empty():
-		return owned[rng.randi_range(0, owned.size() - 1)]
-	for row in Mods.live_rows():
-		if row.rarity == Mods.RARITY_GREED:
-			taken.append(row.id)
-	var ids := Mods.roll_shelf(rng, Mods.SOURCE_STALL, island, 1, run.luck(), taken, tags)
-	return ids[0] if not ids.is_empty() else ""
-
-
-static func update(run, stock: Array, level: int, island: int, roll: int) -> bool:
-	var changed := false
+## Consumables and paid field healing (replacing free fountains).
+static func supplies(run, level: int) -> Array[Dictionary]:
 	var discount := float(run.engine.stat("shop_discount"))
-	var delivered := 0
-	for ware in stock:
-		delivered = maxi(delivered, int(ware.get("delivery", 0)))
-		if not ware.has("list_price") or ware.get("sold", false):
-			continue
-		var cost := _price(ware, discount)
-		if cost != ware.price:
-			ware.price = cost
-			changed = true
-	for slot in range(delivered + 1, roundi(run.engine.stat("shop_offers")) + 1):
-		var id := _delivery(run, stock, slot, level, island, roll)
-		if id.is_empty():
-			break
-		var ware := _ware(id, level)
-		ware.bargain = true
-		ware.roll = roll
-		ware.delivery = slot
-		ware.price = _price(ware, discount)
-		stock.append(ware)
-		changed = true
-	return changed
-
-
-## A lesson is one more rank, not a new unlock. Rebuild these quotes from
-## the current kit on both display and purchase, including implicit starters.
-static func training(run, level: int) -> Array[Dictionary]:
-	var offers: Array[Dictionary] = []
-	var tags: Array = run.carrier_tags()
-	var discount := float(run.engine.stat("shop_discount"))
-	for id in run.trainable_abilities():
-		offers.append({"id": id, "name": str(Skills.by_id(id).name).capitalize(),
-			"kind": "ability", "rank": run.ability_level(id), "rarity": Mods.RARITY_COMMON})
-	for row in run.engine.mod_list():
-		var id: String = row.id
-		if run.mod_at_cap(id) or not Mods.row_fits_carrier(id, tags):
-			continue
-		offers.append({"id": id, "name": row.name, "kind": "mod", "rank": row.stacks, "rarity": row.rarity})
-	for ware in offers:
-		ware.list_price = Mods.stall_price(ware.rarity, level) + TRAINING_STEP * (ware.rank - 1)
-		ware.price = _price(ware, discount)
-	return offers
+	var bandage := {
+		"id": "supply:bandage", "name": "Bandage", "kind": "supply", "tab": "supplies",
+		"supply": "bandage", "rarity": Mods.RARITY_COMMON,
+		"description": "Quick field wrap. Restores health over time (key Z).",
+		"list_price": 20 + maxi(0, level - 1) * 2,
+	}
+	var potion := {
+		"id": "supply:potion", "name": "Healing Potion", "kind": "supply", "tab": "supplies",
+		"supply": "potion", "rarity": Mods.RARITY_UNCOMMON,
+		"description": "Instant restorative draught (key V).",
+		"list_price": 36 + maxi(0, level - 1) * 3,
+	}
+	var triage := {
+		"id": "supply:heal_full", "name": "Field Triage", "kind": "supply", "tab": "supplies",
+		"supply": "heal_full", "rarity": Mods.RARITY_EPIC,
+		"description": "Restore 60% of maximum health right now.",
+		"list_price": 42 + maxi(0, level - 1) * 5,
+	}
+	var out: Array[Dictionary] = [bandage, potion, triage]
+	for ware in out:
+		ware["price"] = _price(ware, discount)
+	return out

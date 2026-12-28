@@ -330,11 +330,18 @@ func _bow_profiles() -> void:
 		var expected := (38.0 + 4.0 + 3.0) * 0.5 * 1.25 * 1.16 * 1.5 * 1.18 * 2.0
 		near(world.projectiles[0].damage, expected, "both flats scale with draw, gear, Heavy Caliber, Slow Hammer, profile and crit exactly once")
 	finish()
+	case_name = "starter_twig_bow"
+	check(Weapons.has("bow_twig") and Weapons.is_default("bow_twig"), "Twig Bow is the starter ranged weapon")
+	reset("bow_twig", "snap_shot", true)
+	near(Combat.damage_for(body.rig.bow_index, 1.0), 20.0, "Twig Bow deals 20 base damage at full draw")
+	start()
+	check(world.projectiles.size() == 1, "Twig Bow launches one real arrow")
+	finish()
 	case_name = "removed_weapon"
-	check(not Weapons.has("bow_twig") and Weapons.get_weapon("bow_twig").is_empty(), "removed weapon cannot enter the armory")
-	run.set_weapon("bow_twig")
+	check(not Weapons.has("bow_removed_legacy") and Weapons.get_weapon("bow_removed_legacy").is_empty(), "removed weapon cannot enter the armory")
+	run.set_weapon("bow_removed_legacy")
 	check(run.weapon_id.is_empty() and run.active_profile().is_empty(), "removed weapon resolves to an empty run hand, never a replacement bow")
-	var invalid := State.build_loadout("bow_twig", "shield_wood", {})
+	var invalid := State.build_loadout("bow_removed_legacy", "shield_wood", {})
 	body.rig.apply_loadout(invalid)
 	check(invalid.main.is_empty() and body.rig.weapon == "none" and body.rig.shield_equipped,
 		"removed main item leaves the hand empty and preserves the explicitly chosen shield")
@@ -628,12 +635,12 @@ func _status() -> void:
 	advance(0.5)
 	check(not mortal.alive and mortal.last_hitter == body.slot and mortal.paid.size() == 2,
 		"queued real arrow owns the lethal second collision")
-	check(run.kills == 1 and director.credits == 1 and director.total_kills == 1 and director.income == 1,
+	check(run.kills == 1 and director.credits == 1 and director.total_kills == 1 and director.income == 2,
 		"one real queued kill pays one director receipt and the blood spawn's gold")
 	before = run.engine.events
 	run.proc_hit(mortal, true, 10.5)
 	director._on_enemy_defeated(mortal, 1)
-	check(run.kills == 1 and director.credits == 1 and director.total_kills == 1 and director.income == 1
+	check(run.kills == 1 and director.credits == 1 and director.total_kills == 1 and director.income == 2
 		and run.engine.events == before, "late collision/death receipts cannot pay or roll twice")
 
 func _pose() -> Array:

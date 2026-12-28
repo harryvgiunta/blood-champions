@@ -1,27 +1,24 @@
 extends Node3D
-## Owns every blood stain in one scene: surface patches, body and weapon
-## coatings, and the short-lived spray bursts. Spatter, body and weapon stains
-## live for 60 seconds, fade over the last three, and are recycled oldest-first
-## when a busy fight exceeds the render budget. Death pools are the exception:
-## they take their own budget and live for the corpse's five minutes. Created
-## lazily by `BloodFx.field_for`.
+## Owns every blood stain in one scene: surface patches, weapon coatings, body
+## armor tints, and the short-lived spray bursts. Spatter, body tints and weapon
+## stains live for 60 seconds, fade over the last three, and surface spatter is
+## recycled oldest-first when a busy fight exceeds the render budget. Death pools
+## are the exception: they take their own budget and live for the corpse's five
+## minutes. Created lazily by `BloodFx.field_for`.
 
 const Palette = preload("res://scripts/blood_palette.gd")
-const BloodSurface = preload("res://scripts/blood_surface.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 
 const PATCH_SEGMENTS := 12
 const PATCH_RINGS := 2
-## Body stains are a small conforming grid: every vertex projects onto the
-## measured garment, so the sheet hugs a curved breastplate instead of floating
-## in the tangent plane. 3x3 is dense enough to follow the curve yet small
-## enough to read as a flat colour stain, not a 3D card.
-const BODY_RINGS := 3
-const BODY_SEGMENTS := 3
-const BODY_PATCH_VERTICES := (BODY_RINGS + 1) * (BODY_SEGMENTS + 1)
 const MAX_BURSTS := 14
-const MAX_BODY_STAINS := 10
 const MAX_WEAPON_STAINS := 8
+## Exact human skin, face, hair, beard and eye materials left untinted so blood
+## coats worn armor and garments instead of turning a player's face or hair red.
+const UNTINTED_MATERIALS := [
+	"Naked_Skin", "Warband_Skin", "MI_Superhero_Male",
+	"MI_Eyes", "MI_Hair_1", "Warband_Hair", "Warband_Hair_Mass", "Warband_Beard",
+]
 ## Death pools are the most important stains in a fight, so they get their own
 ## budget: the sixty-second spatter recycling never evicts the pool a corpse
 ## is lying in. One death lays a main pool plus two draining lobes, so sixty
@@ -42,9 +39,8 @@ var max_surface_stains := 160
 var lifetime := Palette.LIFETIME
 var pool_lifetime := Palette.POOL_LIFETIME
 var _stains: Array[Dictionary] = []
-## Visible-armor signature per rig: when the cloth underneath changes, the stains
-## measured against the old surface are dropped instead of floating off it.
-var _body_signatures: Dictionary = {}
+## Active per-rig blood tint passes keyed by `rig.get_instance_id()`.
+var _body_tints: Dictionary = {}
 var _bursts: Array[Dictionary] = []
 var _rng := RandomNumberGenerator.new()
 var _query := PhysicsRayQueryParameters3D.new()
@@ -262,7 +258,7 @@ func surface_stain_count() -> int:
 	return count
 
 func stain_count() -> int:
-	return _stains.size()
+	return _stains.size() + _body_tints.size()
 
 func burst_count() -> int:
 	return _bursts.size()
@@ -271,11 +267,13 @@ func clear_all() -> void:
 	for stain in _stains:
 		if is_instance_valid(stain.node):
 			(stain.node as Node).queue_free()
-			_release_attachment(stain.node as Node)
+	for entry: Dictionary in _body_tints.values():
+		_restore_body_tint(entry)
 	for burst in _bursts:
 		if is_instance_valid(burst.node):
 			(burst.node as Node).queue_free()
 	_stains.clear()
+	_body_tints.clear()
 	_bursts.clear()
 	_pools.clear()
 
@@ -294,8 +292,23 @@ func advance(delta: float) -> void:
 			_apply_fade(stain, clampf(remaining / Palette.FADE_SECONDS, 0.0, 1.0))
 		if remaining <= 0.0:
 			(node as Node).queue_free()
-			_release_attachment(node as Node)
 			_stains.remove_at(index)
+	var expired_tints: Array = []
+	for key in _body_tints:
+		var entry: Dictionary = _body_tints[key]
+		if not is_instance_valid(entry.rig):
+			expired_tints.append(key)
+			continue
+		entry.age = float(entry.age) + delta
+		var remaining := float(entry.life) - float(entry.age)
+		if remaining <= 0.0:
+			_restore_body_tint(entry)
+			expired_tints.append(key)
+		elif remaining <= Palette.FADE_SECONDS:
+			_set_tint_amount(entry,
+				float(entry.intensity) * clampf(remaining / Palette.FADE_SECONDS, 0.0, 1.0))
+	for key in expired_tints:
+		_body_tints.erase(key)
 	for index in range(_bursts.size() - 1, -1, -1):
 		var burst: Dictionary = _bursts[index]
 		burst.age = float(burst.age) + delta
@@ -429,109 +442,168 @@ func _enforce_cap(stain_owner, cap: int) -> void:
 			continue
 		if is_instance_valid(stain.node):
 			(stain.node as Node).queue_free()
-			_release_attachment(stain.node as Node)
 		_stains.remove_at(index)
 		excess -= 1
 
-func _drop_rig_stains(rig: Node3D) -> void:
-	for index in range(_stains.size() - 1, -1, -1):
-		var stain: Dictionary = _stains[index]
-		if stain.owner != rig:
-			continue
-		if is_instance_valid(stain.node):
-			(stain.node as Node).queue_free()
-			_release_attachment(stain.node as Node)
-		_stains.remove_at(index)
-
-## Frees the bone attachment a stain was riding on once nothing is left on it,
-## so long fights do not leave empty nodes hanging off every skeleton bone.
-func _release_attachment(node: Node) -> void:
-	var parent := node.get_parent()
-	if parent == null or not parent.has_meta("blood_attachment"):
-		return
-	for other in _stains:
-		var sibling = other.node
-		if sibling == null or not is_instance_valid(sibling) or sibling == node:
-			continue
-		if sibling.is_queued_for_deletion():
-			continue
-		if sibling.get_parent() == parent:
-			return
-	parent.queue_free()
-
 # --- body and weapon stains ------------------------------------------------
 
-func _stain_body(rig: Node3D, at: Vector3, amount: float, headshot: bool,
-		lethal: bool, scale: float, localized: bool = false) -> void:
-	var body := BloodSurface.body_for(rig)
-	if body.is_empty():
+## Tints the rig's worn armor/garment surfaces via a shared `next_pass` shader
+## instead of spawning floating bone-attached decal meshes.
+func _stain_body(rig: Node3D, _at: Vector3, amount: float, headshot: bool,
+		lethal: bool, _scale: float, localized: bool = false) -> void:
+	var key := rig.get_instance_id()
+	var entry: Dictionary = _body_tints.get(key, {})
+	if entry.is_empty():
+		var pass_mat := Palette.new_blood_tint_material()
+		entry = {
+			"rig": rig,
+			"pass": pass_mat,
+			"passes": [pass_mat],
+			"intensity": 0.0,
+			"age": 0.0,
+			"life": lifetime,
+			"slots": [],
+			"wrapped_keys": {},
+		}
+	_apply_tint_surfaces(entry, rig)
+	if (entry.slots as Array).is_empty():
 		return
-	var signature := int(body.get("signature", 0))
-	if signature != int(_body_signatures.get(rig.get_instance_id(), signature)):
-		_drop_rig_stains(rig)
-	if _body_signatures.size() > 256:
-		_body_signatures.clear()
-	_body_signatures[rig.get_instance_id()] = signature
-	var carrier := BloodSurface.nearest_carrier(body, at)
-	if carrier.is_empty():
-		return
-	var anchor := BloodSurface.anchor_for(carrier)
-	if anchor == null:
-		return
-	var center := BloodSurface.to_local(carrier, at)
-	var down := BloodSurface.down_local(carrier)
-	var lift := BloodSurface.LIFT * clampf(scale, 0.6, 2.2)
-	# Visible flat quads: the soak texture does the shape work.
-	var base := clampf(0.020 + amount * 0.0012, 0.025, 0.055) * scale
-	var limit := BloodSurface.patch_extent(carrier)
-	var tool := SurfaceTool.new()
-	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var placed := 0
-	# Main soak: the broad, flat patch that reads as a colour stain.
-	var half_up := minf(base * _rng.randf_range(0.90, 1.10), limit.x * 0.7)
-	var half_wide := minf(base * _rng.randf_range(0.75, 1.0), limit.y * 0.65)
-	if BloodSurface.add_patch(tool, carrier, center, down, half_up,
-			half_wide, BODY_RINGS, BODY_SEGMENTS, _rng.randf() * TAU, lift,
-			placed * BODY_PATCH_VERTICES):
-		placed += 1
-	# Small extra soaks that overlap the main one, so the union reads as one
-	# irregular splash rather than a ring of separate discs.
-	var satellites := 1
-	if amount >= 20.0:
-		satellites = 2
-	if headshot or lethal:
-		satellites += 1
+	var remaining := float(entry.life) - float(entry.age)
+	var current_factor := clampf(remaining / Palette.FADE_SECONDS, 0.0, 1.0) \
+		if remaining < Palette.FADE_SECONDS else 1.0
+	var gain := clampf(0.18 + amount * 0.008, 0.18, 0.50)
+	if headshot:
+		gain += 0.10
 	if localized:
-		satellites += 1
-	for index in satellites:
-		var direction := Vector3(_rng.randf_range(-1.0, 1.0),
-			_rng.randf_range(-1.0, 1.0), _rng.randf_range(-1.0, 1.0))
-		if direction.length_squared() < 0.0001:
-			direction = Vector3.UP
-		var sat_at: Vector3 = center + direction.normalized() \
-			* base * _rng.randf_range(0.30, 0.65)
-		var sat := base * _rng.randf_range(0.30, 0.50)
-		if BloodSurface.add_patch(tool, carrier, sat_at, down,
-				sat * _rng.randf_range(0.85, 1.10),
-				sat * _rng.randf_range(0.70, 1.0),
-				BODY_RINGS, BODY_SEGMENTS, _rng.randf() * TAU, lift,
-				placed * BODY_PATCH_VERTICES):
-			placed += 1
-	if placed == 0:
-		tool.clear()
-		return
-	var mesh := tool.commit()
-	if mesh == null or mesh.get_surface_count() == 0:
-		return
-	var node := MeshInstance3D.new()
-	node.name = "BloodSoak"
-	node.set_meta("blood_stain", "wound")
-	node.mesh = mesh
-	node.material_override = Palette.soak_material(_rng.randi() % Palette.SPLAT_VARIANTS)
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	node.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
-	anchor.add_child(node)
-	_register_stain(node, rig, "soak", MAX_BODY_STAINS, lifetime)
+		gain *= 0.85
+	var next_intensity := float(entry.intensity) * current_factor + gain
+	if lethal:
+		next_intensity = maxf(next_intensity, 0.85)
+	entry.intensity = clampf(next_intensity, 0.0, 1.0)
+	entry.age = 0.0
+	entry.life = lifetime
+	_set_tint_amount(entry, float(entry.intensity))
+	_body_tints[key] = entry
+
+func _apply_tint_surfaces(entry: Dictionary, rig: Node3D) -> void:
+	var candidates := _tint_meshes(rig)
+	var slots: Array = entry.slots
+	var wrapped_keys: Dictionary = entry.wrapped_keys
+	var base_pass: ShaderMaterial = entry.pass
+	var passes: Array = entry.passes
+	for mesh_node: MeshInstance3D in candidates:
+		var mesh_id := mesh_node.get_instance_id()
+		if mesh_node.material_override != null:
+			var slot_key := "%d:override" % mesh_id
+			if wrapped_keys.has(slot_key):
+				continue
+			var active := mesh_node.material_override
+			if not _is_tintable_material(active):
+				continue
+			var dup := active.duplicate() as Material
+			var pass_mat := _chain_tint_pass(base_pass, passes, active.next_pass)
+			dup.next_pass = pass_mat
+			mesh_node.material_override = dup
+			wrapped_keys[slot_key] = true
+			slots.append({"mesh": mesh_node, "surface": -1, "override": true,
+				"orig": active, "wrapped": dup})
+			continue
+		for surface in mesh_node.mesh.get_surface_count():
+			var slot_key := "%d:%d" % [mesh_id, surface]
+			if wrapped_keys.has(slot_key):
+				continue
+			var active := mesh_node.get_active_material(surface)
+			if not _is_tintable_material(active):
+				continue
+			var orig_override := mesh_node.get_surface_override_material(surface)
+			var dup := active.duplicate() as Material
+			var pass_mat := _chain_tint_pass(base_pass, passes, active.next_pass)
+			dup.next_pass = pass_mat
+			mesh_node.set_surface_override_material(surface, dup)
+			wrapped_keys[slot_key] = true
+			slots.append({"mesh": mesh_node, "surface": surface, "override": false,
+				"orig": orig_override, "wrapped": dup})
+
+func _chain_tint_pass(base_pass: ShaderMaterial, passes: Array, existing_next: Material) -> ShaderMaterial:
+	if existing_next == null:
+		return base_pass
+	var chained := base_pass.duplicate() as ShaderMaterial
+	chained.set_meta("blood_tint", true)
+	chained.next_pass = existing_next
+	passes.append(chained)
+	return chained
+
+func _set_tint_amount(entry: Dictionary, value: float) -> void:
+	for pass_mat: ShaderMaterial in entry.passes:
+		pass_mat.set_shader_parameter(&"amount", value)
+
+func _restore_body_tint(entry: Dictionary) -> void:
+	for slot: Dictionary in entry.slots:
+		var mesh_node := slot.mesh as MeshInstance3D
+		if not is_instance_valid(mesh_node):
+			continue
+		if bool(slot.override):
+			if mesh_node.material_override == slot.wrapped:
+				mesh_node.material_override = slot.orig
+		else:
+			var surface := int(slot.surface)
+			if mesh_node.get_surface_override_material(surface) == slot.wrapped:
+				mesh_node.set_surface_override_material(surface, slot.orig)
+	(entry.slots as Array).clear()
+	(entry.wrapped_keys as Dictionary).clear()
+	_set_tint_amount(entry, 0.0)
+
+func _tint_meshes(rig: Node3D) -> Array[MeshInstance3D]:
+	var ignored: Array[Node] = []
+	if rig.has_method("weapon_anchor"):
+		var held = rig.weapon_anchor()
+		if is_instance_valid(held):
+			ignored.append(held)
+	for property in ["_melee_weapon", "_bow"]:
+		var held = rig.get(property)
+		if is_instance_valid(held):
+			ignored.append(held as Node)
+	var all: Array[MeshInstance3D] = []
+	var skinned: Array[MeshInstance3D] = []
+	for node in rig.find_children("*", "MeshInstance3D", true, false):
+		var mesh_node := node as MeshInstance3D
+		if mesh_node == null or mesh_node.mesh == null or not mesh_node.is_visible_in_tree():
+			continue
+		if mesh_node.has_meta("blood_stain") or mesh_node.is_in_group(&"mesh_vfx_surfaces"):
+			continue
+		var skip := false
+		for root in ignored:
+			if root == mesh_node or (is_instance_valid(root) and root.is_ancestor_of(mesh_node)):
+				skip = true
+				break
+		if skip:
+			continue
+		var ancestor := mesh_node.get_parent()
+		while ancestor != null and ancestor != rig:
+			if ancestor is BoneAttachment3D:
+				skip = true
+				break
+			ancestor = ancestor.get_parent()
+		if skip:
+			continue
+		all.append(mesh_node)
+		if mesh_node.skin != null:
+			skinned.append(mesh_node)
+	return skinned if not skinned.is_empty() else all
+
+func _is_tintable_material(mat: Material) -> bool:
+	if mat == null:
+		return false
+	if mat is BaseMaterial3D:
+		var base := mat as BaseMaterial3D
+		if base.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or base.emission_enabled:
+			return false
+	var mat_name := str(mat.resource_name)
+	if mat_name in UNTINTED_MATERIALS:
+		return false
+	if mat_name.begins_with("Warband_Eye") or mat_name.begins_with("Warband_Beard"):
+		return false
+	return true
 
 ## An arrow carries a smear, not a blade coating: a wet skim on the shaft just
 ## behind the head and two specks. Sized from the shaft, never the fletching.

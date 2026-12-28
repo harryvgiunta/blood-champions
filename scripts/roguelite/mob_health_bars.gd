@@ -34,6 +34,8 @@ class Bar:
 	var at: Vector2
 	var pair: Vector2
 	var elite: bool
+	var bar_color: Color
+	var tag_prefix: String
 	var numbers: Vector2i
 	var text: String
 	var half_text_width := 0.0
@@ -133,17 +135,23 @@ func _sync_bars(camera: Camera3D) -> void:
 			_bars.append(Bar.new())
 		var bar := _bars[count]
 		var elite := _elite(mob)
-		if bar.at != at or bar.pair != pair or bar.elite != elite or bar.marks != marks:
+		var bar_color: Color = mob.get_meta(&"bar_color", ELITE if elite else FILL)
+		var tag_prefix: String = str(mob.get_meta(&"bar_tag", ""))
+		if bar.at != at or bar.pair != pair or bar.elite != elite or bar.marks != marks \
+				or bar.bar_color != bar_color or bar.tag_prefix != tag_prefix:
 			bar.marks = marks
 			changed = true
 			bar.at = at
 			bar.elite = elite
-			if bar.pair != pair:
+			bar.bar_color = bar_color
+			var prefix_changed := bar.tag_prefix != tag_prefix
+			bar.tag_prefix = tag_prefix
+			if bar.pair != pair or prefix_changed:
 				bar.pair = pair
 				var numbers := Vector2i(ceili(pair.x), ceili(pair.y))
-				if bar.numbers != numbers:
+				if bar.numbers != numbers or prefix_changed:
 					bar.numbers = numbers
-					bar.text = "%d/%d" % [numbers.x, numbers.y]
+					bar.text = ("%s %d/%d" % [tag_prefix, numbers.x, numbers.y]) if not tag_prefix.is_empty() else ("%d/%d" % [numbers.x, numbers.y])
 					bar.half_text_width = 0.5 * _font.get_string_size(bar.text,
 						HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE).x
 		count += 1
@@ -169,8 +177,7 @@ func _draw_one(bar: Bar) -> void:
 	_canvas.draw_rect(Rect2(left - 1.0, top - 1.0, BAR_WIDTH + 2.0, BAR_HEIGHT + 2.0), FRAME)
 	_canvas.draw_rect(Rect2(left, top, BAR_WIDTH, BAR_HEIGHT), BACK)
 	var share := clampf(bar.pair.x / bar.pair.y, 0.0, 1.0)
-	_canvas.draw_rect(Rect2(left, top, BAR_WIDTH * share, BAR_HEIGHT),
-		ELITE if bar.elite else FILL)
+	_canvas.draw_rect(Rect2(left, top, BAR_WIDTH * share, BAR_HEIGHT), bar.bar_color)
 	# Centre even a boss's wider numbers on the wound instead of starting the
 	# text box halfway across the bar (or clipping it to the bar's width).
 	var baseline := Vector2(bar.at.x - half_width, top - 4.0)

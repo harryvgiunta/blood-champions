@@ -97,7 +97,7 @@ func check_square() -> void:
 
 	# Point resolution: every ring names one service each, and the fire names
 	# none of them.
-	for service in ["quartermaster", "armory_item:bow_long", "roguelite_portal"]:
+	for service in ["quartermaster", "armory_item:bow_twig", "roguelite_portal"]:
 		var point: Vector3 = game.service_point(service)
 		var named: String = game.service_at(point)
 		check(named == service, "the %s ring resolves to itself (got '%s')" % [service, named])

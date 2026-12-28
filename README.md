@@ -61,19 +61,19 @@ Hearthstead
   ├─ vendors ............. the band's medicine: bandages and healing draughts
   └─ Start Run Portal .... begin level 1
 
-levels 1..2   fight a wave
-level  3      MARKET - safe stalls and gates, Blood Spawn on the perimeter
-levels 4..5   fight a wave
-level  6      MARKET - fresh wares, gear and lessons
-levels 7..8   fight a wave
-level  9      SHOP LEVEL - a protected stall and a personal reward chest;
-              claim the rewards to reveal the boss gate
+levels 1..9   fight a wave; after the rewards are claimed the board offers the
+              next level's portals plus a small shop portal
 level 10      BOSS - the faction's boss, and its escort
-levels 11..19 repeat in the Cave: markets at 13 and 16, full shop at 19
-level 20      CAVE BOSS - claim the rewards to open the Sanctuary gate
-levels 21..29 BLACK SANCTUARY - markets at 23 and 26, full shop at 29
-level 30      FINAL BOSS - claim all rewards for VICTORY
+levels 11..19 repeat in the Cave; level 20 CAVE BOSS
+levels 21..29 BLACK SANCTUARY; level 30 FINAL BOSS - claim all rewards for VICTORY
 ```
+
+The **market** is its own distinct floor and does not count as a level. Taking
+the small shop portal at the end of any match opens it without advancing the
+level counter. It keeps the identical next-level portals that were randomly
+selected before you chose to shop, so buying wares or changing a stat cannot
+reroll the way forward. Its stalls, gear counter, training and protected
+perimeter stand on fresh ground; it keeps no reward chest.
 
 Defeat the **faction boss** to clear its floor. Its remaining escort and unborn brood leave without paying extra kills. Each player gets a hoard, and the party gets one shared Key chest. Claim **all** the boss rewards to open the next biome at levels 11 and 21. Only the final claim on level 30 wins the run and returns you to Hearthstead.
 
@@ -109,11 +109,13 @@ glowing 3D items rise from its lid. Look at one with the crosshair to read its
 name and effect, then confirm with **R**, **left click** or **pad A**. Esc/B
 leaves the box for later. Only when the party has **claimed all its floor
 chests** do exits appear, on trading floors too. Optional enemy loot needn't be
-collected. Before a combat stage, three gates promise different rewards and
-trials (open, elite or 2X) in the current run biome. A seeded **50% chance**
-replaces exactly one with a **Blood Pit** detour; it does not change your
-campaign biome. Markets, shops, bosses and transitions between biomes have
-one guaranteed gate and never divert you to the Pit.
+collected. The end of every match reveals its next-level routes beside the small
+shop portal. An ordinary combat stage offers three gates promising different
+rewards and trials (open, elite or 2X) in the current run biome. A seeded
+**50% chance** replaces exactly one with a **Blood Pit** detour; it does not
+change your campaign biome. Bosses and transitions between biomes have one
+guaranteed gate and never divert you to the Pit. Taking the small shop portal
+instead enters the market, whose exits are those same rolled portals.
 Taking a gate preserves your current health and fully restores your stamina.
 A floating metal emblem in the storm shows the **reward type**. The smaller
 seal below it marks the destination. The glow matches the reward,
@@ -126,20 +128,19 @@ extra elite bat in the Cave to explosive rain. It lasts for that floor only. Gre
 rows arrive from the boss's hoard and the stall; there is no totem bargain.
 
 **Ability chests** offer up to two level-ups and a new technique when possible.
-Look for the purple Ability gate after each market. The first floor of each biome
-(1, 11 and 21) also offers **Level Up Skill** in its Damage chest to raise both
-F and G. At a stall, open **Training** to
-buy a rank of a compatible skill or item you already have. Markets (3, 6, 13, 16, 23, 26) sell
-two lessons each, full shops (9, 19, 29) sell three. That's enough to master a
-starter without drawing a duplicate. Signed Greed compacts remain one-time deals.
+Look for the purple Ability gate in the first, fourth and seventh fights of each
+biome. The first floor of each biome (1, 11 and 21) also offers **Level Up Skill**
+in its Damage chest to raise both F and G. At the market, open **Training** to
+buy a rank of a compatible skill or item you already have. Each market visit
+sells two lessons per player. That's enough to master a starter without drawing
+a duplicate. Signed Greed compacts remain one-time deals.
 
-**Gear Stall:** at markets (3, 6, 13, 16, 23, 26), press **R** at the blue counter to the left
+**Gear Stall:** at the market, press **R** at the blue counter to the left
 of the main stall. Browse five random pieces of makeshift or leather armor.
 Common pieces have two stats; one or two Uncommon pieces have three. Buying
-equips the piece. The main stall's **Gear Shop** opens the same shelf and is
-also available at full shops (9, 19, 29). **Re-roll**
+equips the piece. The main stall's **Gear Shop** opens the same shelf. **Re-roll**
 refreshes the current shelf for 20 gold, then 40, 80 and so on. Wares and gear
-have separate prices per player, reset at each new stop.
+have separate prices per player, reset at each market visit.
 
 **Investing early:** markets reserve space for **Collector's Bounty** (+15%
 earned gold per rank) and **Special Delivery** (one extra half-price offer per
@@ -168,7 +169,7 @@ depth record. Closing it does not pause the party or pay the rewards again.
 
 ## Upgrades, unlocks, keys
 
-- **Upgrades are for the run.** A Luck card can earn follow-up strikes or personal upgrade drops; Rich Ground adds safe relic sites to future combat floors. Markets and shops show both sides of an optional Greed compact before you pay. [Full terms and stacking](docs/upgrade-pool.md).
+- **Upgrades are for the run.** A Luck card can earn follow-up strikes or personal upgrade drops; Rich Ground adds safe relic sites to future combat floors. The market shows both sides of an optional Greed compact before you pay. [Full terms and stacking](docs/upgrade-pool.md).
 - **The development Armory starts fully unlocked.** Every weapon and shield is available to new and existing players, including co-op guests, without keys or admin commands. Select a practice piece at its stand; existing keys and purchased rights are preserved.
 - **Armory issues are not loot.** Your selected weapons or weapon and shield go into the run. Worn and carried field loot is cleared on returning to town; your practice selections, keys and unlocks are kept. Armor and utility offhands still come from the field. Medicine is **Z** (bandage) or **V** (draught).
 - **Press `I` to review your upgrades and gear in the inventory.** **Damage Mods** improve your hits. **Abilities** are techniques, spells, and extra attacks. **Upgrades** cover speed, defense, health, and other bonuses. **Gear** shows what you wear and what you carry. The selected item's full description and available actions are on the right.
@@ -250,7 +251,7 @@ its pulse, or crack the guild coffer for party gold. The violet **breach seal** 
 during combat calls a cluster of the island's elites, which count toward the
 clear. Leaving scenery intact never blocks the rewards.
 
-**Markets (levels 3, 6, 13, 16, 23 and 26)** have **1–4 breakable health fountains** near the stalls. Break one to restore 35 HP to each nearby player within 4 m.
+**The market (after any cleared match)** has **1–4 breakable health fountains** near the stalls. Break one to restore 35 HP to each nearby player within 4 m.
 
 The Forest fields watchers, the Cave fields demons, and an optional Blood Pit
 combat detour fields clones without changing biome progression. **Levels 1–4**
@@ -395,8 +396,8 @@ practice piece, existing purchased rights and key preservation), the armory,
 the stacking curves, the town's two run fixtures, a full level clear, the chest's revive, the upgrade draft, the
 per-soul chest and its owner, the gate contracts and their trials, the typed
 chest and its three offers, the 2X promise under one player and under two, the
-market at 6, the full shop at 9, the Forest boss and its Cave transition, and
-closing back onto the square. `tests/biome_progression_regression.gd` plays the
+uncounted market with the same next-level portals, the Forest boss and its Cave
+transition, and closing back onto the square. `tests/biome_progression_regression.gd` plays the
 full thirty-stage clear/claim/travel lifecycle with two reward owners, guest
 state, seeded Blood Pit frequency, promised reward hues and final victory.
 

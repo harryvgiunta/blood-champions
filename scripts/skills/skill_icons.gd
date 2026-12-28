@@ -286,4 +286,22 @@ static func _figure(id: String) -> String:
 <path fill="#481e34" d="M31 41L45 46Q41 60 32 53ZM64 40L52 46Q53 59 64 52ZM48 52L53 62L43 62Z"/>
 <path fill="#ff5947" d="M34 46L42 48L38 51ZM62 46L54 48L58 51Z"/>
 <path fill="#ffeba7" d="M8 18L21 23L18 30ZM69 20L80 8L76 21ZM15 78L24 71L25 80ZM77 69L89 76L82 78Z"/>"""
+		"fireball":
+			return _stamp(COMET, "translate(48 52) rotate(35) scale(1.15)") + _stamp(GLINT, "translate(68 28) scale(.75)")
+		"fire_ray":
+			return '<path fill="url(#fire)" stroke="#4c1317" stroke-width="2" d="M12 72L76 16L84 24L22 82Z"/><path fill="#fff39a" d="M18 74L79 20L82 23L21 77Z"/>' + _stamp(GLINT, "translate(74 24) scale(1.2)") + _stamp(GLINT, "translate(22 72) scale(.8)")
+		"bone_spear":
+			return _stamp('<path fill="url(#bone)" stroke="#14202d" stroke-width="2.5" d="M0 -34L9 -4L4 34H-4L-9 -4Z"/><path fill="#d5f9ff" d="M0 -28L3 -3V28H-3V-3Z"/>', "translate(48 48) rotate(45) scale(1.15)") + _stamp(GLINT, "translate(72 24) scale(.75)")
+		"summon_demon":
+			return """
+<path fill="#200d14" stroke="#ff6b22" stroke-width="2" d="M12 12L26 42L10 48L24 58L18 76L44 62L52 62L78 76L72 58L86 48L70 42L84 12L66 36L56 44H40L30 36Z"/>
+<path fill="#a31c1a" stroke="#180a10" stroke-width="3" d="M22 84L26 56L40 48H56L70 56L74 84Z"/>
+<path fill="#ff6624" d="M27 59L40 53L36 66ZM69 59L56 53L60 66Z"/>
+<path fill="#382d38" stroke="#130b12" stroke-width="3" d="M34 38Q34 22 48 20Q62 22 62 38L56 52H40Z"/>
+<path fill="#523c40" stroke="#140c12" stroke-width="3" d="M35 30Q18 24 22 8Q31 18 39 24ZM61 30Q78 24 74 8Q65 18 57 24Z"/>
+<path fill="#ff2618" d="M48 23L52 30L48 33L44 30Z"/>
+<path fill="#ffd548" d="M38 35L45 37L43 40L38 38ZM58 35L51 37L53 40L58 38Z"/>
+<path fill="#fff3d2" d="M41 44L43 49L45 44L48 49L51 44L53 49L55 44Z"/>
+<path fill="url(#fire)" d="M74 22L86 14L82 42L70 74L64 70L72 40Z"/>
+<path fill="#fff29a" d="M76 26L82 20L78 44L68 70Z"/>""" + _stamp(GLINT, "translate(80 18) scale(.7)")
 	return ""

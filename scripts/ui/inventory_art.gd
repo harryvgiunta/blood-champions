@@ -30,14 +30,18 @@ static func item_icon(id: String) -> Texture2D:
 		return null
 	if _items.has(id):
 		return _items[id]
-	var path := "res://assets/ui/items/%s.png" % id
+	var icon_key := str((Items.ITEMS[id] as Dictionary).get("icon_id", id))
+	var path := "res://assets/ui/items/%s.png" % icon_key
 	var texture: Texture2D
 	if ResourceLoader.exists(path):
 		texture = load(path) as Texture2D
 	else:
 		if _equipment_regions.is_empty():
 			_equipment_regions = _layout("equipment")
-		texture = _slice(EQUIPMENT, _equipment_regions[id])
+		if _equipment_regions.has(icon_key):
+			texture = _slice(EQUIPMENT, _equipment_regions[icon_key])
+		elif _equipment_regions.has("bow_short"):
+			texture = _slice(EQUIPMENT, _equipment_regions["bow_short"])
 	_items[id] = texture
 	return texture
 

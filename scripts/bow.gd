@@ -2,7 +2,7 @@ extends Node3D
 
 const Geo = preload("res://scripts/geo.gd")
 const Art = preload("res://scripts/weapon_art.gd")
-const MODELS := ["bow_short", "bow_recurve", "bow_long", "xbow_heavy", "xbow_auto"]
+const MODELS := ["bow_short", "bow_recurve", "bow_long", "xbow_heavy", "xbow_auto", "bow_twig"]
 # Human-scale draw fitted to the imported ranger's arm span, shared by all bow shapes.
 const BRACE_DISTANCE: float = 0.18
 const DRAW_DISTANCE: float = 0.62
@@ -275,6 +275,8 @@ func _rest_point(t: float) -> Vector2:
 		z = 0.115 * smoothstep(0.08,0.72,t) - 0.169 * pow(t, 5.0)
 	elif bow_kind == 2:
 		z = 0.165 * t * t
+	elif bow_kind == 5:
+		z = 0.135 * t * t + 0.014 * sin(t * PI * 2.0)
 	return Vector2(bow_length * 0.5 * t, z)
 
 ## Keep the section in the grip nearly straight. The outer limb does more

@@ -19,8 +19,12 @@ const SeatLoadout = preload("res://scripts/seat_loadout.gd")
 const WarbandState = preload("res://scripts/warband/warband_state.gd")
 const SfxScript = preload("res://scripts/audio/sfx.gd")
 const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
+const SkillRunner = preload("res://scripts/skills/skill_runner.gd")
+const AbilityRules = preload("res://scripts/ability_rules.gd")
+const StarterKits = preload("res://scripts/roguelite/starter_kits.gd")
 const NetReplication = preload("res://scripts/net_replication.gd")
 const LagCompensation = preload("res://scripts/lag_compensation.gd")
+const ItemPassives = preload("res://scripts/item_passives.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 
 
@@ -90,14 +94,20 @@ var _right_button := RightButton.UP
 class HeldAttack:
 	var mode: String
 	var variant: String
+	var technique := false
+	var combo_index := 0
 	var fired := false
 	var released := false
 	var buffer_until := 0.0
 	var last_cycle_sec := 0.0
 var _held_attacks: Dictionary[Actor, HeldAttack] = {}
 var _held_offhands: Dictionary[Actor, HeldAttack] = {}
-## Which side the next one-handed cut starts from; the locals alternate.
+## Which side the next one-handed cut starts from; the locals cycle mixed melee combos.
 var _next_swing_side := 1
+var _next_combo_index := 0
+var _last_combo_sec := 0.0
+var _last_combo_key := ""
+const COMBO_RESET_SECONDS := 4.5
 ## Guest-side monotonic shot correlation ID echoed by host missiles for reconciliation.
 var _shot_seq_counter := 0
 var _guest_offhand_variant := "diagonal_left"
@@ -173,6 +183,7 @@ func spawn_player(peer_id: int, player_id: int, at: Vector3, authoritative: bool
 	_apply_gear(actor, player_id)
 	actor.restore_vitals(_warband.roster.find(player_id))
 	actor.tree_exiting.connect(_on_body_exiting.bind(actor))
+	actor.rig.loadout_changed.connect(_on_actor_loadout_changed.bind(actor))
 	if actor.is_local:
 		active_actor = actor
 		watched = null
@@ -196,9 +207,15 @@ func _apply_gear(actor: Actor, player_id: int) -> void:
 		"main": main_id,
 		"off": off_id,
 		"armor": ArmorData.pack(pieces),
+		"starter_armor_mask": StarterKits.starter_mask_for_equipped(gear),
 		"starter_choices": _warband.starter_choices(player_id, main_id),
 	}
 	SeatLoadout.apply(actor.rig, loadout)
+	if not is_instance_valid(actor.roguelite):
+		actor.skill_id = _warband.skill_for(player_id)
+		actor.skill_f_id = _warband.skill_for(player_id, true)
+		if actor.get("extra_skills") is Dictionary:
+			actor.extra_skills = {"rmb": "", "1": "", "2": "", "3": "", "4": ""}
 
 # --- reading ---------------------------------------------------------------
 
@@ -249,12 +266,10 @@ func refresh_gear(player_id: int) -> bool:
 	var actor := body_of(player_id)
 	if actor == null or not is_instance_valid(actor):
 		return false
-	# During a run the director owns the player's temporary gear.
+	# During a run the director owns the player's temporary gear and Lectern bindings.
 	if is_instance_valid(actor.roguelite):
 		var director = actor.roguelite.get("director")
 		if is_instance_valid(director) and director.refresh_runner_gear(actor):
-			actor.skill_id = _warband.skill_for(player_id)
-			actor.skill_f_id = _warband.skill_for(player_id, true)
 			return true
 	_apply_gear(actor, player_id)
 	return true
@@ -504,9 +519,9 @@ func _aim(actor: Actor, point: Vector3, origin: Variant = null) -> bool:
 				and ray.is_finite() and ray.length_squared() > 0.01:
 			actor.combat.set_camera_ray(from, ray)
 		else:
-			actor.combat.clear_camera_ray()
+			actor.combat.clear_camera_ray(true)
 	else:
-		actor.combat.clear_camera_ray()
+		actor.combat.clear_camera_ray(true)
 	if actor.combat.blocking:
 		# The guard rides the crosshair, elevation included: the eye is where the
 		# body is looking, so the same line that aims the blow raises the guard.
@@ -626,6 +641,8 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			var held := HeldAttack.new()
 			held.mode = mode
 			held.variant = value.variant
+			held.technique = bool(value.get("technique", false))
+			held.combo_index = int(value.get("combo_index", _combo_index_for(actor.rig, hand, value.variant)))
 			if not _held_attacks.has(actor) and not _held_offhands.has(actor):
 				var cancel := _end_attacks.bind(actor)
 				actor.rig.loadout_changed.connect(cancel)
@@ -690,7 +707,27 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			if not actor.rig.staff_active or typeof(value) != TYPE_VECTOR3 or not _aim(actor, value, origin):
 				return false
 			_pin_action_aim(actor, value, origin, 0.25)
-			return combat.begin_staff()
+			var sw: Node3D = actor.roguelite.director.world if (actor.roguelite != null and actor.roguelite.director != null and is_instance_valid(actor.roguelite.director.world)) else get_parent() as Node3D
+			return actor.cast_staff_primary(sw, value)
+		"skill_slot":
+			if actor.downed or typeof(value) != TYPE_DICTIONARY:
+				return false
+			if not is_instance_valid(actor.roguelite) and _warband != null and _warband.is_in_town(player_of(actor)):
+				return false
+			var slot_key := str(value.get("slot", ""))
+			var slot_aim: Variant = value.get("aim")
+			if slot_key not in ["rmb", "f", "g", "1", "2", "3", "4"] or not (slot_aim is Vector3) or not _aim(actor, slot_aim, origin):
+				return false
+			_pin_action_aim(actor, slot_aim, origin, 0.25)
+			var slot_world: Node3D = null
+			if actor.roguelite != null and actor.roguelite.director != null and is_instance_valid(actor.roguelite.director.world):
+				slot_world = actor.roguelite.director.world
+			else:
+				slot_world = get_parent() as Node3D
+			if slot_world == null:
+				return false
+			SkillRunner.launch_slot(slot_world, actor, slot_key, slot_aim)
+			return true
 		"melee":
 			if typeof(value) != TYPE_DICTIONARY:
 				return false
@@ -929,6 +966,11 @@ func _command(event: InputEventKey) -> bool:
 				_act(action, sample.point, sample.origin)
 			else:
 				_act(action, {"aim": sample.point, "shot_seq": _next_shot_seq()}, sample.origin)
+		KEY_1, KEY_2, KEY_3, KEY_4:
+			var slot_key := str(event.keycode - KEY_0)
+			if not actor.skill_for_slot(slot_key).is_empty():
+				var sample := aim_sample()
+				_act("skill_slot", {"slot": slot_key, "aim": sample.point}, sample.origin)
 		_:
 			return false
 	return true
@@ -954,6 +996,84 @@ func _zoom_press(event: InputEventMouseButton) -> bool:
 	camera_rig.zoom_by(notches)
 	return true
 
+## Varied overhand melee combo sequences so LMB mixes angles naturally without
+## repeating the same swing back-to-back or forcing underhand swings.
+static func _melee_combo_for(rig, hand: String) -> Array[String]:
+	if hand == "left":
+		return ["diagonal_left", "diagonal_right"]
+	if rig == null:
+		return ["diagonal_right", "diagonal_left"]
+	if rig.staff_active:
+		return ["diagonal_right", "diagonal_left", "diagonal_right", "overhead"]
+	if rig.swings_two_handed():
+		if rig.accepts_melee_variant("right", "hewing_cut"):
+			return ["diagonal_right", "diagonal_left", "diagonal_right", "hewing_cut"]
+		return ["diagonal_right", "diagonal_left", "diagonal_right", "overhead"]
+	if rig.main_hand_kind == "dagger":
+		return ["diagonal_right", "diagonal_left", "diagonal_right", "stab", "overhead"]
+	if rig.sword_index in [ItemPassives.AXE_INDEX, 3]:
+		# Axes & clubs: varied overhand chops only (forehand diagonal -> backhand diagonal -> vertical overhead).
+		return ["diagonal_right", "diagonal_left", "overhead"]
+	# One-hand swords: forehand overhand slash -> backhand overhand slash -> quick thrust.
+	return ["diagonal_right", "diagonal_left", "stab"]
+
+
+func _on_actor_loadout_changed(actor: Actor) -> void:
+	if actor == active_actor:
+		_next_combo_index = 0
+		_next_swing_side = 1
+		_last_combo_key = ""
+
+
+static func _combo_key(rig) -> String:
+	if rig == null:
+		return ""
+	return "%s:%s:%d:%s" % [str(rig.weapon), str(rig.main_hand_kind), int(rig.sword_index), str(rig.sword_skin)]
+
+
+static func _combo_index_for(rig, hand: String, variant: String) -> int:
+	var combo := _melee_combo_for(rig, hand)
+	var idx := combo.find(variant)
+	return idx if idx >= 0 else 0
+
+
+func _move_keys_held() -> bool:
+	return Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_A) \
+		or Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_D)
+
+
+## Shift is Sprint during movement: never hijack sprinting melee into an endless
+## underhand swing, and never trap axes in underhand-only spam.
+func _wants_technique(actor: Actor, shift_pressed: bool) -> bool:
+	if not shift_pressed or actor == null or actor.rig == null:
+		return false
+	if actor.rig.player_technique().is_empty():
+		return false
+	if actor.rig.weapon == "sword" and actor.rig.main_hand_kind == "sword" \
+			and actor.rig.sword_index in [ItemPassives.AXE_INDEX, 3]:
+		return false
+	if _move_keys_held() or actor.velocity.slide(Vector3.UP).length() > 0.5:
+		return false
+	return true
+
+
+func _pick_local_combo_variant(rig, advance: bool = false) -> Dictionary:
+	var key := _combo_key(rig)
+	var now := Time.get_ticks_msec() * 0.001
+	if key != _last_combo_key or (now - _last_combo_sec) > COMBO_RESET_SECONDS:
+		_last_combo_key = key
+		_next_combo_index = 0
+		_next_swing_side = 1
+	var combo := _melee_combo_for(rig, "right")
+	var idx := posmod(_next_combo_index, combo.size())
+	var variant: String = combo[idx]
+	if advance:
+		_last_combo_sec = now
+		_next_combo_index = (idx + 1) % combo.size()
+		_next_swing_side = 1 if combo[_next_combo_index] == "diagonal_right" else -1
+	return {"variant": variant, "combo_index": idx}
+
+
 func _mouse_press(event: InputEventMouseButton) -> void:
 	var actor := active_actor
 	var sample := aim_sample()
@@ -962,16 +1082,14 @@ func _mouse_press(event: InputEventMouseButton) -> void:
 		MOUSE_BUTTON_LEFT:
 			if _attack_held: return
 			_attack_held = true
-			_guest_shift_held = event.shift_pressed
-			var variant := "diagonal_right" if _next_swing_side >= 0 else "diagonal_left"
-			if event.shift_pressed and not actor.rig.player_technique().is_empty():
-				variant = actor.rig.player_technique()
-			var payload := {"aim": sample["point"], "variant": variant}
-			if not actor.authoritative:
-				if weapon in ["sword", "dagger", "dual"] and variant in ["diagonal_right", "diagonal_left"]:
-					_next_swing_side = -1 if variant == "diagonal_right" else 1
-				elif weapon == "bow" and actor.rig.is_crossbow():
-					payload["shot_seq"] = _next_shot_seq()
+			var use_tech := _wants_technique(actor, event.shift_pressed)
+			_guest_shift_held = use_tech
+			var pick := _pick_local_combo_variant(actor.rig, not actor.authoritative and weapon in ["sword", "dagger", "dual"] and not use_tech)
+			var variant: String = actor.rig.player_technique() if use_tech else str(pick.variant)
+			var payload := {"aim": sample["point"], "variant": variant,
+				"technique": use_tech, "combo_index": int(pick.combo_index)}
+			if not actor.authoritative and weapon == "bow" and actor.rig.is_crossbow():
+				payload["shot_seq"] = _next_shot_seq()
 			_act("attack_down", payload, sample["origin"])
 			if weapon == "bow" and actor.combat.quiver_empty(): draw_refused.emit(local_peer_id)
 		MOUSE_BUTTON_RIGHT:
@@ -1077,12 +1195,19 @@ func _step_attack(actor: Actor, first_press := false, hand := "right") -> bool:
 				held.last_cycle_sec = Time.get_ticks_msec() * 0.001
 				started = true
 		"staff":
-			started = actor.combat.begin_staff()
+			var sw: Node3D = actor.roguelite.director.world if (actor.roguelite != null and actor.roguelite.director != null and is_instance_valid(actor.roguelite.director.world)) else get_parent() as Node3D
+			started = actor.cast_staff_primary(sw, actor.combat.aim_point)
 		"melee":
 			if actor.combat.begin_melee(hand, held.variant):
-				if held.variant in ["diagonal_right", "diagonal_left"]:
-					held.variant = "diagonal_left" if held.variant == "diagonal_right" else "diagonal_right"
-					if hand == "right" and actor == active_actor: _next_swing_side = 1 if held.variant == "diagonal_right" else -1
+				if not held.technique:
+					var combo := _melee_combo_for(actor.rig, hand)
+					held.combo_index = (held.combo_index + 1) % combo.size()
+					held.variant = combo[held.combo_index]
+					if hand == "right" and actor == active_actor:
+						_last_combo_key = _combo_key(actor.rig)
+						_last_combo_sec = Time.get_ticks_msec() * 0.001
+						_next_combo_index = held.combo_index
+						_next_swing_side = 1 if held.variant == "diagonal_right" else -1
 				started = true
 	if started:
 		held.fired = true
@@ -1225,14 +1350,14 @@ func _step_predicted_attack(actor: Actor) -> void:
 			_step_predicted_bow(actor, false)
 		elif rig.weapon in ["sword", "dagger", "dual"]:
 			if actor.combat.melee_progress_for("right") >= 1.0 - 0.000001 and rig.can_begin_melee("right"):
-				var variant := "diagonal_right" if _next_swing_side >= 0 else "diagonal_left"
 				var shift_live := Input.is_physical_key_pressed(KEY_SHIFT) or _guest_shift_held
-				if shift_live and not rig.player_technique().is_empty():
-					variant = rig.player_technique()
+				var use_tech := _wants_technique(actor, shift_live)
+				var pick := _pick_local_combo_variant(rig, false)
+				var variant: String = rig.player_technique() if use_tech else str(pick.variant)
 				if actor.combat.predict_melee("right", variant):
 					actor._mark_local_action(0.55)
-					if variant in ["diagonal_right", "diagonal_left"]:
-						_next_swing_side = -1 if variant == "diagonal_right" else 1
+					if not use_tech:
+						_pick_local_combo_variant(rig, true)
 	if _right_button == RightButton.CAST and rig.staff_active:
 		if rig.hands_ready_for_action():
 			var sample := aim_sample()

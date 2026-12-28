@@ -2,7 +2,6 @@ extends SceneTree
 ## Run with --headless --script tests/player_loadout_regression.gd.
 const Campaign = preload("res://scripts/warband/warband_state.gd")
 const Cache = preload("res://scripts/net_cache.gd")
-const Save = preload("res://scripts/save_file.gd")
 const State = preload("res://scripts/player_state.gd")
 const Looks = preload("res://scripts/warband/warband_looks.gd")
 const PATH := "user://player_loadout_regression.json"
@@ -51,15 +50,15 @@ func run() -> void:
 	check_hand_pairs()
 	var enemy := State.build_enemy_loadout("sword_short", "dagger_iron", {})
 	check(enemy.off == "dagger_iron" and enemy.off_weapon.kind == "dagger", "A hostile dual-wield rig still receives its second blade.")
-	check(not local.take_player_drop(peer, "worn", "main", "bow_long").ok, "An issued starter cannot be dropped for somebody else to sell.")
-	local.grant_gear(peer, "bow_long")
-	check(local.equip_player(peer, "main", "bow_long").ok and not local.is_armory_issue(peer, "main") and not local.pack_of(peer).owns("bow_long"), "Equipping an owned copy of a worn loan returns the loan to the armory.")
-	check(local.take_player_drop(peer, "worn", "main", "bow_long").ok, "After an explicit replacement, the paid copy may be dropped.")
+	check(not local.take_player_drop(peer, "worn", "main", "bow_twig").ok, "An issued starter cannot be dropped for somebody else to sell.")
+	local.grant_gear(peer, "bow_twig")
+	check(local.equip_player(peer, "main", "bow_twig").ok and not local.is_armory_issue(peer, "main") and not local.pack_of(peer).owns("bow_twig"), "Equipping an owned copy of a worn loan returns the loan to the armory.")
+	check(local.take_player_drop(peer, "worn", "main", "bow_twig").ok, "After an explicit replacement, the paid copy may be dropped.")
 	check(not local.take_player_drop(player, "worn", "main", "sword_short").ok, "A stale drop cannot strip the replacement weapon.")
 	check(local.take_player_drop(player, "worn", "main", "staff_bone").ok and pack.count("staff_bone") == 1, "Dropping worn gear must not return another copy to the pack.")
 	check(not local.take_player_drop(player, "worn", "main", "staff_bone").ok and local.roster.equipped_of(player).main == "", "A spent worn drop cannot replay.")
 	local.save_checkpoint("field", "trail", Vector3(3, 0, -90))
-	check(local.save_state(), "Could not seal an isolated character save.")
+	check(not local.save_state() and not FileAccess.file_exists(PATH), "Warband never writes save files to disk.")
 	var local_books := local.to_dict()
 	host.ensure_host_player()
 	host.fit_armory(host.host_player_id, "main", "staff_fire", true)
@@ -71,19 +70,21 @@ func run() -> void:
 	check(local.gold() == 435 and local.roster.equipped_of(local.host_player_id).main == "staff_fire", "The borrowed campaign exposes the host's gear and purse.")
 	check(local.pack_of(local.host_player_id).count("wolf_pelt") == 2 and not local.pack_of(local.host_player_id).remove("wolf_pelt"), "A loan exposes carried copies without granting local authority over them.")
 	check(not local.save_state() and not local.spend_gold(1) and not local.equip_player(local.host_player_id, "main", "sword_short").ok, "A loan cannot spend, write, or mutate the host's gear locally.")
-	check(host.save_state() and host.load_state() and host.is_in_town(host.host_player_id) and host.pack_of(host.host_player_id).counts().is_empty() and host.practice_weapon_of(host.host_player_id) == "staff_fire", "A live expedition is replicated, but its loot cannot ride an old trail bookmark into the save.")
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(host.save_path))
+	var host_disk := host.to_dict(true)
+	host.from_dict(host_disk)
+	check(host.is_in_town(host.host_player_id) and host.pack_of(host.host_player_id).counts().is_empty() and host.practice_weapon_of(host.host_player_id) == "staff_fire", "Expedition loot cannot ride an old trail bookmark on snapshot restore.")
 	host.fit_armory(host.host_player_id, "main", "dagger_ironwood", true)
-	host.fit_armory(host.host_player_id, "off", "dagger_ironwood", true)
 	local.lend(host.to_dict(), 12)
 	var mirrored := local.roster.equipped_of(local.host_player_id)
-	check(mirrored.main == "dagger_ironwood" and mirrored.off == mirrored.main and local.is_armory_issue(local.host_player_id, "off"), "A borrowed town snapshot dresses both issued weapons without creating stock.")
+	check(mirrored.main == "dagger_ironwood" and mirrored.off == "" and mirrored.chest == "armor_starter_dagger_chest" and local.is_armory_issue(local.host_player_id, "main"), "A borrowed town snapshot dresses the issued starter weapon and starter garb without creating stock.")
 	check(local.is_in_town(local.host_player_id) and local.pack_of(local.host_player_id).counts().is_empty(), "A town snapshot drops all earlier mirrored field inventory.")
 	local.end_loan()
-	check(local.to_dict() == local_books and Save.inspect(PATH).data == local_books, "Repeated host mirrors must neither replace the guest's local file nor lose their original gear.")
-	check(local.load_state() and local.to_dict() == local_books, "Reopening the sealed file must preserve every owned copy and guest.")
-	check(local.roster.equipped_of(player).main == "" and local.pack_of(player).count("staff_bone") == 1, "Loading empty hands must not infer a weapon from the pack or reissue a starter.")
-	check(local.load_state(true) and local.is_in_town(player) and local.pack_of(player).counts().is_empty() and local.roster.equipped_of(player).main == "bow_long", "An explicit town load discards even a valid trail checkpoint's gear and restores only practice equipment.")
+	check(local.to_dict() == local_books and not FileAccess.file_exists(PATH), "Repeated host mirrors preserve the guest's local in-memory state and write no save file.")
+	local.from_dict(local_books)
+	check(local.to_dict() == local_books, "In-memory snapshot restore preserves every owned copy and guest.")
+	check(local.roster.equipped_of(player).main == "" and local.pack_of(player).count("staff_bone") == 1, "Restoring empty hands must not infer a weapon from the pack or reissue a starter.")
+	local.from_dict(local_books, false, true)
+	check(local.is_in_town(player) and local.pack_of(player).counts().is_empty() and local.roster.equipped_of(player).main == "bow_twig", "An explicit town restore discards field gear and restores only practice equipment.")
 	migrate(local)
 	local.free()
 	host.free()
@@ -129,12 +130,13 @@ func check_guest_ownership() -> void:
 	check(campaign.equip_player(first, "main", "staff_fire").ok and campaign.equip_player(second, "main", "sword_short").ok,
 		"Each Ranger can wear a different acquired weapon.")
 	campaign.save_checkpoint("field", "trail", Vector3(3, 0, -90))
-	var disk := JSON.stringify(campaign.to_dict(true))
+	var saved_dict := campaign.to_dict(true)
+	var disk := JSON.stringify(saved_dict)
 	var wire := JSON.stringify(campaign.to_dict())
 	check(disk.contains(first_key) and disk.contains(second_key) and not wire.contains(first_key) and not wire.contains(second_key)
-		and not JSON.stringify(campaign.roster.records()).contains(first_key), "Guest digests belong only in private saves, not snapshots or public character records.")
+		and not JSON.stringify(campaign.roster.records()).contains(first_key), "Guest digests stay out of wire snapshots and public character records.")
 	campaign.reset_state()
-	check(campaign.load_state(), "Guest ownership must survive reopening the host save.")
+	campaign.from_dict(saved_dict)
 	var back_second := campaign.enlist_player("rAnGeR", [], second_key)
 	var back_first := campaign.enlist_player("Ranger", [back_second], first_key)
 	check(back_second == second and back_first == first and campaign.roster.count() == 3,
@@ -197,17 +199,18 @@ func migrate(campaign) -> void:
 		"worn_copies":{"1:main:1":{"item":"sword_short","ordinal":9},"1:off:1":{"item":"dagger_makeshift","ordinal":7},
 			"1:main:0":{"item":"bow_twig","ordinal":-2},"5:main:0":{"item":"sword_great","ordinal":0}}}
 	old.checkpoint = {"id":"field", "area":"trail", "position":[0,0,-90]}
-	check(Save.write(PATH, old) and campaign.load_state(), "A previous campaign must load without forcing a new campaign.")
+	campaign.from_dict(old)
 	check(campaign.host_player_id == 1 and campaign.roster.ids() == [1,6] and campaign.enlist_player("Kai") == 6, "Keep the named original host and human guest, never a hired or unmarked body.")
 	var gear: Dictionary = campaign.roster.equipped_of(1)
 	check(gear.main == "sword_short" and gear.off == "dagger_ironwood" and gear.head == "armor_mail_head" and campaign.roster.health_of(1) == 74.0, "Migration recovers the legal raised pair and the character's health.")
 	check(campaign.roster.starter_picks_of(1) == {"sword_short":"crosscut"}, "Loading an old book removes shield lessons but keeps the sword lesson.")
 	var host_pack = campaign.pack_of(1)
 	check(campaign.worn_copies["1:off"].ordinal == 7 and not host_pack.owns("dagger_ironwood") and host_pack.has_serial("wolf_pelt", 5) and host_pack.count("bow_twig") == 0 and not campaign.pack_of(6).owns("wolf_pelt"), "Migration keeps the raised offhand's serial, assigns shared stock once and retires loans.")
-	check(campaign.supply_count("bandage") == 4 and campaign.worn_copies["1:main"].ordinal == 9, "Medicine and raised-copy claims must survive migration.")
+	check(campaign.supply_count("bandage") == 4 and campaign.worn_copies["1:main"].ordinal == 9, "Medicine and raised-copy claims survive snapshot normalization.")
 	var expected_look := Looks.profile_for(6)
-	check(campaign.save_state() and campaign.load_state() and Looks.profile_for(campaign.enlist_player("Kai")) == expected_look, "Character identity and appearance must survive the new save format.")
-	var clean: Dictionary = Save.inspect(PATH).data
+	var clean: Dictionary = campaign.to_dict(true)
+	campaign.from_dict(clean)
+	check(Looks.profile_for(campaign.enlist_player("Kai")) == expected_look, "Character identity and appearance survive snapshot round-trip.")
 	var written: Dictionary = clean.roster.players[0]
 	check(not clean.has("stash") and not clean.has("party_mode") and not clean.roster.has("mercenaries") and not written.has("weapon_sets") and not written.has("hotbar_order") and not clean.worn_copies.has("5:main:0"), "Old shared stock, companion, key, and stowed-hand state must not leave the migration boundary.")
 	var previous: Dictionary = campaign.to_dict()
@@ -215,7 +218,7 @@ func migrate(campaign) -> void:
 	campaign.lend(previous, 0)
 	check(campaign.to_dict() == previous, "Repeated migration-free snapshots must not mint any additional copies.")
 	campaign.end_loan()
-	var prior := {"version":22, "host_player_id":4, "roster":{"players":[{"player_id":8, "name":"Kai", "equipped":{"main":"bow_long"}}, {"player_id":4, "name":"Host", "equipped":{"main":""}}]}, "stash":{"pooled":{"arrow":[1,7], "sword_short":[2]}}, "worn_copies":{"8:main":{"item":"bow_long", "ordinal":-2}}}
+	var prior := {"version":22, "host_player_id":4, "roster":{"players":[{"player_id":8, "name":"Kai", "equipped":{"main":"bow_twig"}}, {"player_id":4, "name":"Host", "equipped":{"main":""}}]}, "stash":{"pooled":{"arrow":[1,7], "sword_short":[2]}}, "worn_copies":{"8:main":{"item":"bow_twig", "ordinal":-2}}}
 	prior.checkpoint = old.checkpoint
 	campaign.from_dict(prior)
 	var migrated: Dictionary = campaign.to_dict()
@@ -224,19 +227,21 @@ func migrate(campaign) -> void:
 	check(campaign.roster.equipped_of(4).main == "" and campaign.is_armory_issue(8, "main"), "The previous format preserves empty hands and does not turn a worn loan into paid gear.")
 	prior.erase("checkpoint")
 	campaign.from_dict(prior)
-	check(campaign.pack_of(4).counts().is_empty() and campaign.is_in_town(8) and campaign.is_armory_issue(8, "main") and campaign.practice_weapon_of(8) == "bow_long", "Without a trail checkpoint old shared spares disappear, but a documented practice loan survives.")
-	var shield_save := {"version":25, "host_player_id":1, "roster":{"players":[{"player_id":1, "practice_weapon":"sword_short", "practice_shield":"shield_wood"}]}}
+	check(campaign.pack_of(4).counts().is_empty() and campaign.is_in_town(8) and campaign.is_armory_issue(8, "main") and campaign.practice_weapon_of(8) == "bow_twig", "Without a trail checkpoint old shared spares disappear, but a documented starter loan survives.")
+	var shield_save := {"version":25, "host_player_id":1, "roster":{"players":[{"player_id":1, "practice_weapon":"sword_makeshift", "practice_shield":"shield_wood"}]}}
 	campaign.from_dict(shield_save)
 	var record: Dictionary = campaign.to_dict().roster.players[0]
-	check(record.equipped.off == "shield_wood" and record.practice_offhand == "shield_wood" and not record.has("practice_shield") and campaign.is_armory_issue(1, "off"), "An old practice shield becomes an offhand issue, not a spare or a legacy save field.")
+	check(record.equipped.main == "sword_makeshift" and record.equipped.off == "" and not record.has("practice_shield"), "An old practice shield is retired cleanly without leaving a legacy field or spare.")
 	var retired := {"version":Campaign.SAVE_VERSION, "host_player_id":1,
 		"checkpoint":old.checkpoint, "roster":{"players":[{"player_id":1, "name":"Aldous",
-			"gear_area":"trail", "equipped":{"main":"bow_twig"}, "practice_weapon":"bow_twig",
-			"pack":{"copies":{"bow_twig":[4], "bow_short":[2]}, "next_serial":{"bow_twig":5, "bow_short":3}}}]},
-		"worn_copies":{"1:main":{"item":"bow_twig", "ordinal":3}}}
+			"gear_area":"trail", "equipped":{"main":"bow_removed_legacy"}, "practice_weapon":"bow_removed_legacy",
+			"pack":{"copies":{"bow_removed_legacy":[4], "bow_short":[2]}, "next_serial":{"bow_removed_legacy":5, "bow_short":3}}}]},
+		"worn_copies":{"1:main":{"item":"bow_removed_legacy", "ordinal":3}}}
 	campaign.from_dict(retired)
-	check(campaign.roster.equipped_of(1).main != "bow_twig" and campaign.practice_weapon_of(1) != "bow_twig"
-		and not campaign.pack_of(1).owns("bow_twig") and campaign.pack_of(1).has_serial("bow_short", 2),
-		"Removed Twig Bow copies, equipped claims and practice choices are discarded without affecting legal gear.")
-	check(campaign.save_state() and campaign.load_state() and not campaign.pack_of(1).owns("bow_twig")
-		and campaign.pack_of(1).has_serial("bow_short", 2), "Saving and reopening cannot restore retired gear.")
+	check(campaign.roster.equipped_of(1).main != "bow_removed_legacy" and campaign.practice_weapon_of(1) != "bow_removed_legacy"
+		and not campaign.pack_of(1).owns("bow_removed_legacy") and campaign.pack_of(1).has_serial("bow_short", 2),
+		"Removed legacy weapon copies, equipped claims and practice choices are discarded without affecting legal gear.")
+	var retired_snap: Dictionary = campaign.to_dict(true)
+	campaign.from_dict(retired_snap)
+	check(not campaign.pack_of(1).owns("bow_removed_legacy")
+		and campaign.pack_of(1).has_serial("bow_short", 2), "Snapshot round-trip cannot restore retired gear.")

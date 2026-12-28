@@ -147,8 +147,8 @@ func check_party_scaling() -> void:
 		var index := int((level - 1) / Director.LEVELS_PER_ISLAND)
 		var step := level - index * Director.LEVELS_PER_ISLAND
 		var normal := Director.LEVEL_BUDGET * pow(Director.ISLAND_GROWTH, index) * pow(Director.WAVE_GROWTH, step - 1)
-		var boss := Director.BOSS_COST if step == Director.BOSS_EVERY else 0.0
-		var share := 0.5 if level < 5 else (0.25 if level <= 10 else 1.0)
+		var boss := Director.BOSS_COST if index == 0 and step == Director.BOSS_EVERY else 0.0
+		var share := (Director.OPENING_SPAWN_SCALE if level < Director.LIGHT_FOREST_START else 1.0) * Director.ENEMY_COUNT_SCALE
 		check(is_equal_approx(run._budget_at(index, step, 1.0) - boss, (normal - boss) * share),
 			"level %d scales the population without removing its boss" % level)
 	enter("")
@@ -168,7 +168,8 @@ func check_party_scaling() -> void:
 		run.peer_field_ready(peer)
 		enter("")
 		var mob = blood()
-		check(is_equal_approx(run.wave_budget(), budget * row[1]) and run._brood.total == arrivals * row[1],
+		var expected_arrivals := roundi(24.0 * run._floor_population(run.level) * float(row[1]))
+		check(is_equal_approx(run.wave_budget(), budget * row[1]) and run._brood.total == expected_arrivals,
 			"both enemy groups scale from solo for %d players" % peer)
 		check(is_equal_approx(run._budget_at(0, Director.BOSS_EVERY, 1.0) - Director.BOSS_COST, escort * row[1])
 			and is_equal_approx(run._budget_at(1, Director.BOSS_EVERY, 1.0), cave * row[1]),
@@ -181,6 +182,8 @@ func check_party_scaling() -> void:
 
 func check_return() -> void:
 	enter("respawn")
+	var saved_level := run.level
+	run.level = 5
 	run.queue_clear()
 	run._free_mobs()
 	var at: Vector3 = run.stage.middle()
@@ -196,7 +199,8 @@ func check_return() -> void:
 		check(second != first and second.has_node(Director.CorpseHold.RANK_TAG), "fresh foe, same elite rank")
 		second.take_damage(1.0e7, 1)
 		run.tick(0.01)
-		check(run.level_cleared and run._owed_chests.size() == 2, "no infinite resurrections; two personal chests")
+		check(run.level_cleared and run._owed_chests.size() == 1, "no infinite resurrections; one personal chest on milestone floor 5")
+	run.level = saved_level
 
 
 func check_blasts() -> void:

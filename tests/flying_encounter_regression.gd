@@ -51,7 +51,7 @@ func pools() -> void:
 					if not spec.get("elite", false):
 						seen["normal_" + str(spec.species)] = true
 						seen["%d_%s" % [level, spec.species]] = true
-	for key in ["hollow_warden", "gargoyle", "cursed_grimoire", "screech_bat", "normal_cursed_grimoire", "normal_screech_bat"]:
+	for key in ["the_lich", "gargoyle", "screech_bat", "normal_cursed_grimoire", "normal_screech_bat"]:
 		check(seen.has(key), "reachable encounter: " + key)
 	for key in ["2_cursed_grimoire", "4_cursed_grimoire", "5_cursed_grimoire", "11_screech_bat"]:
 		check(seen.has(key), "regular flyer is reachable without an elite roll: " + key)
@@ -73,7 +73,6 @@ func progression() -> void:
 		var previous := 0
 		for level in range(1, Director.FINAL_LEVEL + 1):
 			var step := posmod(level - 1, Director.LEVELS_PER_ISLAND) + 1
-			if step in Director.SHOP_STOPS: continue
 			var index := int((level - 1) / Director.LEVELS_PER_ISLAND)
 			var biome: String = Director.RUN_BIOMES[index]
 			var budget := director._budget_at(index, step, 1.0)
@@ -86,7 +85,7 @@ func progression() -> void:
 				var species := wave.map(func(spec): return spec.species)
 				check("brimstone_ram" in species and "magma_salamander" in species, "every Sanctuary fight funds its ground pack")
 			elif level == 5:
-				check(flyers < previous, "the smaller Forest waves also thin the flying group")
+				check(flyers >= previous, "Forest level 5 keeps its full flying progression without the old 0.25 throttle")
 			else:
 				check(flyers >= previous, "the flying group grows within each population band")
 			check(flyers == counts.get(level, flyers), "the flying allotment does not depend on a lucky seed or elite roll")

@@ -143,8 +143,10 @@ func clear(actor) -> void:
 
 
 func receive(actor, seconds: float) -> void:
+	var has_ember: bool = actor.skill_id == ID or actor.skill_f_id == ID \
+		or (actor.get("extra_skills") is Dictionary and (actor.extra_skills as Dictionary).values().has(ID))
 	_set_left(actor, clampf(seconds, 0.0, SECONDS) if actor.alive and not actor.downed \
-		and (actor.skill_id == ID or actor.skill_f_id == ID) and actor.rig.weapon != "none" else 0.0)
+		and has_ember and actor.rig.weapon != "none" else 0.0)
 
 
 func _set_left(actor, seconds: float) -> void:

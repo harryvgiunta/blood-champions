@@ -63,6 +63,8 @@ static func item_id(set_index: int, slot: String) -> String:
 static func set_of_item(item_id: String) -> int:
 	if item_id.is_empty() or not item_id.begins_with("armor_"):
 		return NONE
+	if item_id.begins_with("armor_starter_"):
+		return preload("res://scripts/roguelite/starter_kits.gd").set_for_starter_armor(item_id)
 	var parts := item_id.split("_")
 	if parts.size() < 3:
 		return NONE

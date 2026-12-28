@@ -3,6 +3,7 @@ extends Control
 ## The waygate's expedition board shows the kit the player will take.
 
 const State = preload("res://scripts/player_state.gd")
+const StarterKits = preload("res://scripts/roguelite/starter_kits.gd")
 const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 const Frame = preload("res://scripts/ui/ledger_frame.gd")
 const ROUTE: Texture2D = preload("res://assets/ui/briar_route.png")
@@ -134,13 +135,16 @@ func _button(text: String, callback: Callable, disabled: bool = false) -> Button
 
 func _portal_rows(meta) -> void:
 	var label := "Unarmed"
+	var starter_note := ""
 	if town != null and town.controller != null:
 		var player_id: int = town.controller.player_for_peer(town.controller.local_peer_id)
 		var equipped: Dictionary = town.warband.roster.equipped_of(player_id)
-		label = str(State.ITEMS.get(equipped.get("main", ""), {}).get("name", label))
-		var off: Dictionary = State.ITEMS.get(equipped.get("off", ""), {})
-		if not off.is_empty():
-			label += "  +  " + str(off.name)
+		var main_id := str(equipped.get("main", ""))
+		label = str(State.ITEMS.get(main_id, {}).get("name", label))
+		if StarterKits.is_starter_weapon(main_id):
+			var kit := StarterKits.kit_for(main_id)
+			label = "%s  ·  %s (%s)" % [str(kit.class_name), label, str(kit.outfit_name)]
+			starter_note = str(kit.summary)
 	var route := TextureRect.new()
 	route.name = "DepartureVision"
 	route.texture = ROUTE
@@ -166,10 +170,12 @@ func _portal_rows(meta) -> void:
 	biome.add_theme_font_size_override("font_size", 36)
 	biome.add_theme_color_override("font_color", Ledger.BONE)
 	place.add_child(biome)
-	_row("Your kit   /   %s" % label, INK, 32)
-	_row("Clear the wave. Open your chest, then choose one of three gates. Defeat a boss every tenth floor to earn armory keys.", MUTED, 52)
+	_row("Starter kit   /   %s" % label, INK, 32)
+	if not starter_note.is_empty():
+		_row(starter_note, GOOD, 24)
+	_row("Clear floors for gold, claim reward chests every 5 floors, and spend gold at every floor's Peddler, Forge, and Arcane Lectern to build your hero.", MUTED, 54)
 	var record := "First expedition" if int(meta.runs) == 0 else "Best floor %d" % int(meta.best_level)
-	_row("%s   ·   %d banked keys" % [record, int(meta.keys)], GOOD, 28)
+	_row("%s   ·   Defeat The Lich on floor 10" % record, GOOD, 28)
 	var world = town.get("host") if town != null else null
 	var director = world.get("roguelite") if world != null else null
 	var loading := director != null and bool(director.is_preparing())

@@ -15,15 +15,20 @@ const AbilityRules = preload("res://scripts/ability_rules.gd")
 const AbilityCopy = preload("res://scripts/ui/ability_copy.gd")
 const InventoryArt = preload("res://scripts/ui/inventory_art.gd")
 const Armor = preload("res://scripts/armor_data.gd")
+const State = preload("res://scripts/player_state.gd")
 const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
+const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
+const LecternTree = preload("res://scripts/roguelite/lectern_tree.gd")
+const SkillIcons = preload("res://scripts/skills/skill_icons.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
-const Draft = preload("res://scripts/roguelite/world_draft.gd")
+const LecternPanel = preload("res://scripts/roguelite/lectern_panel.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
 const ChestLocator = preload("res://scripts/roguelite/chest_locator.gd")
 const PointerGate = preload("res://scripts/pointer_gate.gd")
+const GearCompare = preload("res://scripts/ui/gear_compare.gd")
 
 const LAYER := 7
-enum ShopPage { WARES, TRAINING, COMPACTS, GEAR }
+enum ShopPage { WEAPONS, GEAR, FORGE, SUPPLIES, WARES, TRAINING, COMPACTS }
 const CARD_COLUMNS := 3
 const CARD_GAP := 14
 const SHOP_CARD_WIDTH := 380.0
@@ -33,6 +38,120 @@ const Card = preload("res://scripts/roguelite/reward_card.gd")
 const INK := Color(0.94, 0.88, 0.72)
 const MUTED := Color(0.70, 0.64, 0.52)
 const BRASS := Color(0.85, 0.72, 0.42)
+const TAB_ACCENTS := {
+	ShopPage.WEAPONS: Color("f8ca59"),
+	ShopPage.GEAR: Color("5cd8ff"),
+	ShopPage.FORGE: Color("ff8442"),
+	ShopPage.SUPPLIES: Color("65e898"),
+}
+const TAB_TITLES := {
+	ShopPage.WEAPONS: "WEAPONS",
+	ShopPage.GEAR: "GEAR",
+	ShopPage.FORGE: "FORGE",
+	ShopPage.SUPPLIES: "SUPPLIES",
+}
+
+
+## Animated border shimmer & twinkling star sparkles around Peddler tab buttons
+## so unselected shop sections visibly beckon while the active tab stays highlighted.
+class TabSparkleOverlay extends Control:
+	var accent := Color("f8ca59")
+	var selected := false
+	var phase := 0.0
+	var elapsed := 0.0
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	func _perimeter_point(t: float, rect: Rect2) -> Vector2:
+		var u := fposmod(t, 1.0)
+		var w := rect.size.x
+		var h := rect.size.y
+		var perim := 2.0 * (w + h)
+		if perim <= 1.0:
+			return rect.position
+		var d := u * perim
+		if d < w:
+			return Vector2(rect.position.x + d, rect.position.y)
+		d -= w
+		if d < h:
+			return Vector2(rect.end.x, rect.position.y + d)
+		d -= h
+		if d < w:
+			return Vector2(rect.end.x - d, rect.end.y)
+		d -= w
+		return Vector2(rect.position.x, rect.end.y - d)
+
+	func _draw_star(center: Vector2, radius: float, colour: Color) -> void:
+		if radius <= 0.4 or colour.a <= 0.02:
+			return
+		var outer := radius
+		var inner := radius * 0.28
+		var pts := PackedVector2Array([
+			center + Vector2(0.0, -outer),
+			center + Vector2(inner, -inner),
+			center + Vector2(outer, 0.0),
+			center + Vector2(inner, inner),
+			center + Vector2(0.0, outer),
+			center + Vector2(-inner, inner),
+			center + Vector2(-outer, 0.0),
+			center + Vector2(-inner, -inner),
+		])
+		draw_colored_polygon(pts, colour)
+		draw_circle(center, maxf(1.2, radius * 0.26), Color(1.0, 0.99, 0.94, minf(1.0, colour.a * 1.2)))
+
+	func _draw() -> void:
+		if size.x < 8.0 or size.y < 8.0:
+			return
+		var inset := Rect2(Vector2(1.5, 1.5), size - Vector2(3.0, 3.0))
+		if selected:
+			# Clear, unmistakable steady golden-accent highlight on the active tab.
+			var pulse := 0.84 + 0.16 * sin(elapsed * 2.8)
+			draw_rect(inset.grow(1.5), Color(accent.r, accent.g, accent.b, 0.28 * pulse), false, 4.0)
+			draw_rect(inset, Color(accent.lightened(0.28).r, accent.lightened(0.28).g, accent.lightened(0.28).b, 0.98), false, 2.2)
+			draw_line(Vector2(inset.position.x + 8.0, inset.position.y + 2.0),
+				Vector2(inset.end.x - 8.0, inset.position.y + 2.0),
+				Color(1.0, 0.97, 0.86, 0.72 * pulse), 2.0)
+			draw_line(Vector2(inset.position.x + 10.0, inset.end.y - 2.0),
+				Vector2(inset.end.x - 10.0, inset.end.y - 2.0),
+				Color(accent.r, accent.g, accent.b, 0.92), 2.5)
+			for corner in [inset.position + Vector2(4.0, 4.0), Vector2(inset.end.x - 4.0, inset.position.y + 4.0)]:
+				_draw_star(corner, 4.5 * pulse, Color(1.0, 0.97, 0.84, 0.88 * pulse))
+			return
+
+		# Unselected options: vibrant breathing colored rim + orbiting comet streaks + twinkling sparkles.
+		var breathe := 0.55 + 0.45 * sin(elapsed * 2.6 + phase * TAU)
+		var rim_col := Color(accent.r, accent.g, accent.b, 0.46 + 0.34 * breathe)
+		draw_rect(inset, rim_col, false, 1.8)
+
+		# Two opposite glowing comet trails orbiting the button border in shifting accent/gold hues.
+		var base_t := elapsed * 0.24 + phase
+		for comet_idx in 2:
+			var head_t := base_t + float(comet_idx) * 0.5
+			var streak_col := accent.lightened(0.22) if comet_idx == 0 else Color("ffe89a").lerp(accent, 0.35)
+			var steps := 10
+			var prev := _perimeter_point(head_t, inset)
+			for s in range(1, steps + 1):
+				var frac := float(s) / float(steps)
+				var pt := _perimeter_point(head_t - frac * 0.14, inset)
+				var alpha := pow(1.0 - frac, 1.7) * 0.92
+				draw_line(prev, pt, Color(streak_col.r, streak_col.g, streak_col.b, alpha), lerpf(3.2, 1.0, frac))
+				prev = pt
+			var head_pt := _perimeter_point(head_t, inset)
+			_draw_star(head_pt, 5.8 + 1.4 * breathe, Color(streak_col.r, streak_col.g, streak_col.b, 0.96))
+
+		# Six twinkling star sparkles distributed around the perimeter.
+		for k in 6:
+			var twinkle := sin(elapsed * (3.6 + float(k) * 0.55) + phase * 9.0 + float(k) * 1.9)
+			if twinkle <= 0.15:
+				continue
+			var strength := clampf((twinkle - 0.15) / 0.85, 0.0, 1.0)
+			var u := fposmod(float(k) / 6.0 + elapsed * 0.035 + phase * 0.5, 1.0)
+			var pt := _perimeter_point(u, inset)
+			var sparkle_col := Color(1.0, 0.98, 0.88).lerp(accent, 0.45 if k % 2 == 0 else 0.78)
+			sparkle_col.a = strength * 0.95
+			_draw_star(pt, lerpf(2.2, 6.2, strength), sparkle_col)
 
 var world = null
 var director = null
@@ -44,6 +163,12 @@ var _wave_label: Label
 var _hostile_label: Label
 var _purse_label: Label
 var _luck_label: Label
+var _weapon_label: Label
+var _risk_label: Label
+var _hotkey_bar: HBoxContainer
+var _hotkey_widgets: Dictionary = {}
+var _hotkey_icons: Dictionary = {}
+var _forge_button: Button
 var _trial_label: Label
 var _downed_label: Label
 var _recap: PanelContainer
@@ -71,10 +196,21 @@ var _shop_gold := 0
 var _shop_scroll: ScrollContainer
 var _training_button: Button
 var _gear_button: Button
+var _reroll_slot: Control
 var _reroll_button: Button
 var _reroll_quote := {}
 var _close_shop: Button
-var _draft: Draft
+var _supplies_button: Button
+var _forge_card: Card
+var _forge_controls: VBoxContainer
+var _tab_sparkles: Dictionary = {}  # ShopPage -> TabSparkleOverlay
+var _tab_fx_time := 0.0
+var _lectern: LecternPanel
+var _compare_popup: GearCompare.ComparePopup
+var _gear_choice: Control
+var _gear_choice_serial := 0
+var _gear_choice_pending := false
+var _gear_choice_count := 0
 var _shop_buttons: Array[Button] = []
 var _last_biome := ""
 var _last_level := -1
@@ -82,6 +218,7 @@ var _last_island := -1
 var _last_stop := ""
 var _last_trial := ""
 var _last_double := false
+var _last_risk := ""
 var _last_hostiles := -1
 var _last_mob_slots := -1
 var _last_kills := -1
@@ -151,6 +288,120 @@ func _build() -> void:
 	_purse_label = _ledger_label(counts, 16, BRASS)
 	_luck_label = _ledger_label(counts, 16, BRASS)
 	_luck_label.hide()
+	_weapon_label = _ledger_label(ledger, 15, INK)
+	_weapon_label.hide()
+	_risk_label = _ledger_label(ledger, 14, Color(1.0, 0.74, 0.42))
+	_risk_label.hide()
+
+	# Full 7-slot Active Hotkey Bar (RMB, F, G, 1, 2, 3, 4) with live cooldown sweeps.
+	_hotkey_bar = HBoxContainer.new()
+	_hotkey_bar.name = "ActiveHotkeyBar"
+	_hotkey_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	_hotkey_bar.offset_left = -280
+	_hotkey_bar.offset_right = 280
+	_hotkey_bar.offset_top = -88
+	_hotkey_bar.offset_bottom = -14
+	_hotkey_bar.add_theme_constant_override("separation", 8)
+	_hotkey_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	_hotkey_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hotkey_bar.hide()
+	_root.add_child(_hotkey_bar)
+	for slot_key: String in LecternTree.HOTKEYS:
+		var slot_panel := PanelContainer.new()
+		slot_panel.name = "Slot_" + slot_key
+		slot_panel.custom_minimum_size = Vector2(68, 68)
+		slot_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sbox := StyleBoxFlat.new()
+		sbox.bg_color = Color(0.08, 0.08, 0.11, 0.92)
+		sbox.border_color = Color(0.50, 0.42, 0.28, 0.94)
+		sbox.set_border_width_all(2)
+		sbox.set_corner_radius_all(5)
+		sbox.content_margin_left = 4
+		sbox.content_margin_right = 4
+		sbox.content_margin_top = 4
+		sbox.content_margin_bottom = 4
+		slot_panel.add_theme_stylebox_override("panel", sbox)
+		var holder := Control.new()
+		holder.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		slot_panel.add_child(holder)
+		var icon := TextureRect.new()
+		icon.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		holder.add_child(icon)
+		var cd_mask := ColorRect.new()
+		cd_mask.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		cd_mask.color = Color(0.02, 0.02, 0.04, 0.72)
+		cd_mask.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cd_mask.hide()
+		holder.add_child(cd_mask)
+		var cd_lbl := Label.new()
+		cd_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		cd_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cd_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		cd_lbl.add_theme_font_override("font", Ledger.FONT_DISPLAY)
+		cd_lbl.add_theme_font_size_override("font_size", 16)
+		cd_lbl.add_theme_color_override("font_color", Color(1.0, 0.92, 0.72))
+		cd_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
+		cd_lbl.add_theme_constant_override("outline_size", 3)
+		cd_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		holder.add_child(cd_lbl)
+		var cap := Label.new()
+		cap.name = "HotkeyBadge"
+		cap.text = str(LecternTree.HOTKEY_LABELS[slot_key])
+		cap.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+		cap.offset_left = -2
+		cap.offset_top = -2
+		cap.grow_horizontal = Control.GROW_DIRECTION_END
+		cap.grow_vertical = Control.GROW_DIRECTION_END
+		cap.custom_minimum_size = Vector2(20, 18)
+		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cap.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		cap.add_theme_font_override("font", Ledger.FONT_DISPLAY)
+		cap.add_theme_font_size_override("font_size", 11 if slot_key == "rmb" else 13)
+		cap.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84))
+		cap.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
+		cap.add_theme_constant_override("outline_size", 2)
+		var cap_box := StyleBoxFlat.new()
+		cap_box.bg_color = Color(0.05, 0.06, 0.09, 0.96)
+		cap_box.border_color = Color(0.92, 0.78, 0.44, 0.96)
+		cap_box.set_border_width_all(1)
+		cap_box.set_corner_radius_all(3)
+		cap_box.content_margin_left = 4
+		cap_box.content_margin_right = 4
+		cap_box.content_margin_top = 1
+		cap_box.content_margin_bottom = 1
+		cap.add_theme_stylebox_override("normal", cap_box)
+		cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		holder.add_child(cap)
+		var rank_lbl := Label.new()
+		rank_lbl.name = "RankBadge"
+		rank_lbl.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+		rank_lbl.offset_left = -30
+		rank_lbl.offset_top = -17
+		rank_lbl.offset_right = 2
+		rank_lbl.offset_bottom = 2
+		rank_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		rank_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		rank_lbl.add_theme_font_override("font", Ledger.FONT_BODY)
+		rank_lbl.add_theme_font_size_override("font_size", 11)
+		rank_lbl.add_theme_color_override("font_color", Color(0.75, 0.96, 0.78))
+		rank_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
+		rank_lbl.add_theme_constant_override("outline_size", 2)
+		var rank_box := StyleBoxFlat.new()
+		rank_box.bg_color = Color(0.04, 0.05, 0.08, 0.88)
+		rank_box.set_corner_radius_all(3)
+		rank_box.content_margin_left = 3
+		rank_box.content_margin_right = 3
+		rank_box.content_margin_top = 0
+		rank_box.content_margin_bottom = 1
+		rank_lbl.add_theme_stylebox_override("normal", rank_box)
+		rank_lbl.hide()
+		rank_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		holder.add_child(rank_lbl)
+		_hotkey_bar.add_child(slot_panel)
+		_hotkey_widgets[slot_key] = {"panel": slot_panel, "icon": icon, "cd_mask": cd_mask, "cd_lbl": cd_lbl, "cap": cap, "rank": rank_lbl}
 
 	_downed_label = Label.new()
 	_downed_label.name = "Downed"
@@ -196,7 +447,8 @@ func _build() -> void:
 	_overlay_title = _ledger_label(header, 25, BRASS)
 	_overlay_title.name = "ShopTitle"
 	_overlay_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_overlay_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_overlay_title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_overlay_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_overlay_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_close_shop = Button.new()
 	_close_shop.name = "CloseShop"
@@ -204,25 +456,36 @@ func _build() -> void:
 	_close_shop.pressed.connect(close_all)
 	header.add_child(_close_shop)
 	var shelves := _ledger_row(column)
-	_gear_button = Button.new()
-	_gear_button.name = "GearShop"
-	_gear_button.pressed.connect(_turn_gear)
-	_training_button = Button.new()
-	_training_button.name = "Training"
-	_training_button.pressed.connect(_turn_training)
+	shelves.add_theme_constant_override("separation", 10)
+	_gear_button = _make_shop_tab("GearShop", ShopPage.WEAPONS, _turn_weapons, 0.0)
+	_training_button = _make_shop_tab("Training", ShopPage.GEAR, _turn_gear, 0.25)
+	_forge_button = _make_shop_tab("ForgeShop", ShopPage.FORGE, _turn_forge, 0.50)
+	_supplies_button = _make_shop_tab("SuppliesShop", ShopPage.SUPPLIES, _turn_supplies, 0.75)
+	for button in [_gear_button, _training_button, _forge_button, _supplies_button]:
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		shelves.add_child(button)
+	# Keep a permanent fifth slot so hiding Re-roll on Forge/Supplies never
+	# widens or shifts the four tab buttons.
+	_reroll_slot = Control.new()
+	_reroll_slot.name = "RerollSlot"
+	_reroll_slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_reroll_slot.custom_minimum_size.y = 44
+	_reroll_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shelves.add_child(_reroll_slot)
 	_reroll_button = Button.new()
 	_reroll_button.name = "Reroll"
 	_reroll_button.theme_type_variation = &"PrimaryButton"
-	_reroll_button.tooltip_text = "Refresh this shelf. The price doubles until the next stop."
+	_reroll_button.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_reroll_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_reroll_button.tooltip_text = "Refresh Peddler weapons & gear (scales with floor level and rises every reroll)."
 	_reroll_button.pressed.connect(_on_reroll_pressed)
-	for button in [_gear_button, _training_button, _reroll_button]:
-		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		shelves.add_child(button)
+	_reroll_slot.add_child(_reroll_button)
 
 	_shop_scroll = ScrollContainer.new()
 	_shop_scroll.name = "ShopScroll"
 	_shop_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_shop_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_shop_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE
 	_shop_scroll.follow_focus = true
 	column.add_child(_shop_scroll)
 	_overlay_body = VBoxContainer.new()
@@ -232,11 +495,18 @@ func _build() -> void:
 	_overlay.resized.connect(_size_shop)
 	_overlay_hint = Label.new()
 	_overlay_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_overlay_hint.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_overlay_hint.add_theme_color_override("font_color", MUTED)
 	_overlay_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_overlay_hint.custom_minimum_size.y = 40
 	_overlay_hint.add_theme_font_size_override("font_size", 15)
 	column.add_child(_overlay_hint)
+	_lectern = LecternPanel.new()
+	_lectern.setup(director)
+	_root.add_child(_lectern)
 	_build_recap()
+	_compare_popup = GearCompare.ComparePopup.new()
+	_root.add_child(_compare_popup)
 
 
 ## The ledger's iron nine-slice, shared by the shop board and wipe receipt.
@@ -273,13 +543,79 @@ func _ledger_label(parent: Control, size: int, colour: Color, text: String = "")
 	return label
 
 
-func _process(_delta: float) -> void:
+func _make_shop_tab(node_name: String, page: ShopPage, action: Callable, phase_offset: float) -> Button:
+	var btn := Button.new()
+	btn.name = node_name
+	btn.text = str(TAB_TITLES[page])
+	btn.custom_minimum_size = Vector2(0, 44)
+	btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	btn.add_theme_font_override("font", Ledger.FONT_DISPLAY)
+	btn.add_theme_font_size_override("font_size", 18)
+	btn.pressed.connect(action)
+	var fx := TabSparkleOverlay.new()
+	fx.name = "TabSparkles"
+	fx.accent = TAB_ACCENTS[page]
+	fx.phase = phase_offset
+	btn.add_child(fx)
+	_tab_sparkles[page] = fx
+	return btn
+
+
+func _style_shop_tab(btn: Button, page: ShopPage, active: bool) -> void:
+	var accent: Color = TAB_ACCENTS[page]
+	var title := str(TAB_TITLES[page])
+	btn.text = "◆ %s ◆" % title if active else title
+	btn.modulate = Color.WHITE
+	var normal := StyleBoxFlat.new()
+	normal.set_corner_radius_all(5)
+	normal.content_margin_left = 10
+	normal.content_margin_right = 10
+	normal.content_margin_top = 6
+	normal.content_margin_bottom = 6
+	if active:
+		normal.bg_color = accent.darkened(0.66)
+		normal.bg_color.a = 0.96
+		normal.border_color = accent.lightened(0.24)
+		normal.set_border_width_all(2)
+		normal.border_width_bottom = 3
+	else:
+		normal.bg_color = Color(0.09, 0.10, 0.13, 0.92).lerp(accent.darkened(0.78), 0.35)
+		normal.border_color = accent.darkened(0.15)
+		normal.set_border_width_all(1)
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = accent.darkened(0.56 if active else 0.68)
+	hover.bg_color.a = 0.96
+	hover.border_color = accent.lightened(0.32)
+	hover.set_border_width_all(2)
+	btn.add_theme_stylebox_override("normal", normal)
+	btn.add_theme_stylebox_override("hover", hover)
+	btn.add_theme_stylebox_override("pressed", hover)
+	btn.add_theme_stylebox_override("focus", hover)
+	var text_col := Color(1.0, 0.97, 0.86) if active else accent.lightened(0.30)
+	btn.add_theme_color_override("font_color", text_col)
+	btn.add_theme_color_override("font_hover_color", Color(1.0, 0.98, 0.90))
+	btn.add_theme_color_override("font_pressed_color", Color(1.0, 0.98, 0.90))
+	btn.add_theme_color_override("font_focus_color", Color(1.0, 0.98, 0.90))
+	var fx: TabSparkleOverlay = _tab_sparkles.get(page)
+	if fx != null:
+		fx.selected = active
+		fx.queue_redraw()
+
+
+func _process(delta: float) -> void:
 	# State changes can fire several times during a simulation step. Sample its
 	# final values once for presentation; the modal owns the pointer every draw.
 	var frame := Engine.get_physics_frames()
 	if frame != _last_physics_frame:
 		_last_physics_frame = frame
 		_refresh()
+	if _shop_open and not _gear_only:
+		_tab_fx_time += delta
+		for fx: TabSparkleOverlay in _tab_sparkles.values():
+			if is_instance_valid(fx) and fx.is_visible_in_tree():
+				fx.elapsed = _tab_fx_time
+				fx.queue_redraw()
 	if open_panels():
 		PointerGate.release()
 
@@ -295,9 +631,14 @@ func _refresh() -> void:
 		_locator.clear_target()
 		if _downed_label.visible:
 			_downed_label.hide()
+		if is_instance_valid(_hotkey_bar):
+			_hotkey_bar.hide()
+		if is_instance_valid(_weapon_label):
+			_weapon_label.hide()
 		return
 	_refresh_level()
 	var local = _local_player()
+	_refresh_weapon_and_hotkeys(local)
 	_locator.refresh(world, local, draft_open())
 	if _shop_open:
 		var stall: Node3D = director.prop_for_serial(_overlay_serial)
@@ -322,11 +663,9 @@ func _refresh() -> void:
 		_last_hostiles = hostiles
 		_hostile_label.text = "%d %s" % [hostiles, "hostile" if hostiles == 1 else "hostiles"]
 	var gold := int(director.gold())
-	var keys := _banked_keys()
-	if gold != _last_gold or keys != _last_keys:
+	if gold != _last_gold:
 		_last_gold = gold
-		_last_keys = keys
-		_purse_label.text = "%d gold   ·   %d %s" % [gold, keys, "key" if keys == 1 else "keys"]
+		_purse_label.text = "%d gold" % gold
 	var luck := int(local.luck()) if is_instance_valid(local) else 0
 	if luck != _last_luck:
 		_last_luck = luck
@@ -340,14 +679,13 @@ func _refresh() -> void:
 
 func _refresh_level() -> void:
 	var biome: String = director.biome_id
-	if biome != _last_biome or director.level != _last_level:
+	var biome_changed := biome != _last_biome
+	if biome_changed or director.level != _last_level:
 		_last_biome = biome
 		_island_label.text = RunDirector.floor_name(biome).capitalize()
 	var stop := ""
 	if director.market_level:
 		stop = "Market"
-	elif director.shop_level:
-		stop = "Boss outfitter"
 	elif director.boss_level:
 		stop = "Boss defeated" if director.level_cleared else "Boss floor"
 	elif director.level_cleared:
@@ -359,23 +697,48 @@ func _refresh_level() -> void:
 	var doubled := chest is Dictionary and int(chest.get("mult", 1)) > 1 and not bool(director.boss_level)
 	var level: int = director.level
 	var island := int(director.stage_index) + 1
-	if level != _last_level or island != _last_island or stop != _last_stop \
-			or trial != _last_trial or doubled != _last_double:
+	var risk := ""
+	var risk_short := ""
+	var p_mult := int(director.get("_pending_risk_mult"))
+	var p_tier := str(director.get("_pending_risk_tier")).to_upper()
+	if p_mult >= 2:
+		risk = "NEXT LEVEL: %d× ENEMIES · %s CHEST" % [p_mult, p_tier]
+		risk_short = "%d× Next" % p_mult
+	elif bool(director.get("_risk_shrine_active")):
+		var r_mult := int(director.get("_risk_mult"))
+		var r_tier := str(director.get("_risk_reward_tier")).to_upper()
+		var mult_tag := ("%d× " % r_mult) if r_mult >= 2 else ""
+		var tier_tag := (" · %s CHEST" % r_tier) if not r_tier.is_empty() else ""
+		if director.level_cleared:
+			risk = "RISK %sCLEARED%s" % [mult_tag, tier_tag]
+			risk_short = "%d× Cleared" % r_mult if r_mult >= 2 else "Risk Cleared"
+		else:
+			risk = "RISK: %sLEVEL%s" % [mult_tag, tier_tag]
+			risk_short = "%d× Risk" % r_mult if r_mult >= 2 else "Risk"
+	if biome_changed or level != _last_level or island != _last_island or stop != _last_stop \
+			or trial != _last_trial or doubled != _last_double or risk != _last_risk:
 		_last_level = level
 		_last_island = island
 		_last_stop = stop
 		_last_trial = trial
 		_last_double = doubled
-		var region: String = RogueliteStage.biome(director.run_biome_id).region
+		_last_risk = risk
+		var region: String = "BLOOD ARENA" if biome == "arena" else str(RogueliteStage.biome(director.run_biome_id).region)
 		_wave_label.text = "%s   /   FLOOR %02d / %d" % [region, level, RunDirector.FINAL_LEVEL]
 		var tags := PackedStringArray()
+		if biome == "arena":
+			tags.append("2× GOLD BONUS")
 		if not stop.is_empty():
 			tags.append(stop)
-		if not trial.is_empty() and (stop.is_empty() or trial != "open"):
+		if not risk_short.is_empty():
+			tags.append(risk_short)
+		elif not trial.is_empty() and (stop.is_empty() or trial != "open") and not (biome == "arena" and trial == "2× Gold Bonus"):
 			tags.append(trial if doubled else trial.capitalize() + " trial")
 		if doubled:
 			tags.append("2× reward")
 		_trial_label.text = "  ·  ".join(tags)
+		_risk_label.text = risk
+		_risk_label.visible = not risk.is_empty()
 
 
 ## The ledger keeps the keys banked from boss chests even after a wipe.
@@ -423,14 +786,14 @@ func _build_recap() -> void:
 	page.add_child(HSeparator.new())
 	page.add_child(totals)
 	_recap_kills = _recap_row(totals, "Hostiles defeated")
-	_recap_earned = _recap_row(totals, "Keys earned by the band")
-	_recap_bank_caption = _ledger_label(totals, 18, Ledger.BONE_DIM, "Keys in your bank")
+	_recap_earned = _recap_row(totals, "Lectern ranks unlocked")
+	_recap_bank_caption = _ledger_label(totals, 18, Ledger.BONE_DIM, "Final weapon")
 	_recap_bank_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_recap_bank = _recap_value(totals)
-	_recap_gold = _recap_row(totals, "Gold (resets next run)")
+	_recap_gold = _recap_row(totals, "Gold carried (resets next run)")
 	page.add_child(HSeparator.new())
-	_ledger_label(page, 17, Ledger.BONE, "Kept: unspent keys and weapon unlocks.")
-	_ledger_label(page, 17, Ledger.BONE, "Lost: run upgrades, chest armour and run skills.")
+	_ledger_label(page, 17, Ledger.BONE, "Starter kits wait in Hearthstead's Armory.")
+	_ledger_label(page, 17, Ledger.BONE, "Lost on death: run gear, supplies, and Lectern skills.")
 	_recap_guide = _ledger_label(page, 18, BRASS)
 	_recap_guide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var dismiss := Button.new()
@@ -466,12 +829,24 @@ func _show_recap(receipt: Dictionary, previous_best: int, banked_keys: int) -> v
 			record = "Depth record tied   ·   floor %d" % reached
 		_recap_record.text = record
 	_recap_kills.text = str(int(receipt.kills))
-	_recap_earned.text = str(int(receipt.keys_earned))
-	_recap_bank_caption.visible = banked_keys >= 0
-	_recap_bank.visible = banked_keys >= 0
-	_recap_bank.text = str(banked_keys)
+	var local_run = _local_player()
+	var total_ranks := 0
+	var final_wep := "Starter"
+	if is_instance_valid(local_run):
+		for r in local_run.lectern_ranks.values():
+			total_ranks += int(r)
+		var wp: Dictionary = local_run.weapon_piece
+		if not wp.is_empty():
+			final_wep = GearStats.display_name(wp)
+		elif not str(local_run.weapon_id).is_empty() and State.ITEMS.has(local_run.weapon_id):
+			final_wep = str(State.ITEMS[local_run.weapon_id].name)
+	_recap_earned.visible = true
+	_recap_earned.text = str(total_ranks)
+	_recap_bank_caption.visible = true
+	_recap_bank.visible = true
+	_recap_bank.text = final_wep
 	_recap_gold.text = str(int(receipt.gold))
-	_recap_guide.text = "Ready to go again? Press R at the blue waygate."
+	_recap_guide.text = "Swap class kit in the Starter Armory, or press R at the blue waygate."
 	_recap.reset_size()
 	_recap.show()
 	# Offer a cursor once, not every frame. Clicking anywhere else still plays
@@ -510,10 +885,10 @@ func _dismiss_recap() -> void:
 # --- the draft and the shop -------------------------------------------------
 
 @warning_ignore("unused_parameter")
-func open_draft(serial: int, offers: Array, title: String = "CHOOSE AN UPGRADE",
-		hint: String = "The chest offers one upgrade for this run. " +
-		"Aim and press R to choose, or Escape to step away.", kind: String = "mod", tier: String = "") -> void:
-	if offers.is_empty() or not is_instance_valid(director) or not is_instance_valid(world):
+func open_draft(serial: int, offers: Array, title: String = "REWARD CHEST",
+		hint: String = "Equip one piece immediately, or sell it right now for gold.",
+		kind: String = "gear", tier: String = "") -> void:
+	if offers.is_empty() or kind != "gear" or not is_instance_valid(director) or not is_instance_valid(world):
 		return
 	var chest: Node3D = director.prop_for_serial(serial)
 	if Props.prop_kind(chest) != "chest" or not is_instance_valid(world.controller):
@@ -526,81 +901,349 @@ func open_draft(serial: int, offers: Array, title: String = "CHOOSE AN UPGRADE",
 			or not is_instance_valid(actor) or not actor.alive or actor.downed \
 			or actor.global_position.distance_to(chest.global_position) > director.INTERACT_REACH + 1.0:
 		return
-	if is_instance_valid(_draft) and _draft.serial == serial:
-		return # Duplicate R / duplicate delivery must not restart a deal.
+	if is_instance_valid(_gear_choice) and _gear_choice_serial == serial:
+		return
 	close_all()
-	# Retire intentions already held when R was pressed. Merely swallowing
-	# their release would leave an automatic bow firing or a shield raised.
 	var driver = world.controller
 	driver.cancel_attack()
 	if actor.combat.blocking:
 		driver.act("block", {"pressed": false, "forward": Vector3.ZERO})
-	_draft = Draft.new()
-	chest.get_parent().add_child(_draft)
-	_draft.selected.connect(_choose_specimen)
-	_draft.left.connect(_close_draft)
-	_draft.build(director, chest, actor, offers, kind, tier)
+	_open_gear_choice(serial, chest, offers, title, hint)
 
 
-## Walkthrough coordinates are local to the playing viewport. An invisible,
-## covered, still-rising or spent leaf cannot masquerade as a click target.
-func draft_screen_point(index: int) -> Vector2:
-	return _draft.screen_point(index) if is_instance_valid(_draft) else Vector2.INF
+## Sleek chest gear modal offering instant EQUIP or SELL (+Xg) for every rolled piece.
+func _open_gear_choice(serial: int, chest: Node3D, offers: Array, title: String, hint: String) -> void:
+	_close_gear_choice()
+	var payload := Props.payload_of(chest)
+	var gear_map: Dictionary = payload.get("gear", {})
+	var modal := Control.new()
+	modal.name = "GearChoiceOverlay"
+	modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	modal.mouse_filter = Control.MOUSE_FILTER_STOP
+	_root.add_child(modal)
+	if _compare_popup != null:
+		_root.move_child(_compare_popup, -1)
+	_gear_choice = modal
+	_gear_choice_serial = serial
+	_gear_choice_pending = false
+	_gear_choice_count = offers.size()
+	PointerGate.release()
+
+	var shade := ColorRect.new()
+	shade.color = Color(0.02, 0.02, 0.04, 0.72)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.mouse_filter = Control.MOUSE_FILTER_STOP
+	modal.add_child(shade)
+
+	var panel := PanelContainer.new()
+	panel.name = "GearChoicePanel"
+	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	panel.offset_left = -590
+	panel.offset_right = 590
+	panel.offset_top = -280
+	panel.offset_bottom = 280
+	panel.theme = Ledger.get_theme()
+	panel.add_theme_stylebox_override("panel", _panel_skin())
+	modal.add_child(panel)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 12)
+	panel.add_child(col)
+
+	var header := _ledger_row(col)
+	var heading := _ledger_label(header, 28, BRASS, title.to_upper())
+	heading.add_theme_font_override("font", Ledger.FONT_DISPLAY)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var close_btn := Button.new()
+	close_btn.text = "STEP AWAY  ·  ESC"
+	close_btn.pressed.connect(_close_gear_choice)
+	header.add_child(close_btn)
+
+	var local_run = _local_player()
+	var cur_wep: Dictionary = local_run.ensure_weapon_piece() if is_instance_valid(local_run) else {}
+	var cur_wep_id := str(cur_wep.get("item_id", ""))
+	var cur_arch := GearStats.archetype_of(cur_wep_id) if not cur_wep.is_empty() else ""
+	var cur_is_starter_wep := cur_wep_id in ["bow_twig", "sword_makeshift", "hatchet_makeshift", "dagger_ironwood"]
+	if not cur_wep.is_empty():
+		var cur_off: Dictionary = local_run.off_weapon_piece if is_instance_valid(local_run) else {}
+		var cur_text := "Current Weapon: %s  (%s)" % [
+			GearStats.display_name(cur_wep), GearStats.archetype_label(cur_wep_id)]
+		if not cur_off.is_empty():
+			cur_text = "Dual Wielding: %s  +  %s" % [
+				GearStats.display_name(cur_wep), GearStats.display_name(cur_off)]
+		var cmp := _ledger_label(col, 14, MUTED, cur_text)
+		cmp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+	var cards := HBoxContainer.new()
+	cards.add_theme_constant_override("separation", 14)
+	cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(cards)
+
+	var peer := int(director.local_peer())
+	for index in offers.size():
+		var uid := str(offers[index])
+		var piece: Dictionary = gear_map.get(uid, {})
+		if piece.is_empty():
+			continue
+		var slot_s := str(piece.get("slot", ""))
+		var is_wep := slot_s == GearStats.WEAPON_SLOT
+		var rarity := str(piece.get("rarity", Mods.RARITY_COMMON))
+		var is_unique := rarity == GearStats.RARITY_UNIQUE or bool(piece.get("unique", false))
+		var is_pivot := is_wep and not cur_arch.is_empty() and GearStats.archetype_of(str(piece.get("item_id", ""))) != cur_arch
+		var replaces_starter_armor := false
+		var cur_slot_name := ""
+		if not is_wep and is_instance_valid(local_run):
+			var worn_run: Dictionary = local_run.armor_piece(slot_s)
+			if worn_run.is_empty():
+				if slot_s in Armor.SLOTS:
+					replaces_starter_armor = true
+			else:
+				cur_slot_name = str(worn_run.get("name", ""))
+		var sell_val := int(local_run.sell_price_of(piece)) if is_instance_valid(local_run) else GearStats.sell_price(piece)
+		var card_box := VBoxContainer.new()
+		card_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card_box.add_theme_constant_override("separation", 6)
+		cards.add_child(card_box)
+
+		var banner_lbl := Label.new()
+		banner_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		banner_lbl.add_theme_font_size_override("font_size", 12)
+		if is_unique and is_pivot:
+			banner_lbl.text = "★ UNIQUE %s  ·  BUILD PIVOT!" % GearStats.archetype_label(str(piece.item_id))
+			banner_lbl.add_theme_color_override("font_color", GearStats.UNIQUE_COLOR)
+		elif is_unique:
+			banner_lbl.text = "★ UNIQUE DROP"
+			banner_lbl.add_theme_color_override("font_color", GearStats.UNIQUE_COLOR)
+		elif is_wep and cur_is_starter_wep:
+			banner_lbl.text = "▲ WEAPON UPGRADE%s" % ("  ·  PIVOT!" if is_pivot else "")
+			banner_lbl.add_theme_color_override("font_color", Color("80f0a0"))
+		elif is_pivot:
+			banner_lbl.text = "⇄ %s PIVOT OPTION" % GearStats.archetype_label(str(piece.item_id))
+			banner_lbl.add_theme_color_override("font_color", Color("7ed4ff"))
+		elif replaces_starter_armor and slot_s in Armor.SLOTS:
+			banner_lbl.text = "▲ REPLACES STARTER GARB (+%s%% ARMOR)" % String.num(Armor.reduction_for(piece.set, slot_s) * 100.0, 1)
+			banner_lbl.add_theme_color_override("font_color", Color("80f0a0"))
+		elif not cur_slot_name.is_empty():
+			banner_lbl.text = "REPLACES: %s" % cur_slot_name.to_upper()
+			banner_lbl.add_theme_color_override("font_color", MUTED)
+		else:
+			banner_lbl.text = " "
+		card_box.add_child(banner_lbl)
+
+		var meta := "%s  ·  %s  ·  LV %d" % [
+			("UNIQUE" if is_unique else rarity.capitalize()),
+			(GearStats.archetype_label(str(piece.item_id)) + " · T%d" % int(piece.get("tier", 1))) if is_wep else Armor.slot_label(slot_s),
+			int(piece.get("level", 1))]
+		if not is_wep and slot_s in Armor.SLOTS:
+			meta += "\n%s%% %s guard" % [String.num(Armor.reduction_for(piece.set, slot_s) * 100.0, 1),
+				"head" if slot_s == "head" else "body"]
+		var terms := "\n".join(GearStats.lines(piece.get("stats", {}), piece))
+		var card := Card.new()
+		card.compose(GearStats.display_name(piece), meta, terms,
+			"legendary" if is_unique else rarity, InventoryArt.item_icon(str(piece.get("item_id", ""))))
+		if is_unique:
+			card.modulate = Color(1.08, 0.96, 0.88)
+		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		card.disabled = true
+		card.mouse_filter = Control.MOUSE_FILTER_STOP
+		card_box.add_child(card)
+
+		var btns := HBoxContainer.new()
+		btns.add_theme_constant_override("separation", 8)
+		card_box.add_child(btns)
+		var can_dw_offer: bool = is_wep and is_instance_valid(local_run) and local_run.can_dual_wield() \
+			and RunPlayer.is_one_hand_melee_id(str(piece.get("item_id", ""))) \
+			and RunPlayer.is_one_hand_melee_id(cur_wep_id)
+		var equip_btn := Button.new()
+		equip_btn.name = "Equip_%d" % index
+		equip_btn.text = ("[%d] MAIN" if can_dw_offer else "[%d] EQUIP") % (index + 1)
+		equip_btn.theme_type_variation = &"PrimaryButton"
+		equip_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		equip_btn.pressed.connect(_on_chest_equip.bind(peer, serial, index, uid, false))
+		btns.add_child(equip_btn)
+		var group: Array[Control] = [card, equip_btn]
+		var hover_btns: Array[Button] = [equip_btn]
+		if can_dw_offer:
+			var off_btn := Button.new()
+			off_btn.name = "OffEquip_%d" % index
+			off_btn.text = "OFF-HAND"
+			off_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			off_btn.pressed.connect(_on_chest_equip.bind(peer, serial, index, uid, true))
+			btns.add_child(off_btn)
+			group.append(off_btn)
+			hover_btns.append(off_btn)
+		var sell_btn := Button.new()
+		sell_btn.name = "Sell_%d" % index
+		sell_btn.text = "SELL  +%dG" % sell_val
+		sell_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sell_btn.pressed.connect(_on_chest_sell.bind(peer, serial, index, uid))
+		btns.add_child(sell_btn)
+		group.append(sell_btn)
+		hover_btns.append(sell_btn)
+		card.mouse_entered.connect(_show_compare_for_piece.bind(card, piece))
+		card.mouse_exited.connect(_hide_compare_unless.bind(card, group))
+		for b: Button in hover_btns:
+			b.mouse_entered.connect(_show_compare_for_piece.bind(card, piece))
+			b.focus_entered.connect(_show_compare_for_piece.bind(card, piece))
+			b.mouse_exited.connect(_hide_compare_unless.bind(card, group))
+			b.focus_exited.connect(_hide_compare_unless.bind(card, group))
+
+	var hint_lbl := _ledger_label(col, 15, MUTED, hint)
+	hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+
+
+func _set_gear_choice_disabled(disabled: bool) -> void:
+	if not is_instance_valid(_gear_choice):
+		return
+	for btn in _gear_choice.find_children("*", "Button", true, false):
+		var b := btn as Button
+		if b != null and (b.name.begins_with("Equip_") or b.name.begins_with("OffEquip_") or b.name.begins_with("Sell_")):
+			b.disabled = disabled
+
+
+func _on_chest_equip(peer: int, serial: int, index: int, uid: String, to_offhand: bool = false) -> void:
+	if _gear_choice_pending:
+		return
+	var res: Dictionary = director.choose_draft(peer, serial, index, uid, to_offhand)
+	if is_instance_valid(world) and world.get("hud") != null and world.hud.has_method("set_status"):
+		world.hud.set_status(str(res.get("message", "")), 3.5)
+	if bool(res.get("ok", false)):
+		if director.is_client():
+			_gear_choice_pending = true
+			_set_gear_choice_disabled(true)
+		else:
+			_close_gear_choice()
+
+
+func _on_chest_sell(peer: int, serial: int, index: int, uid: String) -> void:
+	if _gear_choice_pending:
+		return
+	var res: Dictionary = director.sell_chest_offer(peer, serial, index, uid)
+	if is_instance_valid(world) and world.get("hud") != null and world.hud.has_method("set_status"):
+		world.hud.set_status(str(res.get("message", "")), 3.5)
+	if bool(res.get("ok", false)):
+		if director.is_client():
+			_gear_choice_pending = true
+			_set_gear_choice_disabled(true)
+		else:
+			_close_gear_choice()
+
+
+func _close_gear_choice() -> void:
+	_hide_compare()
+	if is_instance_valid(_gear_choice):
+		_gear_choice.queue_free()
+	_gear_choice = null
+	_gear_choice_serial = 0
+	_gear_choice_pending = false
+	_gear_choice_count = 0
+
+
+func _show_compare_for_piece(anchor: Control, piece: Dictionary) -> void:
+	if _compare_popup == null or piece.is_empty():
+		_hide_compare()
+		return
+	var runner = _local_player()
+	var pid := int(world.controller.player_for_peer(director.local_peer())) if (is_instance_valid(world) and world.get("controller") != null) else -1
+	var wb = world.get("warband") if is_instance_valid(world) else null
+	var cmp := GearCompare.for_actor(str(piece.get("item_id", "")), piece, runner, wb, pid)
+	if cmp.is_empty():
+		_hide_compare()
+	else:
+		_compare_popup.show_beside(anchor, cmp)
+
+
+func _hide_compare() -> void:
+	if _compare_popup != null:
+		_compare_popup.clear()
+
+
+func _hide_compare_for(anchor: Control) -> void:
+	if _compare_popup != null and _compare_popup.anchor_is(anchor):
+		_compare_popup.clear()
+
+
+func _hide_compare_unless(anchor: Control, controls: Array[Control]) -> void:
+	if _compare_popup == null or not _compare_popup.anchor_is(anchor):
+		return
+	for ctrl in controls:
+		if is_instance_valid(ctrl) and ctrl.is_visible_in_tree():
+			if ctrl.has_focus() or ctrl.get_global_rect().has_point(ctrl.get_viewport().get_mouse_position()):
+				return
+	_compare_popup.clear()
+
+
+func open_lectern() -> void:
+	close_all()
+	if is_instance_valid(_lectern):
+		_lectern.open_panel()
+
+
+func refresh_lectern() -> void:
+	if is_instance_valid(_lectern) and _lectern.visible:
+		_lectern.refresh()
+
+
+func refresh_forge() -> void:
+	if _shop_open and _shop_page == ShopPage.FORGE:
+		_draw_shop(ShopPage.FORGE, true)
+
+
+func draft_screen_point(_index: int) -> Vector2:
+	return Vector2.INF
 
 
 func draft_highlighted() -> int:
-	return _draft.highlighted if is_instance_valid(_draft) else -1
+	return -1
 
 
 func draft_count() -> int:
-	return _draft.exhibits.size() if is_instance_valid(_draft) else 0
-
-
-func _choose_specimen(index: int) -> void:
-	var serial := _draft.serial
-	var peer := int(director.local_peer())
-	# A row is an ID, not merely a place in an array that may have changed.
-	var current: Array = director._offers_for(serial, peer)
-	if index >= current.size() or str(current[index]) != _draft.exhibits[index].offer_id:
-		draft_refused(serial, current, "The chest's offers have changed.")
-		return
-	var result: Dictionary = director.choose_draft(peer, serial, index, _draft.exhibits[index].offer_id)
-	if not bool(result.get("ok", false)):
-		draft_refused(serial, result.get("offers", director._offers_for(serial, peer)), str(result.get("message", "")))
-	elif not director.is_client():
-		draft_accepted(serial)
-	# A guest's ok only means *sent*. Keep its hand until the host replies or
-	# removes the chest; neither a frame count nor the local inventory is an ack.
+	return _gear_choice_count if is_instance_valid(_gear_choice) else 0
 
 
 func draft_accepted(serial: int) -> void:
-	if is_instance_valid(_draft) and _draft.serial == serial and _draft.pending:
-		_close_draft(true)
+	if is_instance_valid(_gear_choice) and _gear_choice_serial == serial:
+		_close_gear_choice()
 
 
 func draft_refused(serial: int, offers: Array, message: String) -> void:
-	if not is_instance_valid(_draft) or _draft.serial != serial:
-		return
-	if not message.is_empty() and is_instance_valid(world.hud):
-		world.hud.set_status(message, 2.5)
-	_draft.refuse(offers)
+	if is_instance_valid(_gear_choice) and _gear_choice_serial == serial:
+		_gear_choice_pending = false
+		_set_gear_choice_disabled(false)
+		if not message.is_empty() and is_instance_valid(world.hud):
+			world.hud.set_status(message, 2.5)
+		if offers.is_empty():
+			_close_gear_choice()
 
 
-func _close_draft(accepted: bool = false) -> void:
-	if is_instance_valid(_draft):
-		_draft.finish(accepted)
-	_draft = null
+func _close_draft(_accepted: bool = false) -> void:
+	_close_gear_choice()
 
 
 ## The frame never grows with the stock. Only its shelves scroll, leaving the
 ## purse, training allowance, exit and the director's reply in view.
+func _shop_width() -> float:
+	return minf(_overlay.size.x - 32.0, SHOP_GUTTER + CARD_COLUMNS * SHOP_CARD_WIDTH + (CARD_COLUMNS - 1) * CARD_GAP)
+
+
+func _fit_forge_layout(shop_width: float) -> void:
+	if not is_instance_valid(_forge_card) or not is_instance_valid(_forge_controls):
+		return
+	var inner := maxf(320.0, shop_width - SHOP_GUTTER - 20.0)
+	var card_w := minf(410.0, floorf(inner * 0.51))
+	var ctrl_w := minf(390.0, floorf(inner - card_w))
+	_forge_card.custom_minimum_size.x = card_w
+	_forge_controls.custom_minimum_size.x = ctrl_w
+
+
 func _size_shop() -> void:
 	if not _shop_open:
 		return
-	var width := minf(_overlay.size.x - 32.0, SHOP_GUTTER + CARD_COLUMNS * SHOP_CARD_WIDTH + (CARD_COLUMNS - 1) * CARD_GAP)
+	var width := _shop_width()
 	var height := minf(_overlay.size.y - 32.0, 840.0)
 	var grid: GridContainer = _overlay_body.get_node("Cards")
 	grid.columns = clampi(floori((width - SHOP_GUTTER + CARD_GAP) / (SHOP_CARD_WIDTH + CARD_GAP)), 1, CARD_COLUMNS)
+	_fit_forge_layout(width)
 	var panel: PanelContainer = _overlay.get_node("ShopPanel")
 	panel.offset_left = -width * 0.5
 	panel.offset_right = width * 0.5
@@ -611,13 +1254,17 @@ func _size_shop() -> void:
 
 func open_shop(serial: int, wares: Array) -> void:
 	_close_draft()
+	_close_gear_choice()
+	if is_instance_valid(_lectern): _lectern.hide()
 	_overlay_serial = serial
 	_shop_open = true
 	_shop_wares = wares
 	_gear_only = Props.prop_kind(director.prop_for_serial(serial)) == Props.GEAR_STALL
 	_gear_button.visible = not _gear_only
 	_training_button.visible = not _gear_only
-	_draw_shop(ShopPage.GEAR if _gear_only else ShopPage.WARES)
+	_forge_button.visible = not _gear_only
+	_supplies_button.visible = not _gear_only
+	_draw_shop(ShopPage.GEAR if _gear_only else ShopPage.WEAPONS)
 
 
 func refresh_shop(serial: int, wares: Array) -> void:
@@ -640,9 +1287,24 @@ func _show_shop_gold(gold: int) -> void:
 			button.show_price(gold)
 
 
+func _turn_weapons() -> void:
+	if _shop_open:
+		_draw_shop(ShopPage.WEAPONS)
+
+
 func _turn_gear() -> void:
 	if _shop_open:
-		_draw_shop(ShopPage.WARES if _shop_page == ShopPage.GEAR else ShopPage.GEAR)
+		_draw_shop(ShopPage.GEAR)
+
+
+func _turn_forge() -> void:
+	if _shop_open:
+		_draw_shop(ShopPage.FORGE)
+
+
+func _turn_supplies() -> void:
+	if _shop_open:
+		_draw_shop(ShopPage.SUPPLIES)
 
 
 func _on_reroll_pressed() -> void:
@@ -668,104 +1330,233 @@ func _draw_shop(page: ShopPage, refreshing: bool = false) -> void:
 	_clear_shelves()
 	var peer := int(director.local_peer())
 	var runner = _local_player()
-	var left := int(director.training_left(peer))
-	var training := page == ShopPage.TRAINING
-	var gear := page == ShopPage.GEAR
-	var rows: Array = _shop_wares
-	if training:
-		rows = director.training_wares_for(peer)
-	elif gear and not _gear_only:
-		rows = director.gear_wares_for(_overlay_serial, peer)
-	var compact_count := 0
-	var in_stock := 0
-	if not training:
-		for ware: Dictionary in rows:
-			if ware.get("compact", false):
-				compact_count += 1
-			elif not ware.get("sold", false):
-				in_stock += 1
-		if page == ShopPage.COMPACTS and compact_count == 0:
-			page = ShopPage.WARES
+	if page in [ShopPage.WARES, ShopPage.TRAINING, ShopPage.COMPACTS]:
+		page = ShopPage.WEAPONS
 	_shop_page = page
-	var compacts := page == ShopPage.COMPACTS
-	_shop_heading = "THE MARKET" if director.market_level else "THE SHOP"
-	if training:
-		_shop_heading = "TRAINING  ·  %d LEFT" % left
-	elif compacts:
-		_shop_heading = "GREED COMPACTS"
-	else:
-		if gear: _shop_heading = "GEAR STALL" if _gear_only else "GEAR SHOP"
-		_shop_heading += "  ·  %d IN STOCK" % in_stock
-	_gear_button.text = "BACK TO WARES" if gear else "GEAR SHOP"
-	_training_button.text = "BACK TO WARES" if training else "TRAINING  ·  %d LEFT" % left
-	_reroll_quote = {} if training or compacts else director.reroll_quote(_overlay_serial, peer, gear)
+	_style_shop_tab(_gear_button, ShopPage.WEAPONS, page == ShopPage.WEAPONS)
+	_style_shop_tab(_training_button, ShopPage.GEAR, page == ShopPage.GEAR)
+	_style_shop_tab(_forge_button, ShopPage.FORGE, page == ShopPage.FORGE)
+	_style_shop_tab(_supplies_button, ShopPage.SUPPLIES, page == ShopPage.SUPPLIES)
+
+	if page == ShopPage.FORGE:
+		_shop_heading = "PEDDLER  ·  FORGE"
+		_reroll_quote = {}
+		_reroll_button.visible = false
+		_draw_forge_tab(runner, peer)
+		_show_shop_gold(int(director.gold()))
+		_size_shop()
+		_overlay.show()
+		if not refreshing:
+			_shop_scroll.scroll_vertical = 0
+			_overlay_hint.add_theme_color_override("font_color", MUTED)
+			_overlay_hint.text = "Upgrade your equipped weapon (+1..+5) or reforge its random affixes while keeping its +level."
+		return
+
+	var tab_key := "weapons" if page == ShopPage.WEAPONS else ("gear" if page == ShopPage.GEAR else "supplies")
+	var in_stock := 0
+	for ware: Dictionary in _shop_wares:
+		if str(ware.get("tab", "gear")) == tab_key and (tab_key == "supplies" or not ware.get("sold", false)):
+			in_stock += 1
+	_shop_heading = "PEDDLER  ·  %s" % tab_key.to_upper()
+	if tab_key != "supplies":
+		_shop_heading += "  ·  %d LEFT" % in_stock
+	_reroll_quote = {} if page == ShopPage.SUPPLIES else director.reroll_quote(_overlay_serial, peer, true)
 	_reroll_button.visible = not _reroll_quote.is_empty()
 	if _reroll_button.visible:
-		_reroll_button.text = "RE-ROLL  ·  %d GOLD" % _reroll_quote.price
+		_reroll_button.text = "RE-ROLL  ·  FREE!" if int(_reroll_quote.price) <= 0 else "RE-ROLL  ·  %d GOLD" % int(_reroll_quote.price)
 
-	var turn: Button
-	if compact_count > 0:
-		turn = Button.new()
-		turn.name = "TurnLedger"
-		turn.text = "BACK TO WARES" if compacts else "READ OPTIONAL GREED COMPACTS  (%d)" % compact_count
-		turn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		turn.pressed.connect(_turn_ledger.bind(turn))
-		_overlay_body.add_child(turn)
 	var grid := GridContainer.new()
 	grid.name = "Cards"
 	grid.add_theme_constant_override("h_separation", CARD_GAP)
 	grid.add_theme_constant_override("v_separation", CARD_GAP)
 	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_overlay_body.add_child(grid)
-	for index in rows.size():
-		var ware: Dictionary = rows[index]
-		if bool(ware.get("compact", false)) != compacts:
+	for index in _shop_wares.size():
+		var ware: Dictionary = _shop_wares[index]
+		if str(ware.get("tab", "gear")) != tab_key:
 			continue
-		var card := _shop_card(ware, runner, left)
-		if not training:
-			card.name = ("Gear_%d" if gear else "Ware_%d") % index
-		# A shelf index is not a purchase index. Keep the director's original
-		# position and the quote for this exact rendering, never a fresh quote
-		# for whatever might be in that slot when the button is released.
+		var card := _shop_card(ware, runner, 0)
+		card.name = "%s_%d" % [tab_key.capitalize(), index]
 		card.pressed.connect(_on_shop_pressed.bind(card, _overlay_serial, peer, index, director.shop_quote(ware, peer)))
 		grid.add_child(card)
 		_shop_buttons.append(card)
-	if turn != null:
-		_shop_buttons.append(turn)
 	if grid.get_child_count() == 0:
 		var empty := _ledger_label(_overlay_body, 20, INK)
-		empty.text = "No owned skills or items can gain a rank." if training else "No wares available."
+		empty.text = "Nothing left on this shelf. Try re-rolling."
 		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_show_shop_gold(int(director.gold()))
 	_size_shop()
 	_overlay.show()
 	if not refreshing:
 		_shop_scroll.scroll_vertical = 0
-		_overlay_hint.text = "Shared gold  ·  Personal stock  ·  Re-rolls double in price until the next stop."
-		if gear:
-			_overlay_hint.text = "Purchases equip immediately. Replaced gear drops at your feet."
-		elif compacts:
-			_overlay_hint.text = "Read the cost before signing. Compacts cannot be re-rolled."
-		elif training:
-			_overlay_hint.text = "Raise one owned skill or item by one rank." if left > 0 else "Training spent. You can still browse your upgrades."
-	# Replacing the grid may happen inside buy/train, before this frame's
-	# layout pass. Don't scroll to a new card's temporary origin on refresh.
+		_overlay_hint.add_theme_color_override("font_color", MUTED)
+		match page:
+			ShopPage.WEAPONS:
+				_overlay_hint.text = "Swap weapons to pivot your build mid-run. Staves cast their granted skill on Right Click."
+			ShopPage.GEAR:
+				_overlay_hint.text = "PoE-style gear rolls local weapon stats, global modifiers, luck, and +skill bonuses."
+			ShopPage.SUPPLIES:
+				_overlay_hint.text = "Bandages (Z), Healing Potions (V), and paid Field Triage replace free fountains."
 	_shop_scroll.follow_focus = not refreshing
-	var target := _close_shop if _gear_only else _training_button
+	var target: Control = _close_shop
 	if refreshing:
-		for button: Button in [_gear_button, _reroll_button, _close_shop]:
+		for button: Button in [_gear_button, _training_button, _forge_button, _supplies_button, _reroll_button, _close_shop]:
 			if button.name == previous and button.visible and not button.disabled:
 				target = button
 		for button in _shop_buttons:
 			if button.name == previous:
 				target = button
 				break
-	elif compacts:
-		target = turn # Reading is not an invitation to sign on a second press.
 	elif grid.get_child_count() > 0:
 		target = _shop_buttons[0]
 	target.grab_focus()
 	_shop_scroll.follow_focus = true
+
+
+func _draw_forge_tab(runner, peer: int) -> void:
+	var grid := GridContainer.new()
+	grid.name = "Cards"
+	grid.columns = 1
+	_overlay_body.add_child(grid)
+	if not is_instance_valid(runner):
+		return
+	var piece: Dictionary = runner.ensure_weapon_piece()
+	if piece.is_empty():
+		return
+	var purse := int(director.gold())
+	var up_lv := GearStats.upgrade_level(piece)
+	var up_cost := int(runner.forge_upgrade_cost(piece))
+	var rf_cost := int(runner.forge_reforge_cost(piece))
+	var is_unique := bool(piece.get("unique", false))
+	var rarity := str(piece.get("rarity", Mods.RARITY_COMMON))
+
+	var box := HBoxContainer.new()
+	box.add_theme_constant_override("separation", 20)
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_overlay_body.add_child(box)
+
+	var card := Card.new()
+	var meta := "%s  ·  %s  ·  LV %d  ·  +%d / +%d" % [
+		"UNIQUE" if is_unique else rarity.capitalize(),
+		GearStats.archetype_label(str(piece.item_id)),
+		int(piece.get("level", 1)), up_lv, GearStats.MAX_UPGRADE]
+	var terms := "\n".join(GearStats.lines(piece.get("stats", {}), piece))
+	card.compose(GearStats.display_name(piece), meta, terms,
+		"legendary" if is_unique else rarity, InventoryArt.item_icon(str(piece.get("item_id", ""))))
+	card.custom_minimum_size = Vector2(410, 260)
+	card.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	card.disabled = true
+	box.add_child(card)
+	_forge_card = card
+
+	var controls := VBoxContainer.new()
+	controls.custom_minimum_size.x = 390
+	controls.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	controls.add_theme_constant_override("separation", 10)
+	controls.alignment = BoxContainer.ALIGNMENT_BEGIN
+	box.add_child(controls)
+	_forge_controls = controls
+
+	var preview_box := VBoxContainer.new()
+	preview_box.custom_minimum_size.y = 126
+	preview_box.add_theme_constant_override("separation", 6)
+	controls.add_child(preview_box)
+	var preview_head := _ledger_label(preview_box, 20, BRASS,
+		"FORGED TO MAX (+%d)" % GearStats.MAX_UPGRADE if up_cost < 0 else "NEXT UPGRADE (+%d -> +%d)" % [up_lv, up_lv + 1])
+	preview_head.add_theme_font_override("font", Ledger.FONT_DISPLAY)
+	if up_cost >= 0:
+		var delta := GearStats.upgrade_preview(piece)
+		var delta_txt := "\n".join(GearStats.lines(delta))
+		var delta_lbl := _ledger_label(preview_box, 15, Color("7fe39c"), delta_txt)
+		delta_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+
+	var up_btn := Button.new()
+	up_btn.name = "ForgeUpgrade"
+	up_btn.custom_minimum_size.y = 44
+	up_btn.text = "MAX UPGRADE REACHED" if up_cost < 0 else "UPGRADE TO +%d  ·  %d GOLD" % [up_lv + 1, up_cost]
+	up_btn.disabled = up_cost < 0 or purse < up_cost
+	if not up_btn.disabled: up_btn.theme_type_variation = &"PrimaryButton"
+	up_btn.pressed.connect(func() -> void:
+		var res: Dictionary = director.forge_upgrade(peer)
+		_overlay_hint.text = str(res.get("message", ""))
+		_overlay_hint.add_theme_color_override("font_color", Color("7fe39c") if bool(res.get("ok", false)) else Color("e57c6c"))
+		_draw_shop(ShopPage.FORGE, true))
+	controls.add_child(up_btn)
+
+	var rf_btn := Button.new()
+	rf_btn.name = "ForgeReforge"
+	rf_btn.custom_minimum_size.y = 42
+	if is_unique:
+		rf_btn.text = "UNIQUES CANNOT BE REFORGED"
+		rf_btn.disabled = true
+	else:
+		rf_btn.text = "REFORGE AFFIXES  ·  %d GOLD" % rf_cost
+		rf_btn.disabled = purse < rf_cost
+	rf_btn.pressed.connect(func() -> void:
+		var res: Dictionary = director.forge_reforge(peer)
+		_overlay_hint.text = str(res.get("message", ""))
+		_overlay_hint.add_theme_color_override("font_color", Color("7fe39c") if bool(res.get("ok", false)) else Color("e57c6c"))
+		_draw_shop(ShopPage.FORGE, true))
+	controls.add_child(rf_btn)
+	_shop_buttons.append(up_btn)
+	_shop_buttons.append(rf_btn)
+	_fit_forge_layout(_shop_width())
+
+
+func _refresh_weapon_and_hotkeys(local) -> void:
+	if not is_instance_valid(local):
+		if is_instance_valid(_hotkey_bar): _hotkey_bar.hide()
+		if is_instance_valid(_weapon_label): _weapon_label.hide()
+		return
+	var piece: Dictionary = local.ensure_weapon_piece()
+	if not piece.is_empty():
+		var rar := str(piece.get("rarity", "common"))
+		var col := GearStats.UNIQUE_COLOR if rar == GearStats.RARITY_UNIQUE else ArmorLoot.colour_of(piece)
+		var star := "★ " if rar == GearStats.RARITY_UNIQUE else ""
+		_weapon_label.text = "%s%s  [%s]" % [star, GearStats.display_name(piece), GearStats.archetype_label(str(piece.item_id))]
+		_weapon_label.add_theme_color_override("font_color", col)
+		_weapon_label.show()
+	else:
+		_weapon_label.hide()
+
+	var hide_bar := open_panels() or draft_open()
+	_hotkey_bar.visible = not hide_bar
+	if hide_bar:
+		return
+	var body = local.body
+	for slot_key: String in LecternTree.HOTKEYS:
+		var w: Dictionary = _hotkey_widgets[slot_key]
+		var sk := str(body.skill_for_slot(slot_key)) if (is_instance_valid(body) and body.has_method("skill_for_slot")) else ""
+		var icon: TextureRect = w.icon
+		var cd_mask: ColorRect = w.cd_mask
+		var cd_lbl: Label = w.cd_lbl
+		var rank_lbl: Label = w.rank
+		if sk.is_empty():
+			icon.texture = null
+			cd_mask.hide()
+			cd_lbl.text = ""
+			rank_lbl.text = ""
+			rank_lbl.hide()
+			(w.panel as PanelContainer).modulate = Color(0.65, 0.65, 0.68, 0.68)
+		else:
+			if not _hotkey_icons.has(sk):
+				_hotkey_icons[sk] = SkillIcons.icon(sk)
+			icon.texture = _hotkey_icons[sk]
+			(w.panel as PanelContainer).modulate = Color.WHITE
+			var left := float(local.slot_cooldowns.get(slot_key, 0.0))
+			if slot_key == "f" and body.combat != null:
+				left = maxf(left, float(body.combat.throw_cooldown))
+			elif slot_key == "g" and body.combat != null:
+				left = maxf(left, float(body.combat.skill_f_cooldown))
+			if left > 0.01:
+				cd_mask.show()
+				cd_lbl.text = "%.1f" % left if left < 10.0 else "%d" % ceili(left)
+			else:
+				cd_mask.hide()
+				cd_lbl.text = ""
+			var rk := int(local.effective_skill_level(sk))
+			rank_lbl.text = "L%d" % rk if rk > 0 else ""
+			rank_lbl.visible = not rank_lbl.text.is_empty()
 
 
 ## Make off-screen rows reachable by D-pad as well as Tab. The scroll view
@@ -774,7 +1565,7 @@ func _link_shop_focus(grid: GridContainer) -> void:
 	var turn: Button = _overlay_body.get_node_or_null("TurnLedger")
 	var count := grid.get_child_count()
 	var controls: Array[Button] = []
-	for button: Button in [_gear_button, _training_button, _reroll_button]:
+	for button: Button in [_gear_button, _training_button, _forge_button, _supplies_button, _reroll_button]:
 		if button.visible: controls.append(button)
 	var primary := controls[0] if not controls.is_empty() else _close_shop
 	var first := _shop_buttons[0] if count > 0 else primary
@@ -807,17 +1598,41 @@ func _link_shop_focus(grid: GridContainer) -> void:
 
 func _gear_card(ware: Dictionary, runner) -> Card:
 	var piece: Dictionary = ware.piece
-	var guard := String.num(Armor.reduction_for(piece.set, piece.slot) * 100.0, 1)
-	var meta := "%s  ·  %s  ·  LV %d\n%s%% %s guard" % [str(ware.rarity).capitalize(),
-		Armor.slot_label(piece.slot), piece.level, guard, "head" if piece.slot == "head" else "body"]
-	var terms := "\n".join(GearStats.lines(piece.stats))
+	var is_wep := str(piece.get("slot", "")) == GearStats.WEAPON_SLOT
+	var is_unique := str(ware.rarity) == GearStats.RARITY_UNIQUE or bool(piece.get("unique", false))
+	var meta := "%s  ·  %s  ·  LV %d" % [
+		"UNIQUE" if is_unique else str(ware.rarity).capitalize(),
+		(GearStats.archetype_label(str(piece.item_id)) + " · T%d" % int(piece.get("tier", 1))) if is_wep else Armor.slot_label(piece.slot),
+		piece.level]
+	if is_wep and bool(piece.get("pivot", false)):
+		meta += "\n⇄ BUILD PIVOT"
+	elif not is_wep and piece.slot in Armor.SLOTS:
+		var guard := String.num(Armor.reduction_for(piece.set, piece.slot) * 100.0, 1)
+		meta += "\n%s%% %s guard" % [guard, "head" if piece.slot == "head" else "body"]
+	var terms := "\n".join(GearStats.lines(piece.stats, piece))
 	var card := Card.new()
-	card.compose(piece.name, meta, terms, ware.rarity, InventoryArt.item_icon(piece.item_id))
+	card.compose(GearStats.display_name(piece), meta, terms,
+		"legendary" if is_unique else ware.rarity, InventoryArt.item_icon(piece.item_id))
+	if is_unique:
+		card.modulate = Color(1.08, 0.96, 0.88)
 	var sold := bool(ware.get("sold", false))
-	return _price_card(card, ware, "SOLD" if sold else "BUY & EQUIP", sold or not is_instance_valid(runner))
+	var priced := _price_card(card, ware, "SOLD" if sold else "BUY & EQUIP", sold or not is_instance_valid(runner))
+	priced.mouse_entered.connect(_show_compare_for_piece.bind(priced, piece))
+	priced.focus_entered.connect(_show_compare_for_piece.bind(priced, piece))
+	priced.mouse_exited.connect(_hide_compare_for.bind(priced))
+	priced.focus_exited.connect(_hide_compare_for.bind(priced))
+	return priced
 
 
 func _shop_card(ware: Dictionary, runner, left: int) -> Card:
+	if str(ware.get("kind", "")) == "supply":
+		var card := Card.new()
+		var sk := str(ware.get("supply", ""))
+		var icon := InventoryArt.item_icon("bandage_linen" if sk == "bandage" else "healing_potion")
+		card.compose(str(ware.name), "SUPPLY  ·  CONSUMABLE", str(ware.get("description", "")), str(ware.rarity), icon)
+		return _price_card(card, ware, "BUY", not is_instance_valid(runner))
+	if ware.has("piece"):
+		return _gear_card(ware, runner)
 	if _shop_page == ShopPage.GEAR: return _gear_card(ware, runner)
 	var training := _shop_page == ShopPage.TRAINING
 	var compacts := _shop_page == ShopPage.COMPACTS
@@ -899,6 +1714,7 @@ func _on_shop_pressed(card: Button, serial: int, peer: int, index: int, quote: D
 	# change the cards, ranks, purse or training allowance.
 	if _shop_open and serial == _overlay_serial:
 		_overlay_hint.text = str(result.message)
+		_overlay_hint.add_theme_color_override("font_color", Color("7fe39c") if result.ok else Color("e57c6c"))
 		_show_shop_gold(int(director.gold()))
 	if result.ok:
 		if is_instance_valid(world) and world.get("hud") != null and world.hud.has_method("set_status"):
@@ -908,16 +1724,31 @@ func _on_shop_pressed(card: Button, serial: int, peer: int, index: int, quote: D
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _shop_open and event is InputEventJoypadButton and event.is_action_pressed(&"ui_cancel"):
+	if is_instance_valid(_gear_choice) and not _gear_choice_pending and event is InputEventKey and event.pressed and not event.echo:
+		var pick := -1
+		match event.keycode:
+			KEY_1: pick = 0
+			KEY_2: pick = 1
+			KEY_3: pick = 2
+		if pick >= 0 and pick < _gear_choice_count:
+			var btn := _gear_choice.find_child("Equip_%d" % pick, true, false) as Button
+			if btn != null and not btn.disabled:
+				get_viewport().set_input_as_handled()
+				btn.pressed.emit()
+				return
+	if (_shop_open or is_instance_valid(_gear_choice)) and event is InputEventJoypadButton and event.is_action_pressed(&"ui_cancel"):
 		get_viewport().set_input_as_handled()
 		close_all()
 
 
 func _clear_shelves() -> void:
+	_hide_compare()
 	for child in _overlay_body.get_children():
 		_overlay_body.remove_child(child)
 		child.queue_free()
 	_shop_buttons.clear()
+	_forge_card = null
+	_forge_controls = null
 
 
 func _clear_overlay() -> void:
@@ -929,17 +1760,23 @@ func _clear_overlay() -> void:
 
 
 func open_panels() -> bool:
-	return _overlay != null and _overlay.visible
+	return (_overlay != null and _overlay.visible) \
+		or (is_instance_valid(_lectern) and _lectern.visible) \
+		or is_instance_valid(_gear_choice)
 
 
 func draft_open() -> bool:
-	return is_instance_valid(_draft)
+	return is_instance_valid(_gear_choice)
 
 
 func close_all() -> void:
+	_hide_compare()
 	_dismiss_recap()
 	if _overlay != null:
 		_overlay.visible = false
+	if is_instance_valid(_lectern):
+		_lectern.hide()
+	_close_gear_choice()
 	_clear_overlay()
 
 

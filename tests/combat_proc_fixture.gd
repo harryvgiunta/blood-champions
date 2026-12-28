@@ -13,7 +13,7 @@ static func prepare(body, weapon: String, id: String) -> bool:
 		run.set_weapon(weapon)
 	run.ability_levels.clear()
 	body.rig.starter_choices = {}
-	if Rules.is_starter(id):
+	if Rules.is_starter(id) or Rules.primary_starter(body.rig) == id:
 		body.rig.starter_choices = {Rules.primary_family(body.rig): id}
 		if Rules.primary_starter(body.rig) != id:
 			return false

@@ -57,8 +57,8 @@ func run() -> void:
 	warband.reset_state()
 	var host_id: int = warband.ensure_host_player()
 	var guest_id: int = warband.enlist_player("Guest", [host_id])
-	warband.fit_armory(host_id, "main", "sword_arming", true)
-	warband.fit_armory(guest_id, "main", "bow_short", true)
+	warband.fit_armory(host_id, "main", "sword_makeshift", true)
+	warband.fit_armory(guest_id, "main", "bow_twig", true)
 	warband.roster.set_health(guest_id, 37.0)
 
 	# --- the arena, built in the real tree --------------------------------

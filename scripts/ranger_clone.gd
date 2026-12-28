@@ -48,6 +48,7 @@ const AbilitySignatures = preload("res://scripts/ability_signatures.gd")
 const EnemyAbilityVfx = preload("res://scripts/vfx/enemy_ability_vfx.gd")
 const SpellProjectile = preload("res://scripts/spell_projectile.gd")
 const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
+const MobArchetypes = preload("res://scripts/roguelite/elites/mob_archetypes.gd")
 
 ## The catalog measures the blade on a ranger. The enlarged clone carries
 ## that same blade on its scaled hand socket; decisions and contact must agree.
@@ -1621,6 +1622,7 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, _react: 
 	mob_wake()
 	last_hitter = source_id
 	var applied: float = amount * Hitbox.damage_multiplier(headshot) * (1.0 - rig.damage_reduction(headshot))
+	applied = MobArchetypes.filter_damage(self, applied)
 	var before := health
 	health = maxf(0.0,health - applied)
 	HitFeedback.paid(self, before, health, rig)

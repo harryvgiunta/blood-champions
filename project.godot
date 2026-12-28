@@ -5,7 +5,7 @@ config/name="Blood Champions"
 config/version="0.1.0"
 run/main_scene="res://title.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
-config/description="Blood Champions: kit up in town, conquer ten Forest stages and ten Cave stages, and claim the final boss hoard for victory. Boss keys unlock the armory."
+config/description="Blood Champions: kit up in Hearthstead, fight through 30 stages across the Forest, Cave, and Black Sanctuary, and claim the final boss hoard for victory."
 config/icon="res://assets/ui/champions_crest.png"
 boot_splash/bg_color=Color(0.055, 0.09, 0.095, 1)
 boot_splash/image="res://assets/ui/champions_crest.png"
@@ -14,7 +14,6 @@ boot_splash/fullsize=false
 [autoload]
 Log="*res://scripts/log.gd"
 Settings="*res://scripts/settings_store.gd"
-SaveSlots="*res://scripts/warband/save_slots.gd"
 Audio="*res://scripts/audio/audio_manager.gd"
 PlayerState="*res://scripts/player_state.gd"
 NetCache="*res://scripts/net_cache.gd"

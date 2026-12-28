@@ -24,17 +24,38 @@ static func _casts(t) -> Array[Cast]:
 			casts.append(node)
 	return casts
 
-static func _step(casts: Array[Cast], frames: int) -> void:
+const SpellProjectile = preload("res://scripts/spell_projectile.gd")
+const FireRay = preload("res://scripts/fire_ray.gd")
+
+static func _step(casts: Array[Cast], frames: int, t = null) -> void:
 	for frame in frames:
 		for cast in casts:
-			if not cast.is_queued_for_deletion(): cast._physics_process(1.0 / 60.0)
+			if is_instance_valid(cast) and not cast.is_queued_for_deletion():
+				cast._physics_process(1.0 / 60.0)
+		if t != null and is_instance_valid(t.world) and is_instance_valid(t.world.abilities):
+			for m in t.world.abilities.missiles():
+				if is_instance_valid(m) and not m.is_queued_for_deletion():
+					m.set_physics_process(false)
+					m._physics_process(1.0 / 60.0)
+			for b in t.world.abilities.beams():
+				if is_instance_valid(b) and not b.is_queued_for_deletion():
+					b.set_physics_process(false)
+					b._physics_process(1.0 / 60.0)
 
-static func _clear(casts: Array[Cast]) -> void:
-	for cast in casts: cast.free()
+static func _clear(casts: Array[Cast], t = null) -> void:
+	for cast in casts:
+		if is_instance_valid(cast): cast.free()
+	if t != null and is_instance_valid(t.world) and is_instance_valid(t.world.abilities):
+		for m in t.world.abilities.missiles():
+			if is_instance_valid(m): m.free()
+		for b in t.world.abilities.beams():
+			if is_instance_valid(b): b.free()
 
 static func exercise(t) -> void:
 	t.world.roguelite = t.director
 	t.director._floor_serial = 10
+	var saved_mask: int = t.body.combat.target_mask
+	t.body.combat.target_mask = 2
 	t.equip("sword_short", "shield_buckler")
 	var victim = t.throw_enemy(Vector3(0, 0, -2))
 	var gap = t.throw_enemy(Vector3(0, 0, -3).rotated(Vector3.UP, deg_to_rad(18)))
@@ -59,9 +80,9 @@ static func exercise(t) -> void:
 		var casts := _casts(t)
 		t.check(casts.size() == 1 and t.world.projectiles.is_empty(), id + " replaces the thrown sword")
 		if id == "meteor":
-			_step(casts, 88)
+			_step(casts, 88, t)
 			t.near(victim.health, before, "Meteor's warning is harmless")
-		_step(casts, 128)
+		_step(casts, 128, t)
 		t.check(victim.health < before, id + " actually damages a live target")
 		match id:
 			"fan_of_knives":
@@ -79,7 +100,7 @@ static func exercise(t) -> void:
 			"fire_tornado", "fire_nova", "flame_wall", "meteor":
 				t.check(Elements.count(int(victim.get_meta(Elements.MARKS, 0)), Elements.FIRE) > 0,
 					id + " pays Burn on a surviving target")
-		_clear(casts)
+		_clear(casts, t)
 
 	# A weapon starter and F remain independent even while holding a staff cast.
 	t.equip("staff_fire")
@@ -181,12 +202,86 @@ static func exercise(t) -> void:
 		t.near(t.world.projectiles[0].damage, t.body.rig.melee_damage("right") * 2.6, "Level Up Skill increases Throw's direct and splash base")
 	t.clear_arrows()
 	t.director.elements.clear()
+	# Fan of Knives: enlarged hit radius & ground sweep hit tiny 0.42m critters on the floor.
+	var OcularMob = preload("res://scripts/ocular_mob.gd")
+	var BloodSpawn = preload("res://scripts/roguelite/blood_spawn.gd")
+	var spider = OcularMob.new()
+	spider.configure({"species": "ocular_spiderling", "seed": 5})
+	t.world.add_child(spider)
+	spider.global_position = Vector3(0.0, 0.0, -2.2).rotated(Vector3.UP, deg_to_rad(72.0))
+	spider.set_physics_process(false); spider.max_health = 500.0; spider.health = 500.0
+	t.director._mobs.append(spider); t.director._mob_specs[spider.get_instance_id()] = {"kind": "ocular", "species": "ocular_spiderling"}
+	var mini_spawn = BloodSpawn.new()
+	mini_spawn.configure({"form": 0, "mini": true}, 1.0, 1.0, 1.0)
+	t.world.add_child(mini_spawn)
+	mini_spawn.global_position = Vector3(0.0, 0.0, -2.2).rotated(Vector3.UP, deg_to_rad(-72.0))
+	mini_spawn.set_physics_process(false); mini_spawn.max_health = 500.0; mini_spawn.health = 500.0
+	t.director._mobs.append(mini_spawn); t.director._mob_specs[mini_spawn.get_instance_id()] = {"kind": "blood_spawn"}
+	var wide_spoke := Vector3(0.0, 0.0, -1.0).rotated(Vector3.UP, deg_to_rad(144.0))
+	var wide_perp := wide_spoke.cross(Vector3.UP).normalized()
+	var off_spider = OcularMob.new()
+	off_spider.configure({"species": "ocular_spiderling", "seed": 8})
+	t.world.add_child(off_spider)
+	off_spider.global_position = wide_spoke * 2.5 + wide_perp * 0.36
+	off_spider.set_physics_process(false); off_spider.max_health = 500.0; off_spider.health = 500.0
+	t.director._mobs.append(off_spider); t.director._mob_specs[off_spider.get_instance_id()] = {"kind": "ocular", "species": "ocular_spiderling"}
+	await t.physics_frame
+	_ready_cast(t, "fan_of_knives")
+	t.check(t.controls.apply_action(t.player_id, "throw", aim), "fan_of_knives launches against small ground targets")
+	var fok_casts := _casts(t)
+	_step(fok_casts, 24, t)
+	t.check(spider.health < 500.0 and mini_spawn.health < 500.0,
+		"fan_of_knives hits tiny 0.42m spiderlings and mini blood spawn on the ground")
+	t.check(off_spider.health < 500.0,
+		"fan_of_knives enlarged 0.45m hit radius catches off-axis small ground targets")
+	_clear(fok_casts, t)
+	for extra_mob in [spider, mini_spawn, off_spider]:
+		t.director._mobs.erase(extra_mob)
+		t.director._mob_specs.erase(extra_mob.get_instance_id())
+		extra_mob.free()
+	await t.physics_frame
+	# Soul Harvest: shoots N = skill level siphon links over 4 s, flowing life AND stamina back.
+	var sh_targets: Array = [victim, gap, far]
+	for foe in sh_targets: foe.health = foe.max_health
+	_ready_cast(t, "soul_harvest")
+	t.body.health = t.body.max_health * 0.4
+	t.body.stamina = 40.0
+	var hp1: float = t.body.health
+	var st1: float = t.body.stamina
+	t.check(t.controls.apply_action(t.player_id, "throw", aim), "soul_harvest Lv1 launches")
+	var sh1 := _casts(t)
+	_step(sh1, 60, t)
+	var hit_count_lv1 := 0
+	for foe in sh_targets:
+		if foe.health < foe.max_health: hit_count_lv1 += 1
+	t.check(hit_count_lv1 == 1, "soul_harvest Lv1 links exactly 1 enemy (got %d)" % hit_count_lv1)
+	t.check(t.body.health > hp1 and t.body.stamina > st1,
+		"soul_harvest Lv1 siphons both life and stamina back into the caster")
+	_clear(sh1, t)
+	for foe in sh_targets: foe.health = foe.max_health
+	_ready_cast(t, "soul_harvest", {"level_up_skill": 2})
+	t.body.health = t.body.max_health * 0.4
+	t.body.stamina = 40.0
+	var hp3: float = t.body.health
+	var st3: float = t.body.stamina
+	t.check(t.controls.apply_action(t.player_id, "throw", aim), "soul_harvest Lv3 launches")
+	var sh3 := _casts(t)
+	_step(sh3, 60, t)
+	var hit_count_lv3 := 0
+	for foe in sh_targets:
+		if foe.health < foe.max_health: hit_count_lv3 += 1
+	t.check(hit_count_lv3 == 3, "soul_harvest Lv3 links exactly 3 enemies (N = level, got %d)" % hit_count_lv3)
+	t.check(t.body.health > hp3 and t.body.stamina > st3,
+		"soul_harvest Lv3 continuously siphons life and stamina across all 3 links")
+	_clear(sh3, t)
 	preload("res://tests/skill_effects_checks.gd").exercise(t, victim)
 	await preload("res://tests/the_boys_checks.gd").exercise(t)
+	await preload("res://tests/raise_dead_checks.gd").exercise(t)
 	await preload("res://tests/pyromancer_checks.gd").exercise(t)
 	await preload("res://tests/arrow_grapple_checks.gd").exercise(t)
 	t.director._mobs.clear()
 	t.director._mob_specs.clear()
 	for enemy in [victim, gap, far, spirit]: enemy.free()
 	t.advance(5.0)
+	t.body.combat.target_mask = saved_mask
 	t.world.roguelite = null

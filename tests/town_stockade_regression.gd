@@ -446,7 +446,7 @@ func check_services() -> void:
 	# Every service the loop owns still resolves from its own point.
 	for service in ["quartermaster",
 			"vendor_orla", "vendor_brann", "vendor_vey",
-			"armory_item:bow_long", "roguelite_portal"]:
+			"armory_item:bow_twig", "roguelite_portal"]:
 		var point: Vector3 = town.service_point(service)
 		check(point != Vector3.ZERO, "%s has a point in the settlement" % service)
 		check(town.service_at(point) == service,

@@ -36,7 +36,8 @@ static func posts(ground, rng: RandomNumberGenerator, rolls: Array[Dictionary], 
 			# Altar first, then one sentry for each stained-glass wing.
 			at = ground.mob_foot(Vector2(stations[i][0], stations[i][2]))
 		elif spec.species == RAM.species and rams < 2:
-			at = ground.mob_foot(Vector2(-4, -5) if rams == 0 else Vector2(4, 4))
+			var s: float = ground.arena_layout.XZ_SCALE
+			at = ground.mob_foot((Vector2(-4, -5) if rams == 0 else Vector2(4, 4)) * s)
 			rams += 1
 		elif spec.species == SALAMANDER.species:
 			while not vents.is_empty():
@@ -77,7 +78,7 @@ static func _vents(ground, skip: Array[Vector3], keep_off: float) -> Array[Dicti
 		var vent: Vector3 = ground.to_global(Vector3(outside.x, MAGMA_Y, outside.y))
 		if not foot.is_finite() or ground.contains(vent) or not _clear(foot, skip, keep_off): continue
 		# Start on the approach, then spill over the two southern star points.
-		sites.append({"foot": foot, "vent": vent, "distance": p.distance_squared_to(Vector2(0, 20))})
+		sites.append({"foot": foot, "vent": vent, "distance": p.distance_squared_to(Vector2(0, 20.0 * ground.arena_layout.XZ_SCALE))})
 	sites.sort_custom(func(a, b): return a.distance > b.distance)
 	return sites
 
@@ -148,10 +149,11 @@ static func _materials() -> Dictionary:
 		"Chain_Gold": iron}
 
 
-static func _places(rows: Array) -> Array[Dictionary]:
+static func _places(rows: Array, span_scale: float = 1.0) -> Array[Dictionary]:
 	var instances: Array[Dictionary] = []
 	for row: Array in rows:
-		var pose := Transform3D(Basis(Vector3.UP, row[3]) * float(row[4]), Vector3(row[0], row[1], row[2]))
+		var basis := Basis(Vector3.UP, row[3]) * Basis.from_scale(Vector3(span_scale, 1.0, span_scale)) * float(row[4])
+		var pose := Transform3D(basis, Vector3(row[0], row[1], row[2]))
 		instances.append({"transform": pose})
 	return instances
 
@@ -160,9 +162,11 @@ static func build(layout, seed_value: int, pace: Callable) -> Environment:
 	var root := Node3D.new()
 	root.name = "BlackSanctuary"
 	layout.add_child(root)
+	var span_groups := ["Arch", "Window", "Throne", "Chains", "Pyre", "Crag"]
 	var placements := {}
 	for group: String in layout.metadata.layout.placements:
-		placements[group] = _places(layout.metadata.layout.placements[group])
+		var s: float = layout.XZ_SCALE if group in span_groups else 1.0
+		placements[group] = _places(layout.metadata.layout.placements[group], s)
 	var mats := _materials()
 	for master: MeshInstance3D in layout.model.find_children("*_*", "MeshInstance3D", true, false):
 		var group := str(master.name).get_slice("_", 0)
@@ -211,10 +215,10 @@ static func _fires(root: Node3D, stands: Array[Dictionary], seed_value: int, pac
 static func _abyss(root: Node3D) -> Environment:
 	var sea := MeshInstance3D.new()
 	var plane := PlaneMesh.new()
-	plane.size = Vector2(380, 380)
+	plane.size = Vector2(560, 560)
 	# Four-metre cells for broad swells; the finer flow stays in the shader.
-	plane.subdivide_width = 95
-	plane.subdivide_depth = 95
+	plane.subdivide_width = 110
+	plane.subdivide_depth = 110
 	var lava := ShaderMaterial.new()
 	lava.shader = MAGMA
 	lava.set_shader_parameter("flux", _map("magma"))
@@ -252,8 +256,8 @@ static func _abyss(root: Node3D) -> Environment:
 	air.glow_hdr_threshold = 0.98
 	air.fog_enabled = true
 	air.fog_mode = Environment.FOG_MODE_DEPTH
-	air.fog_depth_begin = 18
-	air.fog_depth_end = 154
+	air.fog_depth_begin = 28
+	air.fog_depth_end = 250
 	air.fog_depth_curve = 1.78
 	air.fog_light_color = Color("893437")
 	air.fog_sky_affect = 0.0

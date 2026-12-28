@@ -17,7 +17,8 @@ const RANGER = preload("res://assets/characters/ironwood_ranger.glb")
 const SCHOOL_DIR := "res://scripts/vfx/schools"
 const EXTRAS := ["res://scripts/world/shaders/cinnabar_lance.gdshader",
 	"res://scripts/roguelite/field_relic_ink.gdshader", "res://scripts/world/shaders/blood_spawn.gdshader",
-	"res://scripts/roguelite/pit_floor.gdshader", "res://scripts/roguelite/blood_pit_paint.gdshader"]
+	"res://scripts/roguelite/pit_floor.gdshader", "res://scripts/roguelite/blood_pit_paint.gdshader",
+	"res://scripts/skills/skill_ink.gdshader", "res://scripts/skills/skill_energy.gdshader"]
 # The chosen stage still gets a private draw for its actual mesh layouts,
 # materials, lights and sky. Don't make that draw link every program at once.
 const OUTDOOR := ["terrain", "grass", "foliage", "flame", "briar_landmark", "village_surface", "village_relief"]

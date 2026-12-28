@@ -1,40 +1,38 @@
 extends Node
-## Campaign characters and inventory. The scene owns live bodies and peer bindings;
-## PlayerState owns the local purse. A borrowed campaign is a read-only mirror.
+## Session-only characters, inventory, and supplies. The scene owns live bodies
+## and peer bindings; PlayerState owns the local session purse. Nothing is read
+## from or written to disk outside of a live game session.
 
 signal changed
 signal armed(player_ids: Array)
 
-const SaveFileScript = preload("res://scripts/save_file.gd")
 const RosterScript = preload("res://scripts/warband/warband_roster.gd")
 const PackScript = preload("res://scripts/warband/player_pack.gd")
 const State = preload("res://scripts/player_state.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const EquipmentRules = preload("res://scripts/equipment_rules.gd")
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
+const StarterKits = preload("res://scripts/roguelite/starter_kits.gd")
 const Skills = preload("res://scripts/skills/skill_rules.gd")
 const SAVE_VERSION := 28
-const DEFAULT_SAVE_PATH := "user://warband_state.json"
 const CHECKPOINT_AREAS := ["trail", "town"]
 const WAKE_HEALTH_FRACTION := 0.5
-const STARTING_WEAPON := "bow_long"
-const LENT_MESSAGE := "Only the host can change campaign gear and gold."
+const STARTING_WEAPON := "bow_twig"
+const LENT_MESSAGE := "Only the host can change session gear and gold."
 
 var roster: WarbandRoster = RosterScript.new()
-var _packs: Dictionary = {} # Persistent character id -> PlayerPack
+var _packs: Dictionary = {} # Session character id -> PlayerPack
 var host_player_id := -1
 var worn_copies: Dictionary = {} # player_id:slot -> {item, ordinal}
 var checkpoint: Dictionary = {}
 var supplies := {"bandage":0, "potion":0}
-var save_path := DEFAULT_SAVE_PATH
+var save_path := ""
 var lent := false
 var _lent_gold := 0
 var _local_books: Dictionary = {}
 
 func _ready() -> void:
-	var slots := get_node_or_null("/root/SaveSlots")
-	if slots != null and not str(slots.active).is_empty():
-		save_path = slots.warband_path(slots.active)
+	pass
 
 func gold() -> int:
 	if lent:
@@ -91,9 +89,7 @@ func end_loan() -> void:
 	_lent_gold = 0
 	var local := _local_books
 	_local_books = {}
-	# Joining from the title may predate loading the local save into memory.
-	if not local.roster.players.is_empty() or not load_state():
-		from_dict(local, true)
+	from_dict(local, true)
 
 func _refuse(reason: String) -> Dictionary:
 	return {"ok":false, "message":reason}
@@ -160,9 +156,21 @@ func _restore_town_kit(player_id: int) -> void:
 
 static func _set_practice_kit(player: Dictionary, claims: Dictionary) -> void:
 	player.gear_area = "town"
+	var chosen := str(player.get("practice_weapon", STARTING_WEAPON))
+	if not chosen.is_empty() and not StarterKits.is_starter_weapon(chosen):
+		chosen = STARTING_WEAPON
+	player.practice_weapon = chosen
+	player.practice_offhand = ""
+	player.skill_id = ""
+	player.skill_f_id = ""
+	player.starter_picks = {}
 	player.equipped = RosterScript.empty_equipment()
-	player.equipped.main = player.practice_weapon
-	player.equipped.off = player.practice_offhand
+	player.equipped.main = chosen
+	player.equipped.off = ""
+	if not chosen.is_empty():
+		var starter_armor := StarterKits.armor_for_weapon(chosen)
+		for slot: String in starter_armor:
+			player.equipped[slot] = starter_armor[slot]
 	_claim_town_kit(player, claims)
 
 static func _claim_town_kit(player: Dictionary, claims: Dictionary) -> void:
@@ -228,20 +236,24 @@ func pickup_gear(player_id: int, item_id: String) -> Dictionary:
 	changed.emit()
 	return result
 
-## The authenticated counter selects a practice issue, never a physical copy.
+## The authenticated counter selects one of the six starter kits (weapon + zero-bonus class garb).
 func fit_armory(player_id: int, slot: String, item_id: String, issue: bool) -> Dictionary:
 	if lent or not roster.has(player_id) or not is_in_town(player_id) or not issue or not Weapons.armory_fits_slot(item_id, slot):
-		return _refuse("Choose practice gear for this hand at the town armory.")
+		return _refuse("Choose one of the six starter kits at the town armory.")
 	var player := roster.find(player_id)
-	var practice: String = player.practice_weapon if slot == "main" else player.practice_offhand
-	if player.equipped[slot] != item_id or practice != item_id:
-		var result := _fit_issue(player_id, slot, item_id)
-		if not result.ok: return result
-		player.practice_weapon = player.equipped.main
-		player.practice_offhand = player.equipped.off if Weapons.armory_fits_slot(player.equipped.off, "off") else ""
+	var changed_any: bool = str(player.equipped.main) != item_id or str(player.practice_weapon) != item_id or not str(player.equipped.off).is_empty()
+	var starter_armor := StarterKits.armor_for_weapon(item_id)
+	for a_slot: String in starter_armor:
+		if player.equipped.get(a_slot, "") != starter_armor[a_slot]:
+			changed_any = true
+			break
+	if changed_any:
+		player.practice_weapon = item_id
+		player.practice_offhand = ""
+		_set_practice_kit(player, worn_copies)
 		armed.emit([player_id])
 		changed.emit()
-	return {"ok":true, "item_id":item_id, "message":"Practice gear selected."}
+	return {"ok":true, "item_id":item_id, "message":"Starter kit selected."}
 
 ## F9 loans change the live kit, not the chosen practice kit or the player's
 ## unlocks. The director supplies one piece or a complete, validated armor set.
@@ -334,53 +346,27 @@ func take_player_drop(player_id: int, kind: String, key: String, expected: Strin
 	changed.emit()
 	return {"ok":true, "item_id":item_id, "count":1, "message":"Dropped."}
 
-## Both bindings belong to the character, independent of the weapon starter.
+## Skills are unlocked with gold at any floor's Arcane Lectern during a run.
+## Characters in town carry no active skills or saved starter overrides.
 func skill_for(player_id: int, secondary: bool = false) -> String:
+	if is_in_town(player_id):
+		return ""
 	var player := roster.find(player_id)
-	return player.get("skill_f_id", Skills.DEFAULT_F) if secondary else player.get("skill_id", "throw")
+	return str(player.get("skill_f_id", "")) if secondary else str(player.get("skill_id", ""))
 
-func choose_skill(player_id: int, id: String, secondary: bool = false) -> Dictionary:
-	if lent or not is_in_town(player_id) or not roster.is_alive(player_id) or roster.health_of(player_id) <= 0:
-		return _refuse("Choose a skill on your living character in town.")
-	if not Skills.lectern_ids.has(id):
-		return _refuse("That skill is not offered at the lectern.")
-	var previous := skill_for(player_id, secondary)
-	if id != previous:
-		var player := roster.find(player_id)
-		var key := "skill_f_id" if secondary else "skill_id"
-		player[key] = id
-		if not save_state():
-			player[key] = previous
-			return _refuse("Could not save your skill. Your previous choice is still equipped.")
-		armed.emit([player_id])
-		changed.emit()
-	return {"ok":true, "skill_id":id, "message":"Equipped on %s: %s." % ["G" if secondary else "F", Skills.title(id)]}
+func choose_skill(_player_id: int, _id: String, _secondary: bool = false) -> Dictionary:
+	return _refuse("Skills are unlocked at the Arcane Lectern during a run.")
 
 func starter_choices(player_id: int, main_id: String) -> Dictionary:
+	if is_in_town(player_id):
+		return {}
 	var picks := roster.starter_picks_of(player_id)
 	if not picks.has(main_id): return {}
 	var family := AbilityRules.starter_family_for_item(State.ITEMS.get(main_id, {}))
 	return {} if family.is_empty() else {family: picks[main_id]}
 
-func choose_starter(player_id: int, weapon_id: String, ability_id: String) -> Dictionary:
-	if lent or not is_in_town(player_id) or not roster.is_alive(player_id):
-		return _refuse("Choose a starter on your living character in town.")
-	var gear := roster.equipped_of(player_id)
-	var item: Dictionary = State.ITEMS.get(weapon_id, {})
-	var dual: bool = State.ITEMS.get(gear.off, {}).get("category") == "1h"
-	if weapon_id != gear.main or not AbilityRules.is_valid_item_starter(item, ability_id, dual):
-		return _refuse("That starter does not belong to the held weapon.")
-	var picks: Dictionary = roster.find(player_id).starter_picks
-	var normal: String = AbilityRules.STARTER_BY_FAMILY[AbilityRules.starter_family_for_item(item)]
-	if picks.get(weapon_id, normal) != ability_id:
-		if ability_id == normal:
-			picks.erase(weapon_id)
-		else:
-			picks[weapon_id] = ability_id
-		save_state()
-		armed.emit([player_id])
-		changed.emit()
-	return {"ok":true, "weapon":weapon_id, "ability":ability_id, "message":"Starter: %s." % AbilityRules.by_id(ability_id).name}
+func choose_starter(_player_id: int, _weapon_id: String, _ability_id: String) -> Dictionary:
+	return _refuse("Starter rites are no longer selected in town.")
 
 static func supply_kind_of(item_id: String) -> String:
 	return str(State.ITEMS.get(item_id, {}).get("supply", ""))
@@ -403,6 +389,17 @@ func take_supply(kind: String) -> bool:
 	supplies[kind] -= 1
 	changed.emit()
 	return true
+
+func reset_supplies() -> void:
+	if lent:
+		return
+	var had := false
+	for kind in supplies:
+		if int(supplies[kind]) != 0:
+			had = true
+		supplies[kind] = 0
+	if had:
+		changed.emit()
 
 func buy_gear(item_id: String) -> Dictionary:
 	var kind := supply_kind_of(item_id)
@@ -507,7 +504,11 @@ func from_dict(data: Dictionary, live: bool = false, force_town: bool = false) -
 			elif live and not force_town:
 				# Mirror the actual issued outfit, including the host's F9 choices.
 				pack_of(id).discard_for_town()
-				_claim_town_kit(roster.find(id), worn_copies)
+				var town_player := roster.find(id)
+				town_player.skill_id = ""
+				town_player.skill_f_id = ""
+				town_player.starter_picks = {}
+				_claim_town_kit(town_player, worn_copies)
 			else:
 				_restore_town_kit(id)
 	if lent:
@@ -566,39 +567,13 @@ func _restore_serial(pack: PackScript, item_id: String, claim: Variant, worn_ser
 	return serial
 
 func save_state() -> bool:
-	if lent or not _flush_owned_purse():
-		return false
-	return SaveFileScript.write(save_path, to_dict(true))
+	return false
 
-func load_state(force_town: bool = false) -> bool:
-	if lent or not _flush_owned_purse():
-		return false
-	var opened: Dictionary = SaveFileScript.inspect(save_path)
-	if not opened.get("ok", false):
-		if opened.get("problem") != "missing":
-			push_warning("Warband: cannot open %s (%s)" % [save_path, opened.get("problem")])
-		return false
-	var data: Dictionary = opened.data
-	if int(data.get("version", 0)) > SAVE_VERSION:
-		push_warning("Warband: %s is from a newer build" % save_path)
-		return false
-	from_dict(data, false, force_town)
-	if not (data.get("roster") is Dictionary and data.roster.has("players")):
-		ensure_host_player()
-	wake_downed()
-	armed.emit(roster.ids())
-	return true
+func load_state(_force_town: bool = false) -> bool:
+	return false
 
-static func peek_save(path: String) -> Dictionary:
-	var out := {"exists":SaveFileScript.exists(path), "roster":0, "checkpoint":{}}
-	if out.exists:
-		var opened: Dictionary = SaveFileScript.inspect(path)
-		if opened.get("ok", false):
-			var data: Dictionary = opened.data
-			if data.get("roster") is Dictionary:
-				out.roster = RosterScript.saved_records(data.roster).size()
-			out.checkpoint = sanitise_checkpoint(data.get("checkpoint"))
-	return out
+static func peek_save(_path: String) -> Dictionary:
+	return {"exists":false, "roster":0, "checkpoint":{}}
 
 func has_checkpoint() -> bool:
 	return not checkpoint.is_empty()
@@ -628,7 +603,6 @@ func save_checkpoint(id: String, area: String, position: Vector3, label: String 
 	checkpoint = {"id":id.strip_edges() if not id.strip_edges().is_empty() else area,
 		"area":area, "position":[position.x,position.y,position.z], "label":label,
 		"at":int(Time.get_unix_time_from_system())}
-	save_state()
 	changed.emit()
 	return checkpoint.duplicate(true)
 

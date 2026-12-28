@@ -280,6 +280,7 @@ func check_throw() -> void:
 	warband.grant_gear(player_id, "dagger_ironwood")
 	var worn: Dictionary = warband.equip_player(player_id, "main", "dagger_ironwood")
 	check(bool(worn.get("ok", false)), "the body can wear a dagger")
+	body.skill_id = "throw"
 	await settle(3)
 	# Booking the throw also prunes expired bolts from the preceding burst.
 	var before: Array = game.projectiles.duplicate()

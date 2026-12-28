@@ -470,6 +470,7 @@ func _check_airborne_throw() -> void:
 	await _wait_ready()
 	body.rig.apply_loadout(State.build_loadout("sword_short", "", ARMOR))
 	body.roguelite.set_weapon("sword_short")
+	body.skill_id = "throw"
 	check(str(body.rig.weapon) == "sword", "the body holds a blade")
 	body.combat.set_aim(body.global_position + Vector3(0.0, 1.3, -30.0))
 	body.press_jump(false)

@@ -10,14 +10,12 @@ extends SceneTree
 
 const STATE_SAVE := "user://title_menu_state.json"
 const WARBAND_SAVE := "user://title_menu_warband.json"
-const SLOT_ROOT := "user://title_menu_saves"
 const DOOR_TEXTS := ["PLAY", "JOIN GAME"]
 
 var state
 var warband
 var flow
 var cache
-var slots
 var checks := 0
 var failures := 0
 
@@ -73,12 +71,9 @@ func run() -> void:
 	warband = root.get_node("Warband")
 	flow = root.get_node("GameFlow")
 	cache = root.get_node("NetCache")
-	slots = root.get_node("SaveSlots")
+	check(root.get_node_or_null("SaveSlots") == null, "SaveSlots autoload is removed (no cross-session save slots)")
 	_remove(STATE_SAVE)
 	_remove(WARBAND_SAVE)
-	slots.root_path = SLOT_ROOT
-	_remove_tree(SLOT_ROOT)
-	slots.load_index()
 	state.save_path = STATE_SAVE
 	state.reset(false)
 	warband.save_path = WARBAND_SAVE
@@ -98,7 +93,6 @@ func run() -> void:
 	flow.take_notice()
 	state.reset(false)
 	cache.reset()
-	_remove_tree(SLOT_ROOT)
 	_remove(cache.save_path)
 	_remove(STATE_SAVE)
 	_remove(WARBAND_SAVE)
@@ -212,11 +206,9 @@ func _check_notice() -> void:
 	check(title._status.text == "The host left.", "a notice is written on the title")
 	title.free()
 
-## PLAY: the first press makes the one world and hosts it; a second press resumes
-## the same slot instead of making a second one.
+## PLAY opens a fresh hosted session without reading or writing any disk save.
 func _check_play() -> void:
 	var title = _open_title()
-	check(slots.slots.is_empty(), "this machine has no world yet")
 	cache.player_name = "HostRanger"
 	cache.host_port = 9099
 	title.play_button.pressed.emit()
@@ -226,18 +218,15 @@ func _check_play() -> void:
 		"PLAY hosts on the cached name and port")
 	check(str(intent.get("scene", "")) == "res://scenes/warband_world.tscn",
 		"and opens the one world")
-	check(slots.slots.size() == 1, "PLAY made the world's one save slot")
-	check(not slots.active.is_empty() and slots.active == str(slots.slots[0]["id"]),
-		"and bound it")
+	check(not FileAccess.file_exists(WARBAND_SAVE) and not FileAccess.file_exists(STATE_SAVE),
+		"PLAY writes no gameplay save files to disk")
 	check(flow.active, "the flow is live")
 	title.free()
 	flow.leave_warband()
 
-	# A second PLAY resumes the same slot rather than making another.
-	var id := str(slots.active)
 	title = _open_title()
 	title.play_button.pressed.emit()
-	check(slots.slots.size() == 1 and slots.active == id,
-		"a second PLAY resumes the same world slot")
+	check(flow.active and not FileAccess.file_exists(WARBAND_SAVE),
+		"a second PLAY starts another fresh session with zero disk saves")
 	title.free()
 	flow.leave_warband()

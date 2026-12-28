@@ -240,9 +240,11 @@ func check_skill_upgrades() -> void:
 	unarmed.body.skill_id = "fan_of_knives"
 	check(unarmed.drop_upgrade("mod", "level_up_skill") and SkillRules.level(unarmed.body) == 10,
 		"switching skills preserves the levels and dropping one rank removes just one level")
-	var lessons := Shop.training(unarmed, 1).filter(func(ware): return ware.id == "level_up_skill")
-	check(lessons.size() == 1 and lessons[0].kind == "mod" and lessons[0].rank == 9,
-		"a dropped rank reopens mod training rather than a starter lesson")
+	var weps: Array = Shop.weapons(unarmed, 1, 1, 1, 0)
+	var gear_rows: Array = Shop.gear(unarmed, 1, 1, 0, 1)
+	var sups: Array = Shop.supplies(unarmed, 1)
+	check(weps.size() >= 4 and gear_rows.size() >= 5 and sups.size() >= 3,
+		"peddler stock carries weapons, gear and supplies without legacy training stubs")
 	free_run(unarmed)
 
 

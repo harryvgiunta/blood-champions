@@ -12,6 +12,10 @@ const Caverns := preload("res://scripts/roguelite/arena_caverns.gd")
 const CELL := 4.0
 const CONTACT_LIFT := 0.12
 const NAV_RADIUS := 1.5
+## Scale every floor to 3x its authored playable area (sqrt(3) along X and Z,
+## keeping Y = 1.0 so slopes stay gentle and vertical clearances stay exact).
+const AREA_SCALE := 3.0
+const XZ_SCALE := 1.7320508
 static var _floors: Dictionary = {}
 static var _walks: Dictionary = {}
 static var _collisions: Dictionary = {}
@@ -96,10 +100,12 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 	id = resource_id.trim_prefix("cave_")
 	metadata = JSON.parse_string(FileAccess.get_file_as_string(DIR + resource_id + ".json"))
 	assert(int(metadata.get("schema", 0)) == 1, "Unsupported Blender arena metadata")
+	_scale_metadata(metadata)
 	var packed := load(DIR + resource_id + ".glb") as PackedScene
 	assert(packed != null, "Missing Blender arena: " + resource_id)
 	model = packed.instantiate() as Node3D
 	model.name = "Model"
+	model.scale = Vector3(XZ_SCALE, 1.0, XZ_SCALE)
 	add_child(model)
 	if pace.is_valid(): await pace.call(true)
 	var forest := biome == "wilderness"
@@ -116,7 +122,7 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 			_forest_style.ground["grass_tint"] = Color("b8d8cd")
 			_forest_style.ground["grass_dry_tint"] = Color("e2d7aa")
 			_forest_style.ground["litter_tint"] = Color("dec6aa")
-			_forest_style.ground["detail_fade"] = Vector2(14, 48)
+			_forest_style.ground["detail_fade"] = Vector2(20, 88)
 			_forest_style.ground["dirt_tint"] = Color("e8d5b8")
 			_forest_style.ground["normal_strength"] = 0.68
 		var terrain := await TextureLibrary.terrain_material_paced(_forest_style, pace)
@@ -154,18 +160,24 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 			body.name = label + "Collision"
 			body.collision_layer = 1
 			body.collision_mask = 0
-			body.transform = transform_at
+			# Bake horizontal scale into collision geometry so StaticBody3D keeps
+			# exact identity scale (no non-uniform physics scaling warnings/drift).
+			body.transform = Transform3D.IDENTITY
 			var shape := CollisionShape3D.new()
-			if not _collisions.has(piece.mesh):
+			var col_key := "%s|%s" % [resource_id, label]
+			if not _collisions.has(col_key):
 				if rock_feet.has(label):
-					_cache_stone(piece.mesh, rock_feet[label])
+					_cache_stone(col_key, piece.mesh, transform_at, rock_feet[label])
 				else:
-					_collisions[piece.mesh] = piece.mesh.create_trimesh_shape()
-			shape.shape = _collisions[piece.mesh]
+					var scaled_faces := _transform_faces(piece.mesh.get_faces(), transform_at)
+					var trimesh := ConcavePolygonShape3D.new()
+					trimesh.set_faces(scaled_faces)
+					_collisions[col_key] = trimesh
+			shape.shape = _collisions[col_key]
 			body.add_child(shape)
 			if rock_feet.has(label):
 				var foot := CollisionShape3D.new()
-				foot.shape = _stone_feet[piece.mesh]
+				foot.shape = _stone_feet[col_key]
 				foot.position = vector(rock_feet[label].center)
 				body.add_child(foot)
 			add_child(body)
@@ -199,15 +211,66 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 		environment = await Caverns.build(self, area, seed_value, pace)
 
 
+static func _transform_faces(faces: PackedVector3Array, xf: Transform3D) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	out.resize(faces.size())
+	for i in faces.size():
+		out[i] = xf * faces[i]
+	return out
+
+
+static func _scale_xz_vec(arr: Array) -> void:
+	if arr.size() >= 3:
+		arr[0] = float(arr[0]) * XZ_SCALE
+		arr[2] = float(arr[2]) * XZ_SCALE
+
+
+static func _scale_metadata(meta: Dictionary) -> void:
+	if meta.has("markers") and meta.markers is Dictionary:
+		for key in meta.markers:
+			if meta.markers[key] is Array:
+				_scale_xz_vec(meta.markers[key])
+	for list_key in ["boundary_points", "dressing_points"]:
+		if meta.has(list_key) and meta[list_key] is Array:
+			for pt in meta[list_key]:
+				if pt is Array:
+					_scale_xz_vec(pt)
+	if meta.has("rock_feet") and meta.rock_feet is Dictionary:
+		for label in meta.rock_feet:
+			var rf: Dictionary = meta.rock_feet[label]
+			if rf.has("center") and rf.center is Array:
+				_scale_xz_vec(rf.center)
+			if rf.has("radius"):
+				rf["radius"] = float(rf.radius) * XZ_SCALE
+	if meta.has("layout") and meta.layout is Dictionary:
+		var lay: Dictionary = meta.layout
+		if lay.has("tunnels") and lay.tunnels is Array:
+			for tun in lay.tunnels:
+				if tun is Dictionary:
+					if tun.has("start") and tun.start is Array: _scale_xz_vec(tun.start)
+					if tun.has("end") and tun.end is Array: _scale_xz_vec(tun.end)
+					if tun.has("width_m"): tun["width_m"] = float(tun.width_m) * XZ_SCALE
+		if lay.has("stations") and lay.stations is Array:
+			for st in lay.stations:
+				if st is Array: _scale_xz_vec(st)
+		if lay.has("placements") and lay.placements is Dictionary:
+			for grp in lay.placements:
+				var rows: Variant = lay.placements[grp]
+				if rows is Array:
+					for row in rows:
+						if row is Array and row.size() >= 3:
+							_scale_xz_vec(row)
+
+
 ## One continuous contact around the foot, not two competing colliders on
 ## every facet. Keep the actual crown triangles for climbing and sightlines.
-static func _cache_stone(mesh: Mesh, profile: Dictionary) -> void:
+static func _cache_stone(col_key: String, mesh: Mesh, xf: Transform3D, profile: Dictionary) -> void:
 	var foot := CylinderShape3D.new()
-	foot.radius = profile.radius
-	foot.height = profile.height
-	_stone_feet[mesh] = foot
+	foot.radius = float(profile.radius)
+	foot.height = float(profile.height)
+	_stone_feet[col_key] = foot
 	var shoulder := vector(profile.center).y + foot.height * 0.5
-	var faces := mesh.get_faces()
+	var faces := _transform_faces(mesh.get_faces(), xf)
 	var crown := PackedVector3Array()
 	for i in range(0, faces.size(), 3):
 		if maxf(faces[i].y, maxf(faces[i + 1].y, faces[i + 2].y)) <= shoulder + 0.001:
@@ -215,7 +278,7 @@ static func _cache_stone(mesh: Mesh, profile: Dictionary) -> void:
 		for j in 3: crown.append(faces[i + j])
 	var top := ConcavePolygonShape3D.new()
 	top.set_faces(crown)
-	_collisions[mesh] = top
+	_collisions[col_key] = top
 
 
 func marker(label: String) -> Vector3:

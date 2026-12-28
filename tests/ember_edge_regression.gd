@@ -464,8 +464,9 @@ func projectile_hits() -> void:
 			and adjacent.hits[0] == 18.0 and bursts.size() == 1,
 			id + " projectile pays a single mixed hit and one fire splash")
 		var marks := int(unit.get_meta(Elements.MARKS, 0))
-		check(Elements.count(marks, Elements.FIRE) == 1 and Elements.count(marks, Elements.PHYSICAL) == 1,
-			id + " pays both native and fire statuses")
+		var expect_bleed := 1 if body.rig.staff_active else 0
+		check(Elements.count(marks, Elements.FIRE) == 1 and Elements.count(marks, Elements.PHYSICAL) == expect_bleed,
+			id + (" pays both native and fire statuses" if expect_bleed == 1 else " pays fire without inherent bow bleed"))
 		effects.practice_elements.clear()
 		unit.free()
 		adjacent.free()

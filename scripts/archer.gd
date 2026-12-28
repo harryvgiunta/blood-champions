@@ -89,6 +89,8 @@ const BOW_DATA = [
 	{"name":"Repeater crossbow", "subtitle":"A crank-fed magazine repeater", "draw_seconds":0.0,
 		"speed":70.0, "length":0.95, "style":"crossbow", "recover_seconds":0.32,
 		"release_seconds":0.14, "throw_seconds":0.20, "recoil":0.38},
+	{"name":"Twig bow", "subtitle":"A bent sapling strung with raw sinew", "draw_seconds":1.25,
+		"speed":56.0, "length":1.05, "recover_seconds":0.62, "attack_rate":2.1},
 ]
 ## Melee profiles in catalog `index` order. The last two are the makeshift tier
 ## a warband actually carries out of the wood: a club and a whole tree limb, both
@@ -104,6 +106,7 @@ const SWORD_DATA = [
 	# The arena's iron javelin: a long hafted shaft with a spear head, swung as a
 	# two-hander and thrown as a heavy spear.
 	{"name":"Iron javelin", "seconds":1.5, "length":1.30, "reach":2.4, "damage":24.0, "throw_speed":34.0, "two_handed":true},
+	{"name":"Makeshift sword", "seconds":1.0, "length":0.76, "reach":1.72, "damage":16.0, "throw_speed":25.0, "two_handed":false},
 ]
 ## Dagger profiles in catalog `index` order: the forged iron blade, then the
 ## whittled ironwood shiv the makeshift tier fields.
@@ -147,7 +150,7 @@ const ABILITY_SHIELD_LEG_CLEAR := 0.60
 ## One entry per sword profile, in catalog order. The makeshift tier's club is
 ## the shortest cut and the limb the longest; a profile with no row of its own
 ## would index past the end of these tables.
-const DIAGONAL_SECONDS = [0.60,0.78,1.02,0.55,0.92,0.66]
+const DIAGONAL_SECONDS = [0.60,0.78,1.02,0.55,0.92,0.66,0.86,0.66]
 ## The swing runs on one clock for every weapon: the body loads through 30% of
 ## the clip, the hips and chest snap the strike through 30-45%, the blade
 ## overshoots and is cushioned through 45-65%, and the last third eases back
@@ -281,6 +284,8 @@ var sword_skin := ""
 var _changing_kit := false
 var armor_pieces := {"head":ArmorData.NONE, "chest":ArmorData.NONE, "hands":ArmorData.NONE,
 	"legs":ArmorData.NONE, "feet":ArmorData.NONE}
+## 5-bit mask (in ArmorData.SLOTS order) marking slots dressed in zero-bonus starter class garb.
+var starter_armor_mask: int = 0
 var weapon := "bow"
 ## The primary category stays sword or dagger while `weapon` is dual.
 ## Session mode changes still choose whether that primary is drawn.
@@ -1644,9 +1649,9 @@ func set_blade_skins(sword_family: String) -> void:
 func _fit_held_blade_skins() -> void:
 	if not _built or _changing_kit:
 		return
-	if main_hand_kind == "sword" and sword_index in [0,5] and not _staff_shown():
+	if main_hand_kind == "sword" and sword_index in [0, 5, 7] and not _staff_shown():
 		_set_blade_skin(active_sword, sword_skin)
-	if weapon == "dual" and off_weapon_active and off_weapon_kind == "sword" and off_weapon_index in [0,5]:
+	if weapon == "dual" and off_weapon_active and off_weapon_kind == "sword" and off_weapon_index in [0, 5, 7]:
 		_set_blade_skin(active_off_weapon, Sword.skin_for(held_off_id))
 
 
@@ -1722,6 +1727,7 @@ func starter_item_for_family(family: String) -> Dictionary:
 
 func apply_loadout(loadout: Dictionary) -> void:
 	# Install the full dress before pose setters signal the body's limit sync.
+	var prev_hands := [weapon, held_main_id, held_off_id, sword_index, dagger_index, staff_active]
 	var mode := str(loadout.get("weapon",""))
 	var main_id := str(loadout.get("main",""))
 	var off_id := str(loadout.get("off",""))
@@ -1741,6 +1747,7 @@ func apply_loadout(loadout: Dictionary) -> void:
 	var bow_value := int(loadout.get("bow",0))
 	var sword_value := int(loadout.get("sword",0))
 	var shield_on := bool(loadout.get("shield",false))
+	starter_armor_mask = int(loadout.get("starter_armor_mask", 0))
 	set_armor_pieces(loadout.get("armor",{}))
 	set_staff(0,false)
 	set_off_focus("",0,false)
@@ -1793,6 +1800,8 @@ func apply_loadout(loadout: Dictionary) -> void:
 			starter = AbilityRules.index_of(pick)
 	if player_hands:
 		packed_hand_kit = SeatLoadout.pack_hands(main_id, off_id, starter)
+	if [weapon, held_main_id, held_off_id, sword_index, dagger_index, staff_active] != prev_hands:
+		_edge_valid.fill(false)
 	_changing_kit = false
 	_fit_held_blade_skins()
 	_update_pose(0.0)
@@ -2121,11 +2130,11 @@ func _apply_armor_visibility() -> void:
 	if _flair != null:
 		_flair.dress(armor_pieces)
 
-## True when the slot wears a set that draws its own piece there - the piece that
-## covers the skin the naked layer would otherwise leave bare.
+## True when the slot wears a real armour piece (not `NONE` and not the bare
+## `naked` base layer) that draws its own mesh covering the bare skin underneath.
 func _slot_covered(slot: String) -> bool:
 	var worn := int(armor_pieces.get(slot, ArmorData.NONE))
-	if worn < 0:
+	if worn < 0 or worn == ArmorData.SET_IDS.find("naked"):
 		return false
 	return not (_armor_meshes.get(slot, {}).get(worn, []) as Array).is_empty()
 
@@ -2169,8 +2178,15 @@ func armor_piece(slot: String) -> int:
 ## every other hit the four body pieces. Trinket guard rides on top in
 ## `damage_reduction`.
 func armor_reduction(headshot: bool = false) -> float:
-	return ArmorData.head_reduction(armor_pieces) if headshot \
-		else ArmorData.body_reduction(armor_pieces)
+	if starter_armor_mask == 0:
+		return ArmorData.head_reduction(armor_pieces) if headshot \
+			else ArmorData.body_reduction(armor_pieces)
+	var effective := {}
+	for i in ArmorData.SLOTS.size():
+		var slot: String = ArmorData.SLOTS[i]
+		effective[slot] = ArmorData.NONE if (starter_armor_mask & (1 << i)) != 0 else int(armor_pieces.get(slot, ArmorData.NONE))
+	return ArmorData.head_reduction(effective) if headshot \
+		else ArmorData.body_reduction(effective)
 
 ## True when the held blade needs both hands. Read off the profile, never off the
 ## index: the makeshift tier puts one-handed pieces at 3 and a two-hander at 4.
@@ -2271,26 +2287,16 @@ func _sync_primary_hand() -> void:
 func swing_interval(hand: String, variant: String) -> float:
 	var dagger := off_weapon_kind != "sword" if hand == "left" else main_hand_kind == "dagger"
 	var size := off_weapon_index if hand == "left" else sword_index
-	var base := float(SWORD_DATA[size].seconds)
+	var base: float
 	if hand != "left" and _staff_shown():
-		# Both sweep rows share the greatsword's ordinary cadence, including
-		# the return-cut passive below. The liked overhead keeps its trajectory
-		# on this same physical clock; right-click spells never read this value.
 		base = float(STAFF_DATA[staff_index].seconds)
-	elif variant in ["diagonal_left","diagonal_right","rising_return","hewing_cut"]:
-		base = float(profile_for_hand(hand).get("diagonal_seconds", 0.42)) if dagger \
-			else float(DIAGONAL_SECONDS[clampi(size, 0, DIAGONAL_SECONDS.size() - 1)])
-	elif variant == "stab":
-		# The quick forward shank keeps its own clock, independent of the overhead.
-		base = SWORD_STAB_SECONDS
-		if dagger:
-			var profile := profile_for_hand(hand)
-			base = float(profile.get("stab_seconds", profile.seconds))
 	elif dagger:
-		base = float(profile_for_hand(hand).seconds)
-	# Trinket haste, the held item's passive and this swing's own rate compose as
-	# one figure, so the same wheel-up lunge is fast for every hand that carries a
-	# shank and a proc's quick cut is simply five times that figure.
+		base = float(profile_for_hand(hand).get("diagonal_seconds", 0.42))
+	else:
+		base = float(DIAGONAL_SECONDS[clampi(size, 0, DIAGONAL_SECONDS.size() - 1)])
+	# Every melee attack style on a weapon shares one unified base attack speed.
+	# Native style bonuses (e.g. dagger stabs, sword slashes, greatsword rolling cuts)
+	# come strictly from weapon class implicits in `ItemPassives` (`variant_attack_rate`).
 	return base/maxf(attack_rate(hand)*variant_attack_rate(hand,variant),0.01)
 
 ## The makeshift cleaver uses the same profile, but not the forged blade skin.
@@ -2444,14 +2450,18 @@ func _clear_melee() -> void:
 func melee_seconds(hand: String = "") -> float:
 	var key := hand if hand in ["left","right"] else _melee_hand
 	if key == "left":
-		return _left_melee_duration if _left_melee_time >= 0.0 else float(_off_profile().seconds)
+		if _left_melee_time >= 0.0:
+			return _left_melee_duration
+		if off_weapon_kind != "sword":
+			return float(_off_profile().get("diagonal_seconds", 0.42))
+		return float(DIAGONAL_SECONDS[clampi(off_weapon_index, 0, DIAGONAL_SECONDS.size() - 1)])
 	if _right_melee_time >= 0.0:
 		return _right_melee_duration
 	if main_hand_kind == "dagger":
-		return float(profile_for_hand(key).seconds)
+		return float(profile_for_hand(key).get("diagonal_seconds", 0.42))
 	if _staff_shown():
 		return float(STAFF_DATA[staff_index].seconds)
-	return float(SWORD_DATA[sword_index].seconds)
+	return float(DIAGONAL_SECONDS[clampi(sword_index, 0, DIAGONAL_SECONDS.size() - 1)])
 
 ## The authored damage of one hand's piece, before trinkets, the flat bonus and
 ## the variant's own rule. A staff carries its own row: it shares the greatsword's
@@ -3912,9 +3922,9 @@ func _melee_window(hand: String = "") -> Vector2:
 	# whole gesture, including contact, with the committed staff clock.
 	if _staff_shown():
 		cut_seconds = 0.10 * duration
-	elif cut_seconds >= duration:
+	elif cut_seconds > duration * 0.42:
 		# Even a quick/ranked blade needs a real chamber and recovery.
-		cut_seconds *= duration/float(SWORD_DATA[sword_index].seconds)
+		cut_seconds = duration * 0.42
 	var windup := (duration-cut_seconds)*0.55
 	return Vector2(windup,windup+cut_seconds)
 
@@ -7944,8 +7954,8 @@ func _pose_bow_skill() -> void:
 	_update_hand_contacts()
 
 # Short ash, curved horn and heartwood have different wrist actions.
-const DRAW_CANT: Array[float] = [0.21, -0.16, 0.085]
-const LOOSE_RISE: Array[float] = [0.055, 0.075, 0.105]
+const DRAW_CANT: Array[float] = [0.21, -0.16, 0.085, 0.0, 0.0, 0.18]
+const LOOSE_RISE: Array[float] = [0.055, 0.075, 0.105, 0.0, 0.0, 0.065]
 
 ## A braced bow stays forward of the chest with some bend in the elbow.
 ## At full tension the string still meets the imported cheek landmark.

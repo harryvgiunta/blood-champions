@@ -46,27 +46,28 @@ class Field:
 		var gate := _post(layout, "Gate1")
 		# Worn paths lead somewhere. In particular don't paint a fake path
 		# down a terrace riser or direct the player into the central spire.
+		var s: float = layout.XZ_SCALE
 		var routes := []
 		match layout.id:
 			"open_bowl":
-				routes = [[entry, Vector2(-2, 13), reward, Vector2(2, -12), gate]]
+				routes = [[entry, Vector2(-2, 13) * s, reward, Vector2(2, -12) * s, gate]]
 			"ring":
 				for side in [-1, 1]:
-					routes.append([entry, Vector2(side * 13, 19), Vector2(side * 21, 6),
-						Vector2(side * 21, -9), Vector2(side * 13, -19), gate])
+					routes.append([entry, Vector2(side * 13, 19) * s, Vector2(side * 21, 6) * s,
+						Vector2(side * 21, -9) * s, Vector2(side * 13, -19) * s, gate])
 			"twin_islands":
-				routes = [[entry, Vector2(-20, 0), reward, gate],
-					[entry, Vector2(-13, 17), Vector2(13, 17), Vector2(20, 12), reward],
-					[Vector2(-20, 0), Vector2(-20, -13), Vector2(-12, -17), gate]]
+				routes = [[entry, Vector2(-20, 0) * s, reward, gate],
+					[entry, Vector2(-13, 17) * s, Vector2(13, 17) * s, Vector2(20, 12) * s, reward],
+					[Vector2(-20, 0) * s, Vector2(-20, -13) * s, Vector2(-12, -17) * s, gate]]
 			"terraces":
 				for side in [-1, 1]:
-					routes.append([entry, Vector2(0, 20), Vector2(side * 12, 14),
-						Vector2(side * 19, 7), Vector2(side * 19, 0), reward])
-					routes.append([Vector2(side * 19, 0), Vector2(side * 18, -7),
-						Vector2(side * 11, -16), Vector2(0, -20), gate])
+					routes.append([entry, Vector2(0, 20) * s, Vector2(side * 12, 14) * s,
+						Vector2(side * 19, 7) * s, Vector2(side * 19, 0) * s, reward])
+					routes.append([Vector2(side * 19, 0) * s, Vector2(side * 18, -7) * s,
+						Vector2(side * 11, -16) * s, Vector2(0, -20) * s, gate])
 			"crossroads":
-				routes = [[entry, Vector2(1, 11), reward, Vector2(-1, -11), gate],
-					[Vector2(-29, 0), reward, Vector2(14, 1), Vector2(29, -1)]]
+				routes = [[entry, Vector2(1, 11) * s, reward, Vector2(-1, -11) * s, gate],
+					[Vector2(-29, 0) * s, reward, Vector2(14, 1) * s, Vector2(29, -1) * s]]
 		routes.append([_post(layout, "Gate0"), gate, _post(layout, "Gate2")])
 		for route: Array in routes:
 			for i in range(1, route.size()):
@@ -75,11 +76,11 @@ class Field:
 				var steps := ceili(a.distance_to(b))
 				for j in steps:
 					var p := a.lerp(b, float(j) / steps)
-					_daub(p, 2.3 + 0.42 * sin(p.dot(Vector2(0.41, 0.33))), 0.90)
+					_daub(p, 2.8 + 0.48 * sin(p.dot(Vector2(0.41, 0.33))), 0.90)
 				if pace.is_valid(): await pace.call()
-		_daub(reward, 7.2, 1.0)
-		_daub(entry, 4.0, 0.97)
-		for slot in 3: _daub(_post(layout, "Gate%d" % slot), 3.7, 1.0)
+		_daub(reward, 9.0, 1.0)
+		_daub(entry, 5.2, 0.97)
+		for slot in 3: _daub(_post(layout, "Gate%d" % slot), 4.8, 1.0)
 		paths.generate_mipmaps()
 		paint = ImageTexture.create_from_image(paths)
 
@@ -136,16 +137,16 @@ static func build(layout, faces: PackedVector3Array, ground: ShaderMaterial, see
 	rng.seed = seed_value ^ layout.id.hash()
 	await _grove(layout, stand, style, shade, rng, pace)
 	if layout.id == "open_bowl":
-		await Oak.plant(stand, seed_value, pace)
+		await Oak.plant(stand, seed_value, pace, layout.XZ_SCALE)
 	var mask := shade.bind(ground, centre)
 	var light_region: Vector3 = ground.get_shader_parameter("ground_light_region")
 	var height_range := Vector2(centre.y - 8.0, centre.y + 8.0)
-	style.grass.merge({"count": roundi(field.area * 1.58), "clump_variants": 1,
-		"scale": Vector2(0.58, 1.13), "density_falloff": Vector2.ONE}, true)
-	style.ground_cover.ferns.merge({"count": roundi(field.area * 0.083), "scale": Vector2(0.57, 1.16)}, true)
-	style.ground_cover.flowers["count"] = roundi(field.area * (0.082 if layout.id == "open_bowl" else 0.041))
+	style.grass.merge({"count": mini(11500, roundi(field.area * 0.96)), "clump_variants": 1,
+		"scale": Vector2(0.72, 1.35), "density_falloff": Vector2.ONE}, true)
+	style.ground_cover.ferns.merge({"count": mini(900, roundi(field.area * 0.065)), "scale": Vector2(0.68, 1.32)}, true)
+	style.ground_cover.flowers["count"] = mini(800, roundi(field.area * (0.064 if layout.id == "open_bowl" else 0.032)))
 	for cfg: Dictionary in [style.grass, style.ground_cover.ferns, style.ground_cover.flowers]:
-		cfg.merge({"range": 72.0, "height_range": height_range, "max_slope": 90.0, "chunk_size": 20.0}, true)
+		cfg.merge({"range": 135.0, "height_range": height_range, "max_slope": 90.0, "chunk_size": 28.0}, true)
 	var exclude := field.trodden.bind(offset, rng.randf_range(0.0, TAU))
 	await GrassField.build_paced(stand, style, Callable(), exclude, seed_value ^ 977, field.sample.bind(centre), pace)
 	for child in stand.get_children():
@@ -181,14 +182,13 @@ static func _grove(layout, stand: Node3D, style: WorldStyle, shade: Shade,
 		var out := Vector3(ledge.x - foot.x, 0, ledge.z - foot.z).normalized()
 		var along := out.cross(Vector3.UP)
 		shade.column(foot, ledge.y - foot.y, 2.2)
-		# Two staggered depths, rooted *inside* the physical bank. Leave
-		# openings between groups for the painted ridge and the sky.
-		for layer in 2:
-			var at := foot + out * (0.65 + 1.25 * layer) + along * rng.randf_range(-1.55, 1.55)
-			at.y += rng.randf_range(3.7, 5.3) + layer * 1.2
-			_plant(layout.id, at, rng.randf_range(0.82, 1.53), trunks, leaves, shade, rng)
-		for j in 4:
-			var at := foot - out * rng.randf_range(0.36, 1.37) + along * rng.randf_range(-2.5, 2.5)
+		# Three staggered depths, rooted *inside* the physical bank to fill the wider rim.
+		for layer in 3:
+			var at := foot + out * (0.65 + 1.35 * layer) + along * rng.randf_range(-2.6, 2.6)
+			at.y += rng.randf_range(1.6, 2.9) + float(layer) * 0.9
+			_plant(layout.id, at, rng.randf_range(0.92, 1.68), trunks, leaves, shade, rng)
+		for j in 5:
+			var at := foot - out * rng.randf_range(0.36, 1.65) + along * rng.randf_range(-3.6, 3.6)
 			_scrub(layout, at, bushes, rng)
 		if i % 3 == 0: fall.append(foot - out * 3.5 + Vector3.UP * 7.0)
 	# Root live trunks in the boulder pockets. Their footprints are inside
@@ -199,7 +199,7 @@ static func _grove(layout, stand: Node3D, style: WorldStyle, shade: Shade,
 	stand.add_child(solid)
 	for rock: MeshInstance3D in layout.model.find_children("Cover*", "MeshInstance3D", true, false):
 		var box: AABB = (stand.global_transform.affine_inverse() * rock.global_transform) * rock.get_aabb()
-		if maxf(box.size.x, box.size.z) > 8.0: continue
+		if maxf(box.size.x, box.size.z) > 8.0 * layout.XZ_SCALE: continue
 		var at := box.get_center()
 		shade.column(at, box.size.y, box.size.x * 0.5)
 		# The split crown supports the flare; the lower stone stays exposed.

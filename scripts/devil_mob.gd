@@ -13,6 +13,7 @@ signal fire_stage(event: Dictionary)
 
 const Visual = preload("res://scripts/devil_mob_visual.gd")
 const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
+const MobArchetypes = preload("res://scripts/roguelite/elites/mob_archetypes.gd")
 const Hitbox = preload("res://scripts/hitbox.gd")
 const DamageNumbers = preload("res://scripts/damage_numbers.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
@@ -1861,6 +1862,7 @@ func take_damage(amount: float, source_id: int, headshot: bool = false) -> void:
 	mob_wake()
 	last_hitter = source_id
 	var applied := amount * Hitbox.damage_multiplier(headshot)
+	applied = MobArchetypes.filter_damage(self, applied)
 	# A raised guard turns most of the blow: you have to catch the cultist with
 	# its blade down (its strike, or the moment its guard breaks on a stagger).
 	var turned := false

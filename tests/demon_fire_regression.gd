@@ -377,7 +377,7 @@ func _check_ray() -> void:
 	# The other casting role is the bow watcher (also its faction's boss). It
 	# gets only a rite that can reach its bow ring, and books it to family 91.
 	var front := _target(Vector3(0, 0, -8.5))
-	var spec: Dictionary = Director.BOSSES["watchers"][0].duplicate()
+	var spec: Dictionary = {"kind": "archer", "species": "hollow_warden", "cost": Director.BOSS_COST, "boss": true}
 	spec["spell"] = "fire_ray"
 	var mob = director._build_watcher(spec, START, 1.0, 1.0, 1.0, true)
 	check(spec.kind == "archer" and mob.elite and mob.fire_spells() == ["fire_ray"],

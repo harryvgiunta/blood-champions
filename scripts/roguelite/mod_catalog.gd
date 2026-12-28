@@ -139,12 +139,14 @@ const CHEST_KEYS := {
 		"damage_per_gold", "damage_per_kill", "damage_per_island",
 		"damage_per_stack", "damage_per_mark", "damage_on_kill", "aura_damage",
 		"splash_frac", "explode_on_kill", "shock_on_hurt",
+		"minion_damage_mult",
 		"fire_burst_fraction", "ice_burst_damage", "nature_burst_damage"],
 	CHEST_HEALTH: ["max_hp_mult", "max_hp_flat", "max_hp_flat_on_hit",
 		"heal_on_kill", "heal_on_clear", "heal_on_hit", "melee_lifesteal",
 		"flat_heal_on_kill", "flat_heal_on_hit",
 		"regen_hp_per_s", "regen_window", "damage_taken_mult",
 		"mark_damage_taken_mult", "dodge_chance", "passive_block_chance",
+		"minion_life_mult", "minion_duration_mult",
 		"guard_cost_mult"],
 	# Capacity, refunds and savings, not movement distance or spell power.
 	CHEST_STAMINA: ["max_stamina_mult", "stamina_on_kill",
@@ -2474,6 +2476,8 @@ static func stall_price(tier: String, level: int) -> int:
 
 ## Even a half-price delivery with the full 40% discount costs 30% of list.
 static func sell_price(tier: String, level: int) -> int:
+	if tier == "unique":
+		return int(stall_price(RARITY_LEGENDARY, level) * 1.4 / 4.0)
 	if tier not in STANDARD_TIERS: return 0
 	return int(stall_price(tier, level) / 4)
 

@@ -10,9 +10,10 @@ const Caldera = preload("res://scripts/roguelite/elites/caldera_rites.gd")
 const Mirror = preload("res://scripts/roguelite/elites/mirror_rites.gd")
 const Sfx = preload("res://scripts/audio/sfx.gd")
 const MAX_ACTIVE := 2
+const MAX_ACTIVE_SPELLTWISTER := 4
 const POLL := 0.16
-const VOICES := {"watchers": "ray", "demons": "cinder_loose", "clones": "swing_1h"}
-const SCHOOLS := {"watchers": Astral, "demons": Caldera, "clones": Mirror}
+const VOICES := {"watchers": "ray", "demons": "cinder_loose", "caldera": "cinder_loose", "clones": "swing_1h"}
+const SCHOOLS := {"watchers": Astral, "demons": Caldera, "caldera": Caldera, "clones": Mirror}
 var director
 var _members: Dictionary = {} # combatant -> learned book and readiness
 var _live: Dictionary[int, Rite] = {}
@@ -30,19 +31,29 @@ static func school_for(id: String):
 		if school.BOOK.has(id): return school
 	return null
 
-func register(mob: Node3D, faction: String, boss: bool, level: int, seed_value: int) -> void:
+func _has_spelltwister() -> bool:
+	for member: Dictionary in _members.values():
+		if bool(member.get("spelltwister", false)):
+			return true
+	return false
+
+func register(mob: Node3D, faction: String, boss: bool, level: int, seed_value: int, spelltwister := false) -> void:
 	if director.is_client() or _members.has(mob): return
-	var school = SCHOOLS.get(faction)
+	var school = SCHOOLS.get(faction, Astral if spelltwister else null)
 	if school == null: return
+	var resolved_faction := faction if SCHOOLS.has(faction) else "watchers"
 	var ids: Array = school.BOOK.keys()
 	var variation := posmod(seed_value ^ String(mob.name).hash() ^ (level * 2039), 2147483629)
 	var list: Array[String] = []
 	var stride := 1 + variation % (ids.size() - 1) # five rites, so every nonzero stride is coprime
-	for i in (ids.size() if boss else mini(3, ids.size())):
+	var full_book := boss or spelltwister
+	for i in (ids.size() if full_book else mini(3, ids.size())):
 		list.append(ids[posmod(variation + stride * i, ids.size())])
-	_members[mob] = {"ids": list, "turn": 0, "ready": _clock + 1.6 + (variation % 12) * 0.12,
-		"power": (1.12 if boss else 1.0) * (1.0 + minf(0.55, (level - 1) * 0.015)),
-		"faction": faction, "boss": boss}
+	var first_delay := 0.8 + (variation % 6) * 0.10 if spelltwister else 1.6 + (variation % 12) * 0.12
+	var base_power := 1.15 if spelltwister else (1.12 if boss else 1.0)
+	_members[mob] = {"ids": list, "turn": 0, "ready": _clock + first_delay,
+		"power": base_power * (1.0 + minf(0.55, (level - 1) * 0.015)),
+		"faction": resolved_faction, "boss": boss, "spelltwister": spelltwister}
 
 func clear() -> void:
 	for cast: Rite in _live.values():
@@ -96,7 +107,8 @@ func step(delta: float) -> void:
 		if now >= cast.duration:
 			_finish_art(cast)
 			_retire(cast, not cast.mirror)
-	if director.is_client() or _clock < _next_cast or _live.size() >= MAX_ACTIVE: return
+	var cap := MAX_ACTIVE_SPELLTWISTER if _has_spelltwister() else MAX_ACTIVE
+	if director.is_client() or _clock < _next_cast or _live.size() >= cap: return
 	_poll -= delta
 	if _poll > 0.0: return
 	_poll = POLL
@@ -105,7 +117,8 @@ func step(delta: float) -> void:
 		if not _alive(mob):
 			_members.erase(mob)
 			continue
-		if _clock < float(member.ready) or not _can_open(mob): continue
+		var is_twister := bool(member.get("spelltwister", false))
+		if _clock < float(member.ready) or not _can_open(mob, is_twister): continue
 		var nearest = director._nearest_body(mob.global_position)
 		if not _alive(nearest) or not MobSenses.can_target(nearest): continue
 		var ids: Array = member.ids
@@ -119,8 +132,9 @@ func step(delta: float) -> void:
 			if not _clear_view(mob, nearest): break
 			var cast := _open(mob, nearest, id, member.power)
 			member.turn = (n + 1) % ids.size()
-			member.ready = _clock + cast.authored_windup + cast.duration + (4.0 if member.boss else 6.0)
-			_next_cast = _clock + maxf(1.5, cast.authored_windup + 0.6)
+			var rest := 2.2 if is_twister else (4.0 if bool(member.boss) else 6.0)
+			member.ready = _clock + cast.authored_windup + cast.duration + rest
+			_next_cast = _clock + (0.65 if is_twister else maxf(1.5, cast.authored_windup + 0.6))
 			return
 
 func _alive(node) -> bool:
@@ -131,8 +145,13 @@ func _staggered(mob) -> bool:
 	var combat = mob.get("combat")
 	return mob.get("state") in ["STAGGER", "HIT", "DEAD"] or (is_instance_valid(combat) and combat.stagger_time > 0.0)
 
-func _can_open(mob) -> bool:
-	if _staggered(mob) or mob.get("state") not in ["IDLE", "CIRCLE", "RETURN"]: return false
+func _can_open(mob, is_twister := false) -> bool:
+	if _staggered(mob): return false
+	var st := str(mob.get("state"))
+	if is_twister:
+		if st not in ["IDLE", "CIRCLE", "RETURN", "ORBIT", "HUNT", "FLIGHT", ""]: return false
+	elif st not in ["IDLE", "CIRCLE", "RETURN"]:
+		return false
 	if mob.has_method("casting") and mob.casting(): return false
 	var runner = mob.get("ability")
 	if is_instance_valid(runner) and runner.active: return false

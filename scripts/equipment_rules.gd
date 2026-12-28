@@ -30,9 +30,10 @@ static func two_handed(item: Dictionary) -> bool:
 ## in every slot. The arming pass may replace one of these exactly as if the slot
 ## were empty, which is what lets a band that starts in rags put on real gear.
 const BARE_GARMENT_PREFIX := "armor_naked_"
+const STARTER_ARMOR_PREFIX := "armor_starter_"
 
 static func bare_garment(item_id: String) -> bool:
-	return item_id.begins_with(BARE_GARMENT_PREFIX)
+	return item_id.begins_with(BARE_GARMENT_PREFIX) or item_id.begins_with(STARTER_ARMOR_PREFIX)
 
 ## Whether the item's category may occupy the slot at all.
 static func allowed(item: Dictionary, slot: String) -> bool:

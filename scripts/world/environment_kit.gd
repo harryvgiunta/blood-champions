@@ -10,10 +10,10 @@ const OUTDOORS := {
 		"ambient": 0.55, "haze": Color("94d8eb"), "depth": Vector2(13, 121)},
 	"wilderness": {"sky": preload("res://assets/world/skies/briarwood.png"), "toward": Vector3(0.354197, 0.325568, -0.876670),
 		"key": Color("fff1cc"), "energy": 0.90, "fill": Color("b3c6d1"),
-		"ambient": 0.84, "haze": Color("7b9695"), "depth": Vector2(18, 146)},
+		"ambient": 0.84, "haze": Color("7b9695"), "depth": Vector2(26, 235)},
 	"arena": {"sky": preload("res://assets/world/skies/blood_pit.png"), "toward": Vector3(-0.217286, 0.258819, -0.941169),
 		"key": Color("ffce9e"), "energy": 1.04, "fill": Color("c5b6c9"),
-		"ambient": 0.78, "haze": Color("927584"), "depth": Vector2(18, 116)},
+		"ambient": 0.78, "haze": Color("927584"), "depth": Vector2(26, 200)},
 }
 
 ## A private staging viewport applies its selected biome instead of the town.

@@ -6,7 +6,7 @@ render_mode diffuse_burley, specular_schlick_ggx;
 uniform vec4 shell : source_color = vec4(0.79, 0.72, 0.57, 1.0);
 uniform vec4 edge : source_color = vec4(0.99, 0.92, 0.75, 1.0);
 uniform vec4 hollow : source_color = vec4(0.24, 0.19, 0.16, 1.0);
-uniform vec4 amber : source_color = vec4(1.0, 0.58, 0.15, 1.0);
+uniform vec4 amber : source_color = vec4(0.76, 0.62, 1.0, 1.0);
 uniform float tip_y = 2.12;
 uniform float phase : hint_range(0.0, 1.0) = 0.0;
 uniform int beat = 0; // flight, gather, release, contact, burst

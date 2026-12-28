@@ -269,20 +269,11 @@ func from_dict(data: Dictionary, allow_identities: bool = true) -> void:
 				_guest_identities[id] = entry.identity_hash
 	_next_id = maxi(_next_id, int(data.get("next_id", 1)))
 
-## Only the Ember Staff ever granted this lesson. An explicit new choice
-## (including a deliberate return to Throw) always outranks the old lesson.
-static func _saved_skill(source: Dictionary) -> String:
-	if not source.has("skill_id"):
-		var picks: Variant = source.get(KEY_STARTER_PICKS)
-		if picks is Dictionary and picks.get("staff_fire") == "ember_edge":
-			return "ember_edge"
-	var id: Variant = source.get("skill_id")
-	return id if id is String and Skills.valid(id) else "throw"
-
+## Active skills are unlocked per run at floor Arcane Lecterns, never restored
+## from legacy campaign saves into town.
 func _restore(id: int, source: Dictionary) -> void:
 	var max_hp := maxf(1.0, float(source.get("max_health", Contracts.BASE_MAX_HEALTH)))
 	var state := clampi(int(source.get("state", Contracts.HealthState.ALIVE)), Contracts.HealthState.ALIVE, Contracts.HealthState.DEAD)
-	var skill_f: Variant = source.get("skill_f_id")
 	_players[id] = {
 		"player_id":id, "name":str(source.get("name", "Player")),
 		"health":clampf(float(source.get("health", max_hp)), 0.0, max_hp) if state == Contracts.HealthState.ALIVE else 0.0,
@@ -291,7 +282,7 @@ func _restore(id: int, source: Dictionary) -> void:
 		"equipped":_equipment(source.get("equipped")),
 		"gear_area":"town", "practice_weapon":"", "practice_offhand":"",
 		"starter_picks":sanitise_starter_picks(source.get(KEY_STARTER_PICKS)),
-		"skill_id":_saved_skill(source),
-		"skill_f_id":skill_f if skill_f is String and Skills.valid(skill_f) else Skills.DEFAULT_F,
+		"skill_id":"",
+		"skill_f_id":"",
 	}
 	_next_id = maxi(_next_id, id + 1)

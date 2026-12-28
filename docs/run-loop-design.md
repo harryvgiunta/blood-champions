@@ -1,10 +1,13 @@
 # The gate draft
 
 **A Crab Champions-shaped run loop for Blood Champions.** Design record.
-Researched 2026-11-09. The **shop-cadence slice** (market at 6, full shop at 9)
-and the **first gate/chest slice** (open/elite/swarm trials, four contract pools,
-three offers, 2X chest) are implemented. The wider six-pool/chest-tier system,
-the remaining trials and the meta layer are still proposals.
+Researched 2026-11-09. The **first gate/chest slice** (open/elite/swarm trials,
+four contract pools, three offers, 2X chest) is implemented. The **market** is
+now an uncounted floor reached from the small shop portal after any settled
+match; it re-stands the identical next-level portals rolled before shopping
+(the older fixed market-at-6/full-shop-at-9 cadence described below is
+superseded). The wider six-pool/chest-tier system, the remaining trials and the
+meta layer are still proposals.
 
 The live loop is [run.md](run.md); the upgrade pool is
 [upgrade-pool.md](upgrade-pool.md). This document is the argument for changing
@@ -240,12 +243,12 @@ Crab Champions' body. We want its **decision architecture**, not its skin.
 | Beat | Current behavior | Code |
 | --- | --- | --- |
 | Town | Hearthstead is the lobby. The Weapon Rack binds a ranged and a melee piece; the Start Run Portal begins level 1. | `world_scene.gd`, `town_forge_panel.gd` |
-| 10-level block | Levels 1–5 are waves, level 6 is the market, levels 7–8 are waves, level 9 is the full shop, level 10 is the boss. | `run_director.gd:_begin_level`, `_kind_for_level` |
+| 10-level block | Levels 1–9 are fights and level 10 is the boss; every counted level is a combat or boss stage. | `run_director.gd:_begin_level`, `_kind_for_level` |
 | Clear | Gold and personal reward chests, sometimes extra caches. The first clear of each biome adds a common Damage chest per player. | `_clear_level` |
 | Chest | A contract chest offers **three rows from its promised surface and tier**, one pick for the soul it stands for; a boss hoard and the mini caches keep the auto-roll. Each opener gets armour and gold; the first main box opened revives downed bodies and the gates unseal when every player has opened theirs. A 2X contract is the same promise twice, and a chest is stood one a soul, so two players under a swarm gate get four boxes. The chest is the run's only growth surface: every body draws its own three cards and takes one, and the AI takes a random card off the host. | `_open_chest`, `_stand_chests`, `_chest_offers`, `RunPlayer.chest_draft` |
-| Gates | Three gates, one per faction; each carries a **contract** (biome + trial + next chest's surface/tier). The gate taken sets the next level's trial and chest. | `GATES`, `_spawn_gates`, `_take_portal`, `advance_level`, `_gate_contracts` |
+| Gates | Three next-level gates after an ordinary combat, one after a boss or biome transition; each carries a **contract** (biome + trial + next chest's surface/tier). A small shop portal stands beside them. The gate taken sets the next level's trial and chest. | `_spawn_gates`, `_stand_gates`, `_stand_market_portal`, `_take_portal`, `advance_level`, `_gate_contracts` |
 | Boss / keys | Each boss leaves personal hoards and a single shared Key chest. Opening it banks three armory keys per player, kept through a wipe. | `_clear_level`, `_open_chest`, `Roguelite` |
-| Shop | Level 6 stands the smaller market; level 9 stands the full shop. Both have a stall and a personal reward chest, with no mid-run weapon replacements. Level 6 leads back to combat; level 9 leads to the boss. | `_spawn_shop_level`, `_stand_chests` |
+| Market | Not a counted level. The small shop portal on any settled board opens the market on fresh ground without advancing `level`. It keeps the identical next-level portals rolled before shopping, plus the stall, gear stall, training and 1–4 health fountains; no reward chest. | `_enter_market`, `_begin_market`, `_stand_market`, `_stand_gates`, `_board_contracts` |
 
 ### 2.2 What is already Crab-shaped
 

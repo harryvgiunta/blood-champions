@@ -86,7 +86,15 @@ func check_classes() -> void:
 	check(is_equal_approx(ItemPassives.variant_rate("blunt", "diagonal_right"), 1.0),
 		"the club's sweep is not")
 	check(is_equal_approx(ItemPassives.variant_rate("sword", "overhead"), 1.0),
-		"a forged blade's overhand is untouched")
+		"a forged blade's overhand uses the unified base rate")
+	check(is_equal_approx(ItemPassives.variant_rate("sword", "diagonal_right"), 1.15),
+		"a 1H sword gets its native +15% slash speed implicit")
+	check(is_equal_approx(ItemPassives.axe_throw_chance("axe"), 0.10),
+		"axes carry a native 10% chance on hit to throw at a nearby opponent")
+	var axe_rows: Array = ItemPassives.effect_rows("axe")
+	var axe_row_text := " ".join(axe_rows.map(func(r: Dictionary): return "%s:%s" % [r.label, r.value]))
+	check("10%" in axe_row_text and "Throw" in axe_row_text,
+		"axe passive rows surface both the 10% throw proc and Throw skill grant (%s)" % axe_row_text)
 	check(is_equal_approx(ItemPassives.variant_damage_scale("blunt", "overhead"), 1.0),
 		"the class adds no damage on its own")
 	# The greatsword's chain and the paired swords.
@@ -117,27 +125,35 @@ func check_club_clocks(holder: Node3D) -> void:
 		"the catalog still authors the club at 0.9 s")
 	check(rig.begin_melee("right", "overhead"), "the club starts its overhand")
 	var overhand: float = float(rig.melee_seconds("right"))
-	check(is_equal_approx(overhand, 0.9),
-		"the club's overhand is its authored clip (%.3f s)" % overhand)
+	check(is_equal_approx(overhand, 0.55),
+		"the club's overhand shares its unified attack speed (%.3f s)" % overhand)
 	rig.abort_melee("right")
 	check(rig.begin_melee("right", "diagonal_right"), "the club starts its sweep")
 	var sweep: float = float(rig.melee_seconds("right"))
 	check(is_equal_approx(sweep, 0.55),
-		"the club's sweep keeps DIAGONAL_SECONDS (%.3f s)" % sweep)
+		"the club's sweep matches its unified attack speed (%.3f s)" % sweep)
 	rig.abort_melee("right")
 	check(is_equal_approx(rig.swing_damage("right"), 6.0),
 		"a plain club overhand deals its authored six (%.2f)" % rig.swing_damage("right"))
 
 
 
-	# A forged blade inherits neither.
+	# A forged blade uses the unified base speed + its native diagonal slash speed implicit.
 	rig.set_sword(0)
 	check(rig.swing_weapon_class("right") == "sword", "a shortsword reads as a sword")
 	check(rig.begin_melee("right", "overhead"), "the shortsword starts its overhand")
-	check(is_equal_approx(float(rig.melee_seconds("right")), 1.0),
-		"a sword's overhand is its own authored clip")
+	check(is_equal_approx(float(rig.melee_seconds("right")), 0.60),
+		"a sword's overhand uses its unified base speed")
 	check(is_equal_approx(rig.swing_damage("right"), 30.0),
 		"and deals its own damage (%.2f)" % rig.swing_damage("right"))
+	rig.abort_melee("right")
+	check(rig.begin_melee("right", "stab"), "the shortsword starts its stab")
+	check(is_equal_approx(float(rig.melee_seconds("right")), 0.60),
+		"a sword's stab uses the exact same base speed as overhead")
+	rig.abort_melee("right")
+	check(rig.begin_melee("right", "diagonal_right"), "the shortsword starts its diagonal slash")
+	check(is_equal_approx(float(rig.melee_seconds("right")), 0.60 / 1.15),
+		"and its diagonal slash is 15% faster via the sword implicit")
 	rig.abort_melee("right")
 
 	# A staff is its own class.
@@ -158,6 +174,8 @@ func check_new_blows(holder: Node3D) -> void:
 	# The wheel-down of a shiv is the authored downward strike, for double.
 	rig.set_weapon("dagger")
 	check(rig.begin_melee("right", "overhead"), "the shiv starts its downward blow")
+	check(is_equal_approx(float(rig.melee_seconds("right")), 0.525),
+		"dagger overhead shares the unified 0.525 s base speed")
 	check(is_equal_approx(rig.swing_damage("right"), 28.0),
 		"the downward blow drives 14 damage down for double (%.2f)"
 			% rig.swing_damage("right"))
@@ -166,8 +184,8 @@ func check_new_blows(holder: Node3D) -> void:
 		"and it is not the forward lunge's clip")
 	rig.abort_melee("right")
 	check(rig.begin_melee("right", "stab"), "the shiv's forward lunge still starts")
-	check(is_equal_approx(float(rig.melee_seconds("right")), 0.5 / 3.0),
-		"Prison shank keeps the iron dagger's forward stab at one sixth of a second")
+	check(is_equal_approx(float(rig.melee_seconds("right")), 0.525 / 3.0),
+		"Prison shank makes the iron dagger's forward stab 3x faster than its unified base speed")
 	check(is_equal_approx(rig.swing_damage("right"), 14.0),
 		"the forward lunge is still the plain stab (%.2f)" % rig.swing_damage("right"))
 	rig.abort_melee("right")
@@ -200,7 +218,7 @@ func check_new_blows(holder: Node3D) -> void:
 	check(is_equal_approx(rig.dual_block_chance(), 0.25),
 		"the pair turns a quarter of what reaches it (%.2f)" % rig.dual_block_chance())
 	check(rig.begin_melee("right", "overhead"), "the pair starts an overhand")
-	check(absf(float(rig.melee_seconds("right")) - 1.0 / 1.2) < 0.0001,
+	check(absf(float(rig.melee_seconds("right")) - 0.60 / 1.2) < 0.0001,
 		"and swings it 20%% quicker (%.3f s)" % float(rig.melee_seconds("right")))
 	rig.abort_melee("right")
 	rig.apply_loadout(State.build_enemy_loadout("sword_short", "dagger_iron", {}))
@@ -218,9 +236,14 @@ func check_new_blows(holder: Node3D) -> void:
 	rig.apply_trinkets({})
 	check(is_equal_approx(rig.throw_speed(), 56.0), "the axe launches at full speed")
 	check(rig.begin_melee("right", "overhead"), "the axe starts its overhand")
-	check(absf(float(rig.melee_seconds("right")) - 1.0) < 0.0001,
-		"on its authored second (%.3f s)" % float(rig.melee_seconds("right")))
+	check(absf(float(rig.melee_seconds("right")) - 0.66) < 0.0001,
+		"axe overhand matches its unified 0.66 s attack speed (%.3f s)" % float(rig.melee_seconds("right")))
 	rig.abort_melee("right")
+	for axe_v: String in ["diagonal_right", "diagonal_left", "stab", "rising_return"]:
+		check(rig.begin_melee("right", axe_v), "axe starts %s" % axe_v)
+		check(is_equal_approx(float(rig.melee_seconds("right")), 0.66),
+			"axe %s matches unified 0.66 s speed (got %.3f)" % [axe_v, float(rig.melee_seconds("right"))])
+		rig.abort_melee("right")
 
 	# The axe's blade skills pay double as well, and only the axe's: the same cut
 	# is priced off the same row whichever hand holds it, but the hafted head
@@ -259,8 +282,8 @@ func check_loadout_hands(holder: Node3D) -> void:
 	check(rig.swing_weapon_class("right") == "blunt",
 		"the loadout dresses the club (%s)" % rig.swing_weapon_class("right"))
 	check(rig.begin_melee("right", "overhead"), "and that hand swings it")
-	check(is_equal_approx(float(rig.melee_seconds("right")), 0.9),
-		"the club swings its own clip (%.3f s)" % float(rig.melee_seconds("right")))
+	check(is_equal_approx(float(rig.melee_seconds("right")), 0.55),
+		"the club swings on its unified speed (%.3f s)" % float(rig.melee_seconds("right")))
 	check(is_equal_approx(rig.swing_damage("right"), 6.0),
 		"dealing the plain six (%.2f)" % rig.swing_damage("right"))
 	rig.abort_melee("right")

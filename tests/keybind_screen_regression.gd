@@ -64,8 +64,8 @@ func _check_board() -> void:
 	var movement := page.get_node("Movement") as Label
 	var foot := page.get_node("Footnote") as Label
 	var hint := movement.text.to_lower()
-	check(not labels.has("COVER") and foot.text.contains("F / G: Armory skills"),
-		"the controls sheet drops cover and keeps both Armory skills")
+	check(not labels.has("COVER") and foot.text.contains("Lectern skills"),
+		"the controls sheet drops cover and names Lectern skills")
 	check(movement.is_visible_in_tree() and hint.contains("hold q to strafe left")
 		and hint.contains("hold e to strafe right"), "the sheet teaches both held directions")
 	check(hint.contains("hold q or e and press shift + space to dive"),

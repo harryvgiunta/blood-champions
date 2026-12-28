@@ -92,11 +92,12 @@ static func build(item_id: String) -> Node3D:
 		root.add_child(jewel)
 		return root
 	var sheet := _sheet(source_path(item))
-	if sheet == null or not sheet.items.has(item_id):
+	var sheet_key := str(item.get("icon_id", item_id))
+	if sheet == null or not sheet.items.has(sheet_key):
 		push_error("Missing baked armory piece: " + item_id)
 		root.free()
 		return null
-	for part: Dictionary in sheet.items[item_id]:
+	for part: Dictionary in sheet.items[sheet_key]:
 		var view := MeshInstance3D.new()
 		view.name = part.name
 		view.mesh = part.mesh

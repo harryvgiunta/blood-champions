@@ -209,23 +209,25 @@ def salvage(make):
         m.tube('ash' if i%3 == 0 else 'oak', [(x,y,-.894),(x,y,-.917),(x-.005,y,-.961+.013*(i%4))],
                [.021,.016,.003], n=6, smooth=False)
 
+    # Makeshift Sword: hammered scrap-iron short blade lashed to a rough oak grip
+    # with a crude iron cross-pin bar and hemp cord bindings.
     m = make('sword_makeshift')
-    binding(m,-.077,.139,.030,'leather','cord',9)
-    m.tube('oak',[(0,0,.175),(0,0,.139),(0,0,-.104),(-.018,0,-.168)],
-           [.021,.032,.027,.031],9,False)
-    # Asymmetric chipped silhouette. The lighter facets are flake scars,
-    # not a second plate floating above a rectangular blade.
-    fluted(m, [(.093,-.007,.032,.021),(.16,.012,.068,.020),(.211,.016,.075,.018),
-               (.265,.013,.079,.017),(.283,.010,.074,.018),(.291,.013,.079,.017),
-               (.365,.019,.077,.019),(.437,.020,.081,.017),(.466,.026,.069,.014),
-               (.507,.055,.034,.008),(.5128,.066,.019,.005)],
-           [(-1,.22),(-.77,.85),(-.47,1.),(.41,.91),(.77,.68),(1,.055)],
-           [('flint',.72),'flint',('flint',.61),'flint',('linen',.51)])
-    m.wrap('cord',-.061,-.116,.034,5,.004)
-    for sign in (-1,1):
-        for z in (-.106,-.118,-.13):
-            m.tube('cord', [(-.04,0,z+.044),(-.027,.024*sign,z+.028),(.038,.024*sign,z-.031),
-                            (.065,0,z-.048)],.0038,6)
+    binding(m, -.058, .126, .025, 'leather', 'cord', 8)
+    m.tube('oak', [(0, 0, .162), (0, 0, .126), (0, 0, -.068)], [.021, .028, .026], 9, False)
+    m.band('iron', .126, .154, .029)
+    # Crude hammered iron cross-pin bar lashed across the shoulder.
+    m.tube('iron', [(x, 0, -.074 - .008 * (x / .105) ** 2) for x in (-.105, -.06, 0, .06, .105)],
+           [.009, .012, .017, .012, .009], 8, False)
+    m.wrap('cord', -.054, -.092, .027, 5, .0036)
+    # Rough pitted scrap-iron blade with notched bevels and dull edge.
+    fluted(m, [(.080, 0, .034, .0085), (.165, .002, .037, .008), (.270, -.001, .033, .0075),
+               (.340, .003, .030, .007), (.365, -.001, .027, .0068), (.455, .002, .031, .0065),
+               (.585, .001, .026, .0055), (.685, 0, .017, .004), (.765, 0, .0006, .0005)],
+           RIDGE, [('edge', .72), 'iron', ('iron', .68), ('edge', .78)])
+    for sign in (-1, 1):
+        for z in (-.078, -.088):
+            m.tube('cord', [(-.036, 0, z + .026), (-.018, .019 * sign, z + .012),
+                            (.018, .019 * sign, z - .012), (.036, 0, z - .026)], .0032, 6)
 
 
 def axe(m, kind):

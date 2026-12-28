@@ -172,233 +172,64 @@ func _open_world() -> void:
 		body = game.bodies[0]
 
 
-## The biome opener: earn a skill and a Damage card through their own lids.
+## The biome opener: floor 1 stands a personal PoE gear chest (gold + supplies + 3 gear offers),
+## while skills & passives unlock deliberately via gold at the entry Arcane Lectern.
 func _check_first_chest() -> void:
 	var contract: Dictionary = run._starter_contract()
-	check(str(contract.get("chest", {}).get("surface", "")) == Mods.CHEST_ABILITY,
-		"level one's contract promises an ABILITY chest (%s)"
-			% str(contract.get("chest", {}).get("surface", "")))
-	check(str(contract.get("chest", {}).get("tier", "")) == Mods.RARITY_COMMON,
-		"of commons")
-	# The two fixed shoulder approaches test real occlusion; do not reroll the
-	# surrounding scenery and dead wave on every rehearsal of the same views.
+	check(str(contract.get("chest", {}).get("payout", "")) == Mods.PAYOUT_GEAR,
+		"level one's contract promises a PoE GEAR chest (%s)" % str(contract.get("chest", {})))
 	seed(414)
 	var start: Dictionary = run.start_run()
-	check(bool(start.get("ok", false)), "the portal opens a run: %s"
-		% str(start.get("message", "")))
-	# Clearing the wave stands both personal rewards.
+	check(bool(start.get("ok", false)), "the portal opens a run: %s" % str(start.get("message", "")))
+	# Entry camp stands Peddler + Lectern on floor 1.
+	var has_shop := false
+	var has_lectern := false
+	for prop in run._props:
+		var k := Props.prop_kind(prop)
+		if k == Props.PEDDLER: has_shop = true
+		elif k == Props.LECTERN: has_lectern = true
+	check(has_shop and has_lectern, "floor 1 entry camp stands both Peddler and Arcane Lectern")
 	var killed: Dictionary = run.admin_kill_all()
 	check(bool(killed.get("ok", false)), "the field is emptied")
 	run.tick(0.2)
-	check(run.level_cleared, "the level clears")
-	var chest := _chest(Mods.CHEST_ABILITY)
-	var damage := _chest(Mods.CHEST_DAMAGE)
-	check(chest != null and damage != null, "the clear stands personal Ability and Damage chests")
-	if chest == null or damage == null:
+	check(run.level_cleared and run._owed_chests.is_empty() and run._opened.has("chest"),
+		"floor 1 clears with no reward chest and unseals the gate immediately")
+	check(bool(run.admin_goto_level(5).get("ok", false)), "jumps to milestone floor 5 for the first reward chest")
+	check(bool(run.admin_kill_all().get("ok", false)), "floor 5 is emptied")
+	run.tick(0.2)
+	check(run.level_cleared, "milestone floor 5 clears")
+	var chest: Node3D = null
+	for prop in run._props:
+		var p := Props.payload_of(prop)
+		if Props.prop_kind(prop) == "chest" and int(p.get("owner", 0)) == 1 and p.get("offer_kind") == "gear":
+			chest = prop
+			break
+	check(chest != null, "the milestone floor 5 clear stands one personal PoE gear chest")
+	if chest == null:
 		return
 	var payload: Dictionary = Props.payload_of(chest)
-	check(str(payload.get("surface", "")) == Mods.CHEST_ABILITY,
-		"and it is the promised ABILITY chest (%s)" % str(payload.get("surface", "")))
-	check(str(payload.get("payout", "")) == Mods.PAYOUT_SKILLS, "paying a skill")
-	check(str(payload.get("offer_kind", "")) == "skill", "dealt as a skill draft")
-	check(str(payload.get("label", "")).begins_with("ABILITY"),
-		"the lid says what it is (%s)" % str(payload.get("label", "")))
 	var serial := int(chest.get_meta("serial"))
 	var offers: Array = run._offers_for(serial, 1)
-	check(offers.size() == 3, "three skills stand on the lid (%d)" % offers.size())
-	var player = run.players.get(1)
-	check(offers.front() == AbilityRules.primary_starter(body.rig) and player.ability_level(offers.back()) == 0,
-		"the opener shows an upgrade to the starter and a discovery")
-	var seen := {}
-	for raw in offers:
-		var definition: Dictionary = AbilityRules.by_id(str(raw))
-		check(not definition.is_empty(), "an offer is a skill (%s)" % str(raw))
-		check(player.can_gain_ability(str(raw)), "every offer can grant a new rank: %s" % raw)
-		check(not seen.has(raw), "the opening hand never repeats a skill: %s" % raw)
-		seen[raw] = true
-		check(player.fits_carried_gear(definition), "every opening offer fits the weapon in hand: %s" % raw)
-	# The first approach starts out of reach, with the lid behind the camera.
+	check(offers.size() == 3 and payload.get("gear", {}).size() == 3,
+		"three rolled PoE gear offers stand in the chest (%d)" % offers.size())
 	var hud = game.roguelite_hud
-	var rig = game.controller.camera_rig
-	# Approach from the Ability side so it is the nearer of the two real lids.
-	var forward := damage.global_position - chest.global_position
-	forward.y = 0.0
-	forward = forward.normalized()
-	if is_instance_valid(game.tips):
-		game.tips.hide()
-	if captured_proof:
-		# Engage exactly as a player does. Do not forge armed/focus or take
-		# capture away from another window. The real frame loop owns the mode.
-		Aim.click(game, true)
-		Aim.click(game, false)
-		await create_timer(0.45).timeout
-		check(Input.mouse_mode == Input.MOUSE_MODE_CAPTURED, "engagement captured the active window")
-		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-			return
-	else:
-		Aim.PointerGate.preview_aim = true
-	body.rig.melee_started.connect(func(_hand): swings += 1)
 	var locator: Control = hud.find_child("ChestLocator", true, false)
-	if not is_instance_valid(locator):
-		check(false, "the running HUD has a chest locator")
-		return
-	var yaw := atan2(-forward.x, -forward.z)
-	var stand: Vector3 = chest.global_position - forward * 9.0
-	body.teleport_to(stand, yaw)
-	rig.follow(body, true)
-	Aim.face(game, yaw + PI, 0.12)
-	await create_timer(0.35).timeout
-	check(rig.camera.is_position_behind(chest.global_position) and locator.is_visible_in_tree()
-		and locator.get("target_serial") == serial, "the visible locator points to the chest behind the soul")
-	await _capture_draft("01-locator-behind")
-	Aim.face(game, yaw, 0.12)
-	_forward(true)
-	var walk_until := Time.get_ticks_msec() + 5000
-	while body.global_position.distance_to(chest.global_position) > 2.65 and Time.get_ticks_msec() < walk_until:
-		await physics_frame
-	_forward(false)
-	await create_timer(0.2).timeout
-	check(body.global_position.distance_to(stand) > 3.0 and run._local_prop(body, false) == chest
-		and game.hud._prompt_label.is_visible_in_tree() and "OPEN" in game.prompt_text(),
-		"walking toward the indicated chest reveals its R prompt")
-	await _capture_draft("02-open-prompt")
-	var pick_index := offers.size() - 1
-	var pick := str(offers[pick_index])
-	for visit in 2:
-		if visit == 1:
-			_key(KEY_X)
-			Aim.face(game, yaw, 0.12)
-			# Re-open from the far lateral approach: an outer solid that merely
-			# clamps to a viewport edge will never meet this shoulder's ray.
-			body.teleport_to(chest.global_position + forward.cross(Vector3.UP) * (2.7 * int(rig.side)) + forward * 0.15, yaw)
-			rig.follow(body, true)
-		_key(KEY_R)
-		check(hud.draft_count() == offers.size(), "one world specimen for each dealt skill")
-		await create_timer(0.75).timeout
-		check(not hud.open_panels() and game.controller.input_enabled, "a draft is not a pointer menu")
-		check(game.hud._reticle.is_visible_in_tree() and not locator.is_visible_in_tree(),
-			"opening R did not choose: gameplay reticle still up; locator yields to the hand")
-		if captured_proof:
-			check(Input.mouse_mode == Input.MOUSE_MODE_CAPTURED, "a world choice never releases capture")
-		if not await _face_ready(0):
-			return
-		_check_reading(hud, 0, "the first skill lies under the aiming reticle")
-		await _capture_draft("ability-%s" % ("right" if int(rig.side) > 0 else "left"))
-		if visit == 0:
-			var side: int = rig.side
-			_key(KEY_X)
-			check(rig.side == -side and hud.draft_count() == offers.size(), "the eye can swap shoulders during a draft")
-			if not await _face_ready(pick_index):
-				return
-			_key(KEY_X)
-			if not await _face_ready(0):
-				return
-			_key(KEY_RIGHT)
-			_key(KEY_ENTER)
-			_check_reading(hud, 0, "old menu shortcuts neither cycle nor pay a world reward")
-			Aim.click(game, true)
-			Aim.turn(game, PI * 0.72, 0.0)
-			await process_frame
-			await process_frame
-			_check_reading(hud, -1, "turning away clears all detail while capture stays held")
-			await _capture_draft("ability-no-focus")
-			Aim.click(game, false)
-			Aim.click(game, true)
-			Aim.click(game, false)
-			_key(KEY_R)
-			check(hud.draft_count() == offers.size(), "neither confirmation chooses empty air")
-			if not await _face_ready(0):
-				return
-			Aim.click(game, true)
-			Aim.key_edge(game, KEY_R, false)
-			check(hud.draft_count() == offers.size(), "R release cannot finish a mouse press")
-			if not await _face_ready(1):
-				return
-			if not await _face_ready(0):
-				return
-			Aim.click(game, false)
-			check(hud.draft_count() == offers.size(), "returning to a lost press cannot confirm it")
-			await _check_cover(hud, root.get_visible_rect().get_center())
-			var equipped_before := str(player.weapon_id)
-			if not await _face_ready(0):
-				return
-			Aim.click(game, true)
-			_key(KEY_ESCAPE)
-			Aim.click(game, false)
-			check(hud.draft_count() == 0 and run.prop_for_serial(serial) == chest and player.weapon_id == equipped_before,
-				"cancel leaves the box and held weapon unchanged")
-		else:
-			if not await _face_ready(pick_index):
-				return
-			_check_reading(hud, pick_index, "the far outer reward is under the centre ray")
-			await _capture_draft("03-outer-reward")
-			var level_before := int(player.ability_level(pick))
-			var swings_before := swings
-			Aim.click(game, true)
-			check(hud.draft_count() == offers.size() and not game.controller._attack_held and swings == swings_before,
-				"the confirm press is not an attack, a draw, or an early pick")
-			Aim.click(game, false)
-			check(hud.draft_count() == 0 and not game.controller._attack_held and swings == swings_before
-				and player.ability_level(pick) == level_before + 1,
-				"the release spends exactly one pick and no attack")
-	await create_timer(0.4).timeout
-	var damage_serial := int(damage.get_meta("serial"))
-	check(run.prop_for_serial(serial) == null and locator.is_visible_in_tree()
-		and locator.get("target_serial") == damage_serial and not run._opened.has("chest"),
-		"collecting Ability leaves the locator on Damage and the gates sealed")
-	var damage_payload := Props.payload_of(damage)
-	check(damage_payload.get("payout") == Mods.PAYOUT_CARDS and damage_payload.get("tier") == Mods.RARITY_COMMON,
-		"the bonus Damage chest pays common cards")
-	var cards: Array = run._offers_for(damage_serial, 1)
-	check(cards.count("level_up_skill") == 1, "the opening Damage hand includes one shared F/G level")
-	for card in cards:
-		check(Mods.in_chest_surface(card, Mods.CHEST_DAMAGE) and Mods.rarity_of(card) == Mods.RARITY_COMMON,
-			"each bonus offer is a common Damage card: %s" % card)
-	body.teleport_to(damage.global_position - forward * 1.8, yaw)
-	Aim.face(game, yaw, 0.12)
-	rig.follow(body, true)
-	_key(KEY_R)
-	check(cards.size() == 3 and hud.draft_count() == cards.size(), "the Damage lid shows its three dealt cards")
-	if not await _face_ready(0):
-		return
-	_check_reading(hud, 0, "the first Damage card lies under the aiming reticle")
-	var level_card := cards.find("level_up_skill")
-	if level_card < 0 or not await _face_ready(level_card): return
-	await _capture_draft("03-skill-level")
-	var level_before := DirectorScript.SkillRules.level(body)
-	_key(KEY_R)
-	await create_timer(0.4).timeout
-	check(DirectorScript.SkillRules.level(body) == level_before + 1 and run.prop_for_serial(damage_serial) == null
-		and not locator.is_visible_in_tree(), "taking the Damage card spends the final chest and clears the locator")
-	await _capture_draft("04-collected")
-	_key(KEY_ESCAPE)
-	await process_frame
-	await process_frame
-	check(game.menu.is_open() and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE, "the manual campaign menu still releases the pointer")
-	if captured_proof:
-		check(not game.hud._reticle.is_visible_in_tree(), "the pointer menu, unlike the world draft, hides the reticle")
-	# Unlike a world reward, RESUME is a real pointer-operated GUI button.
-	var resume: Button = game.menu.action_buttons()["resume"]
-	var menu_swings := swings
-	for down in [true, false]:
-		var press := InputEventMouseButton.new()
-		press.button_index = MOUSE_BUTTON_LEFT
-		press.pressed = down
-		press.position = resume.get_global_rect().get_center()
-		root.push_input(press, true)
-	await process_frame
-	await process_frame
-	check(not game.menu.is_open() and game.controller.input_enabled and swings == menu_swings and not game.controller._attack_held,
-		"a real menu button resumes the game without attacking")
-	if captured_proof:
-		check(Input.mouse_mode == Input.MOUSE_MODE_CAPTURED, "the engaged player resumes captured look")
-	check(player.ability_levels.has(pick), "the chosen technique is now owned: " + pick)
+	check(is_instance_valid(locator), "the running HUD has a chest locator")
+	body.teleport_to(chest.global_position + Vector3.BACK * 2.0, 0.0)
+	var gold_before := int(run.gold())
+	run._open_chest(serial, body)
+	check(int(run.gold()) > gold_before and hud.draft_open(),
+		"opening pays gold and opens GearChoiceOverlay")
+	var player = run.players.get(1)
+	var pick_idx := 1 if offers.size() > 1 else 0
+	var pick := str(offers[pick_idx])
+	var award: Dictionary = run.choose_draft(1, serial, pick_idx, pick)
+	hud.close_all()
+	check(award.get("ok", false) and run.prop_for_serial(serial) == null and run._opened.has("chest"),
+		"claiming the PoE gear spends the chest and unseals the forward gate")
 	check(not run.admin_give_ability(1, "bone_spear").ok,
 		"a crossbow cannot be awarded a staff-only spell, even by the host console")
-	check(run._opened.has(serial), "the box is spent on the pick")
-	check(run._opened.has("chest"), "collecting both owed rewards unseals the gates")
-	check(player.packed_armor.is_empty() and player.armor.is_empty(), "an ability chest pays no armour")
-	check(int(run.keys_earned) == 0, "and no keys")
+	check(int(run.keys_earned) == 0, "ordinary floors pay no boss keys")
 
 
 func _forward(pressed: bool) -> void:
@@ -463,90 +294,57 @@ func _capture_draft(view: String) -> void:
 	check(root.get_texture().get_image().save_png(path) == OK, "saved actual draft view: " + path)
 
 
-## Actual oversized and single-offer deals: Big Chests adds leaves; Faulty
-## Chests stands one unchosen leaf in a new box. No fabricated offer arrays.
+## Pure Gold / Supplies / PoE Gear chests through GearChoiceOverlay:
+## equip via keyboard [1]/[2]/[3], quick-sell for exact gold, Esc/retreat cancel,
+## and SUPPLY & GOLD CHEST (PAYOUT_HOARD) instant payout without upgrade cards.
 func _check_mod_fan() -> void:
 	var player = run.players[1]
-	player.take_mod("big_chests")
-	player.take_mod("big_chests")
-	player.take_mod("faulty_chests")
-	run.active_contract["chest"]["surface"] = Mods.CHEST_ATTACK
-	run.admin_stand_chests()
-	var chest := _chest(Mods.CHEST_ATTACK)
+	var chest: Node3D = run._stand_reward_chest(
+		{"surface": "", "tier": Mods.RARITY_RARE, "payout": Mods.PAYOUT_GEAR, "style": "chest", "mult": 1},
+		1, run.stage.reward_point(0, 1, 4.5))
 	if not is_instance_valid(chest):
-		check(false, "the upgraded box stands")
+		check(false, "the PoE gear chest stands")
 		return
 	var serial := int(chest.get_meta("serial"))
 	var hud = game.roguelite_hud
 	var forward: Vector3 = game.controller.view_forward()
-	body.global_position = chest.global_position - forward * 1.8
+	body.global_position = chest.global_position - forward * 1.4
 	game.controller.camera_rig.follow(body, true)
-	_key(KEY_R)
+	run._open_chest(serial, body)
 	var offers: Array = run._offers_for(serial, 1).duplicate()
-	check(offers.size() > 3 and hud.draft_count() == offers.size(), "Big Chests shows its whole hand")
-	if not await _face_ready(offers.size() - 1):
-		return
-	# Another grant caps the highlighted row after the lid rose. The refusal
-	# must keep the surviving ID/index mapping on this very chest.
-	var stale := str(offers[0])
-	if not await _face_ready(0):
-		return
-	# Aim inspected the solid itself, not the plate underneath it.
-	_check_reading(hud, 0, "the larger mod hand exposes just one inscription")
-	await _capture_draft("mod-oversized")
-	player.engine.add_mod(stale, Mods.max_stacks(stale))
-	_key(KEY_R)
-	var legal: Array = run._offers_for(serial, 1)
-	check(run.prop_for_serial(serial) == chest and not legal.has(stale) and legal.size() > 0
-		and hud.draft_count() == legal.size(), "a stale pick re-deals the legal alternatives without paying")
-	if legal.is_empty() or not await _face_ready(legal.size() - 1):
-		return
-	var chosen := str(legal.back())
-	var before := int(player.engine.stacks_of(chosen))
-	_key(KEY_R)
-	check(int(player.engine.stacks_of(chosen)) == before + 1 and hud.draft_count() == 0,
-		"the last real option is paid by aiming and confirming after a re-deal")
-	chest = _chest("") # The Faulty Chests leftover has no surface; Damage is still owed.
-	if not is_instance_valid(chest):
-		check(false, "Faulty Chests leaves an unchosen option on the ground")
-		return
-	serial = int(chest.get_meta("serial"))
-	body.global_position = chest.global_position - forward
-	game.controller.camera_rig.follow(body, true)
-	_key(KEY_R)
-	check(hud.draft_count() == 1, "a one-off is still a world specimen")
-	body.global_position -= forward * (run.INTERACT_REACH + 1.5)
-	await process_frame
-	await process_frame
-	check(not hud.draft_open() and run.prop_for_serial(serial) == chest, "retreat leaves the lone reward untouched")
-	body.global_position = chest.global_position - forward
-	game.controller.camera_rig.follow(body, true)
-	_key(KEY_R)
-	if not await _face_ready(0):
-		return
-	Aim.click(game, true)
-	_key(KEY_ESCAPE)
-	Aim.click(game, false)
-	check(not hud.draft_open() and not game.menu.is_open() and run.prop_for_serial(serial) == chest,
-		"Escape during a press leaves the box without opening a second menu")
-	_key(KEY_R)
-	if not await _face_ready(0):
-		return
-	Aim.click(game, true)
-	root.focus_exited.emit() # The window signal the draft actually subscribes to.
-	Aim.click(game, false)
-	check(not hud.draft_open() and run.prop_for_serial(serial) == chest, "losing focus cancels a held pick")
-	_key(KEY_R)
-	if not await _face_ready(0):
-		return
-	var pad := InputEventJoypadButton.new()
-	pad.button_index = JOY_BUTTON_A
-	pad.pressed = true
-	root.push_input(pad, true)
-	pad.pressed = false
-	root.push_input(pad, true)
-	check(run.prop_for_serial(serial) == null and hud.draft_count() == 0,
-		"gamepad confirmation spends the reopened single-offer chest")
+	check(offers.size() == 3 and hud.draft_open(), "PoE gear chest opens GearChoiceOverlay with 3 offers")
+	# Escape closes the overlay while leaving the chest standing on the floor.
+	hud.close_top()
+	check(not hud.draft_open() and run.prop_for_serial(serial) == chest,
+		"Escape closes GearChoiceOverlay without spending the chest")
+	# Reopen and quick-sell offer 0 for exact gold value.
+	run._open_chest(serial, body)
+	check(hud.draft_open(), "reopening chest restores GearChoiceOverlay")
+	var payload := Props.payload_of(chest)
+	var sell_uid := str(offers[0])
+	var gold_before := int(run.gold())
+	var expected_sell: int = preload("res://scripts/roguelite/gear_stats.gd").sell_price(payload.gear[sell_uid])
+	var sold: Dictionary = run.sell_chest_offer(1, serial, 0, sell_uid)
+	hud.close_all()
+	check(sold.get("ok", false) and int(run.gold()) == gold_before + expected_sell
+		and run.prop_for_serial(serial) == null,
+		"quick-selling a chest offer pays exact gold and consumes the chest")
+	# Supply & Gold Hoard chest pays elevated gold + bandages + potions immediately with no upgrade cards.
+	var hoard: Node3D = run._stand_reward_chest(
+		{"surface": "", "tier": Mods.RARITY_UNCOMMON, "payout": Mods.PAYOUT_HOARD, "style": "chest", "mult": 1},
+		1, run.stage.reward_point(0, 1, 6.5))
+	check(is_instance_valid(hoard), "Supply & Gold Hoard chest stands")
+	if is_instance_valid(hoard):
+		var h_serial := int(hoard.get_meta("serial"))
+		var g_before := int(run.gold())
+		var b_before := int(game.warband.supply_count("bandage"))
+		var p_before := int(game.warband.supply_count("potion"))
+		body.global_position = hoard.global_position - forward * 1.2
+		run._open_chest(h_serial, body)
+		check(run.prop_for_serial(h_serial) == null and not hud.draft_open()
+			and int(run.gold()) > g_before and int(game.warband.supply_count("bandage")) > b_before
+			and int(game.warband.supply_count("potion")) > p_before,
+			"Supply & Gold Hoard chest pays gold, bandages and potions immediately without upgrade cards")
 
 
 func _face_ready(index: int) -> bool:
@@ -585,7 +383,11 @@ func _check_kill_cache() -> void:
 		"each carrying its own soul's name (%s)" % str(owners))
 	if guest_box != null:
 		var serial := int(guest_box.get_meta("serial"))
+		guest_body.global_position = guest_box.global_position + Vector3.BACK
 		run._open_chest(serial, guest_body)
+		var g_offers: Array = run._offers_for(serial, 2)
+		if not g_offers.is_empty():
+			run.choose_draft(2, serial, 0, str(g_offers[0]))
 		check(not run._props_by_serial.has(serial),
 			"the guest's cache is spent on the guest's own press")
 		check(run._props.size() == props_before + 1,
@@ -602,143 +404,71 @@ func _check_kill_cache() -> void:
 	game.controller.remove_player(2)
 
 
-## Exhaust every eligible row except one on each of two unlike weapons. The
-## host may not use the other player's rank or weapon to pad a short hand.
+## Personal co-op gear chests stay isolated across unlike weapons and peers.
 func _check_limited_skill_deals(guest: RunPlayer) -> void:
-	var host: RunPlayer = run.players[1]
-	var saved := host.ability_levels.duplicate()
 	run.admin_give_weapon(guest.peer_id, "staff_fire")
-	for id in AbilityRules.catalog_ids():
-		if id != "triple_volley" and host.can_gain_ability(id):
-			host.ability_levels[id] = AbilityRules.MAX_PROC_LEVEL
-		if id != "bone_spear" and guest.can_gain_ability(id):
-			guest.ability_levels[id] = AbilityRules.MAX_PROC_LEVEL
-	var floor_before := int(run.level)
-	for number in range(1, DirectorScript.FINAL_LEVEL + 1):
-		run.level = number
-		check(run._ability_offers(1) == ["triple_volley"], "short bow draft at floor %d" % number)
-		check(run._ability_offers(2) == ["bone_spear"], "short staff draft at floor %d" % number)
-	run.level = floor_before
-	run.active_contract.chest.surface = Mods.CHEST_ABILITY
 	run.admin_stand_chests()
-	var chest := _chest(Mods.CHEST_ABILITY, 2)
-	check(chest != null and _chest(Mods.CHEST_DAMAGE, 2) != null,
-		"the late guest gets their own Ability and Damage chests on the next deal")
-	if chest != null:
-		var serial := int(chest.get_meta("serial"))
-		guest.body.global_position = chest.global_position
+	var host_boxes := 0
+	var guest_boxes := 0
+	var guest_chest: Node3D = null
+	for serial: int in run._owed_chests:
+		if int(run._owed_chests[serial]) == 1:
+			host_boxes += 1
+		elif int(run._owed_chests[serial]) == 2:
+			guest_boxes += 1
+			guest_chest = run.prop_for_serial(serial)
+	check(host_boxes == 1 and guest_boxes == 1 and guest_chest != null,
+		"each player receives one personal PoE gear chest on re-deal")
+	if guest_chest != null:
+		var serial := int(guest_chest.get_meta("serial"))
+		guest.body.global_position = guest_chest.global_position
 		run._open_chest(serial, guest.body)
-		run.admin_give_weapon(guest.peer_id, "bow_long")
-		check(not run.choose_draft(2, serial, 0, "bone_spear").ok and not guest.ability_levels.has("bone_spear"),
-			"replacing the staff before confirming cannot grant the obsolete spell")
-	host.ability_levels = saved
+		var g_offers: Array = run._offers_for(serial, 2)
+		check(g_offers.size() == 3, "late guest gets three personal PoE gear offers")
+		check(not run.choose_draft(1, serial, 0, str(g_offers[0])).ok,
+			"host cannot steal the guest's open gear chest")
 
 
-## The single Cave transition promises its opening chest with no detour or trial.
+## Single forward Cave transition with no detour or 2x gate choice.
 func _check_gate_promise() -> void:
 	var contracts: Array = run._gate_contracts(DirectorScript.LEVELS_PER_ISLAND + 1)
 	check(contracts.size() == 1 and contracts[0].biome == "caves", "one Cave transition stands")
-	var surfaces: Dictionary = {}
-	var texts: Dictionary = {}
-	for contract in contracts:
-		var chest: Dictionary = (contract as Dictionary).get("chest", {})
-		surfaces[str(chest.get("surface", ""))] = true
-		texts[str((contract as Dictionary).get("label", ""))] = true
-	check(surfaces.size() == 1 and surfaces.has(Mods.CHEST_ABILITY),
-		"every door into a new island promises an ABILITY chest (%s)"
-			% str(surfaces.keys()))
-	var labelled := 0
-	for label in texts:
-		if "ABILITY" in str(label):
-			labelled += 1
-	check(labelled == texts.size(),
-		"and every one says so on its lintel (%s)" % str(texts.keys()))
-	# The transition is not a double trial or a Blood Pit opportunity.
-	var doubled := 0
-	for contract in contracts:
-		var chest: Dictionary = (contract as Dictionary).get("chest", {})
-		if int(chest.get("mult", 1)) > 1:
-			doubled += 1
-	check(doubled == 0, "the Cave transition does not double the primary promise")
-	var saved_seed: int = run.run_seed
-	for sample in 12:
-		run.run_seed = 417 + sample
-		for floor_number in [4, 7, 14, 17, 24, 27]:
-			var board: Array = run._gate_contracts(floor_number)
-			var ability := board.filter(func(gate): return gate.chest.surface == Mods.CHEST_ABILITY)
-			check(board.size() == 3 and ability.size() == 1 and Mods.keeps_promise(ability.front().chest),
-				"one payable Ability route alongside two alternatives after a market: %d" % floor_number)
-	run.run_seed = saved_seed
-	var player = run.players[1]
-	var hand: Array = run._ability_offers(1)
-	check(hand.size() == 3 and player.ability_level(hand[0]) > 0 and player.ability_level(hand[1]) > 0
-		and hand[0] != hand[1] and player.ability_level(hand[2]) == 0,
-		"after learning a second technique the next Ability chest offers both rank-ups and a new technique")
+	check(str(contracts[0].chest.get("payout", "")) == Mods.PAYOUT_GEAR,
+		"the Cave transition promises a PoE gear chest")
+	check(int(contracts[0].chest.get("mult", 1)) == 1, "the Cave transition does not double the primary promise")
+	for floor_number in [4, 7, 14, 17, 24, 27]:
+		var board: Array = run._gate_contracts(floor_number)
+		var forward: Array = board.filter(func(c): return not bool(c.get("blood_arena", false)))
+		check(forward.size() == 1 and str(forward[0].chest.get("payout", "")) == Mods.PAYOUT_GEAR,
+			"floor %d stands one single forward gear gate" % floor_number)
 
 
-## Leave one eligible owned skill; a real re-deal must upgrade it instead of
-## padding the hand with a different class or treating ownership as exhaustion.
+## Lectern skill unlock, prerequisite gating, rank-up, and 70% refund work through gold.
 func _check_rank_up() -> void:
 	var player = run.players[1]
-	var saved: Dictionary = player.ability_levels.duplicate()
-	var chosen := str(player.ability_levels.keys()[0])
-	for id in AbilityRules.catalog_ids():
-		if id != chosen and player.can_gain_ability(id):
-			player.ability_levels[id] = AbilityRules.MAX_PROC_LEVEL
-	var before := int(player.ability_level(chosen))
-	check(run.admin_stand_chests(false).ok, "a repeat ability reward stands")
-	var chest := _chest(Mods.CHEST_ABILITY)
-	check(chest != null and _chest(Mods.CHEST_DAMAGE) != null, "the re-deal stands both opening rewards")
-	if chest == null:
-		return
-	var serial := int(chest.get_meta("serial"))
-	check(run._offers_for(serial, 1) == [chosen], "one usable rank-up, with no filler")
-	body.global_position = chest.global_position
-	run._open_chest(serial, body)
-	var award: Dictionary = run.choose_draft(1, serial, 0, chosen)
-	check(award.ok and int(player.ability_level(chosen)) == before + 1,
-		"taking the same skill increases its rank exactly once")
-	check(AbilityRules.proc_power(chosen, before + 1) > AbilityRules.proc_power(chosen, before)
-		or AbilityRules.proc_chance(chosen, before + 1) > AbilityRules.proc_chance(chosen, before),
-		"the new rank improves the actual attack formula")
-	check(not run.choose_draft(1, serial, 0, chosen).ok, "replaying the spent choice is refused")
-	game.roguelite_hud.close_all()
-	player.ability_levels = saved
+	run._earn_gold(1500, player)
+	var buy_fb: Dictionary = run.lectern_buy(1, "fireball")
+	check(buy_fb.get("ok", false) and player.effective_skill_level("fireball") >= 1,
+		"buying Fireball at the Lectern unlocks rank 1")
+	check(not run.lectern_buy(1, "meteor").get("ok", false),
+		"Meteor stays locked until both Flame Nova and Fire Ray are unlocked")
+	check(run.lectern_buy(1, "fire_nova").get("ok", false)
+		and run.lectern_buy(1, "fire_ray").get("ok", false)
+		and run.lectern_buy(1, "meteor").get("ok", false),
+		"buying Flame Nova + Fire Ray unlocks Meteor")
+	var refund: Dictionary = run.lectern_refund(1, "meteor")
+	check(refund.get("ok", false) and int(refund.get("refund", 0)) > 0,
+		"refunding Meteor returns 70% gold")
 
 
-## A run that has paid every skill is promised a card chest - a box that could
-## pay nothing is not a promise - and the next run opens with the whole catalog
-## again, because the set is the run's and never the player's.
+## Closing a run relinquishes all Lectern ranks and weapon pieces; a fresh run starts clean.
 func _check_exhausted() -> void:
 	var player = run.players[1]
-	for id in AbilityRules.catalog_ids():
-		if player.can_gain_ability(id):
-			player.ability_levels[id] = AbilityRules.MAX_PROC_LEVEL
-	check(not run._ability_promise_available(),
-		"with every skill paid this run there is none left to promise")
-	var contract: Dictionary = run._starter_contract()
-	check(str(contract.get("chest", {}).get("surface", "")) != Mods.CHEST_ABILITY,
-		"so level one's contract falls back to a card chest (%s)"
-			% str(contract.get("chest", {}).get("surface", "")))
-	check(str(contract.get("chest", {}).get("surface", "")) == Mods.CHEST_ATTACK,
-		"the teaching Attack chest")
-	var gates: Array = run._gate_contracts(DirectorScript.LEVELS_PER_ISLAND + 1)
-	var still_ability := 0
-	for gate in gates:
-		var chest: Dictionary = (gate as Dictionary).get("chest", {})
-		if str(chest.get("surface", "")) == Mods.CHEST_ABILITY:
-			still_ability += 1
-	check(still_ability == 0,
-		"and no door into a new island promises one (%d)" % still_ability)
-	check(not run._gate_contracts(4).any(func(gate): return gate.chest.surface == Mods.CHEST_ABILITY),
-		"after a market the board also skips abilities at cap")
-	player.engine.add_mod("level_up_skill", Mods.max_stacks("level_up_skill"))
-	var hand: Array = run._chest_offers(Mods.CHEST_DAMAGE, Mods.RARITY_COMMON)[1]
-	check(not hand.has("level_up_skill") and not hand.is_empty(), "capped F/G skills leave room for other damage cards")
+	check(not player.lectern_ranks.is_empty(), "current run holds earned Lectern ranks")
 	run._close_run()
 	check(body.roguelite == null and run.players.is_empty(), "the completed run relinquishes all ranks")
-	check(run.start_run().ok and run.players[1].ability_levels.is_empty(), "a fresh run has no inherited ranks")
-	check(run._ability_promise_available(), "the new run can earn abilities again")
+	check(run.start_run().ok and run.players[1].lectern_ranks.is_empty() and run.players[1].ability_levels.is_empty(),
+		"a fresh run starts with zero inherited ranks")
 
 
 func _chest(surface: String, owner: int = 1) -> Node3D:

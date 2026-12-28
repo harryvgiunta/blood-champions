@@ -4,8 +4,8 @@ extends RefCounted
 
 const KINDS := ["powder_keg", "guild_cache", "breach_seal"]
 const WELL_KINDS := ["life_font", "wind_font"]
-const MARKET_KINDS := ["life_font"]
-const WELL_CHANCE := 0.25
+const MARKET_KINDS: Array[String] = []
+const WELL_CHANCE := 0.08
 const GRID := 16
 const WALK_GAP := 3.4
 const CHAIN_REACH := 5.5
@@ -141,7 +141,7 @@ class Survey:
 
 	## Additional sites keep the same footing and lane checks as the opening deal.
 	func extend_layout(count: int, kinds: Array = KINDS) -> Array[Dictionary]:
-		if count <= 0:
+		if count <= 0 or kinds.is_empty():
 			return rows
 		var start := rng.randi_range(0, kinds.size() - 1) if kinds.size() > 1 else 0
 		var resampled := false

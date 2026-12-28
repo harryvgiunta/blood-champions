@@ -471,7 +471,7 @@ func _check_tagged_casts(actor, abilities) -> void:
 		check(is_zero_approx(lance.blast_radius) and lance.pierce == 4 and is_equal_approx(lance.damage, 70.0), "the precision lance gains no blast")
 	if schools.has("fireball"):
 		var orb = schools.fireball
-		check(orb.blast_radius > 3.0 and orb.pierce == 0 and is_equal_approx(orb.damage, 36.0), "only the starter widens its blast")
+		check(orb.blast_radius > 3.0 and orb.pierce == 0 and is_equal_approx(orb.damage, 18.0), "only the starter widens its blast")
 	actor.ability.cancel()
 
 

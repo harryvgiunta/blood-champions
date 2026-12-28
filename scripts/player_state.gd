@@ -1,21 +1,21 @@
 extends Node
 ## The item catalog every piece of gear is read from, the keepers' stock, and
-## the warband's purse (`credits`), persisted in `user://player_state.json` - a
-## sealed container (`scripts/save_file.gd`), not the plain JSON the name and the
-## older builds suggest.
+## the warband's session-only purse (`credits`). Nothing is persisted to disk
+## outside of a running game session.
 
 signal changed
 
 const ArmorData = preload("res://scripts/armor_data.gd")
 const EquipmentRules = preload("res://scripts/equipment_rules.gd")
-## The sealed save container: AES-256 over a binary payload with an HMAC tail.
-const SaveFileScript = preload("res://scripts/save_file.gd")
 
-## Starting purse for a fresh campaign and each new expedition.
+## Starting purse for each new session and expedition.
 const STARTING_CREDITS := 50
-const DEFAULT_SAVE_PATH := "user://player_state.json"
 
 const ITEMS := {
+	"bow_twig": {"name":"Twig Bow", "short":"Twig Bow", "kind":"bow", "index":5, "price":5,
+		"category":"bow", "grip":"bow", "slot":"main",
+		"summary":"A bent forest sapling strung with raw sinew",
+		"detail":"20 damage at full draw / 1.25 s draw / crude starter bow"},
 	"bow_short": {"name":"Shortbow", "short":"Shortbow", "kind":"bow", "index":0, "price":120,
 		"category":"bow", "grip":"bow", "slot":"main",
 		"summary":"Quick ashwood scout bow",
@@ -27,7 +27,7 @@ const ITEMS := {
 	"bow_long": {"name":"Longbow", "short":"Longbow", "kind":"bow", "index":2, "price":360,
 		"category":"bow", "grip":"bow", "slot":"main",
 		"summary":"Heavy heartwood war bow",
-		"detail":"60 damage at full draw / 2.0 s draw / slow but crushing / the starter bow"},
+		"detail":"60 damage at full draw / 2.0 s draw / slow but crushing"},
 	"sword_short": {"name":"Shortsword", "short":"Shortswd", "kind":"sword", "index":0, "price":110,
 		"category":"1h", "grip":"1h", "slot":"main",
 		"summary":"A compact camp blade",
@@ -44,10 +44,10 @@ const ITEMS := {
 		"category":"1h", "grip":"1h", "slot":"main",
 		"summary":"A short iron blade balanced for a quick stab",
 		"detail":"14 damage / 0.5 s stab / 1.2 m reach / weak guard / +200% forward stab"},
-	"sword_makeshift": {"name":"Makeshift Cleaver", "short":"Msh Cleaver", "kind":"sword", "index":0, "price":6,
+	"sword_makeshift": {"name":"Makeshift Sword", "short":"Msh Sword", "kind":"sword", "index":7, "price":6,
 		"category":"1h", "grip":"1h", "slot":"main",
-		"summary":"A split branch with a knapped flint edge, bound in sinew",
-		"detail":"30 damage / 1.0 s swing / 1.8 m reach / the salvage short blade"},
+		"summary":"A hammered scrap-iron blade lashed to a rough oak hilt",
+		"detail":"16 damage / 1.0 s swing / 1.72 m reach / crude starter sword"},
 	# The makeshift tier: what a prisoner actually carries out of the wood. Every
 	# piece is worse than the cheapest forged steel, because the whole point of the
 	# opening is that a body is not yet a fighter.
@@ -312,6 +312,98 @@ const ITEMS := {
 		"category":"armor", "slot":"feet",
 		"summary":"Soles hardened by every road in the wood",
 		"detail":"No cover at all"},
+	# Six starter class outfits: distinct class silhouettes with zero defense and
+	# zero stat bonuses, issued in the Town Armory and replaced by real run gear.
+	"armor_starter_ember_head": {"name":"Cinder Novitiate Hood", "short":"Cinder Hood", "kind":"head", "index":3, "set":3, "price":0,
+		"category":"armor", "slot":"head", "starter_armor":true, "icon_id":"armor_cloth_head",
+		"summary":"Soot-singed novitiate hood (Pyromancer starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_ember_chest": {"name":"Cinder Novitiate Robe", "short":"Cinder Robe", "kind":"chest", "index":3, "set":3, "price":0,
+		"category":"armor", "slot":"chest", "starter_armor":true, "icon_id":"armor_cloth_chest",
+		"summary":"Charred hearth-cloth robe (Pyromancer starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_ember_hands": {"name":"Cinder Novitiate Wraps", "short":"Cinder Wraps", "kind":"hands", "index":3, "set":3, "price":0,
+		"category":"armor", "slot":"hands", "starter_armor":true, "icon_id":"armor_cloth_hands",
+		"summary":"Ash-stained linen hand wraps (Pyromancer starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_ember_legs": {"name":"Cinder Novitiate Skirt", "short":"Cinder Skirt", "kind":"legs", "index":3, "set":3, "price":0,
+		"category":"armor", "slot":"legs", "starter_armor":true, "icon_id":"armor_cloth_legs",
+		"summary":"Threadbare ember-hem skirt (Pyromancer starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_ember_feet": {"name":"Cinder Novitiate Sandals", "short":"Cinder Boots", "kind":"feet", "index":3, "set":3, "price":0,
+		"category":"armor", "slot":"feet", "starter_armor":true, "icon_id":"armor_cloth_feet",
+		"summary":"Thin cloth-wrapped sandals (Pyromancer starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_bone_head": {"name":"Ossuary Cowl", "short":"Ossuary Cowl", "kind":"head", "index":3, "set":3, "price":0,
+		"category":"armor", "slot":"head", "starter_armor":true, "icon_id":"armor_cloth_head",
+		"summary":"Frayed grave-cloth cowl (Necromancer starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_bone_chest": {"name":"Ossuary Shroud", "short":"Ossuary Robe", "kind":"chest", "index":3, "set":3, "price":0,
+		"category":"armor", "slot":"chest", "starter_armor":true, "icon_id":"armor_cloth_chest",
+		"summary":"Winding-sheet tunic bound with twine (Necromancer starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_bone_hands": {"name":"Bone-Tied Wraps", "short":"Bone Wraps", "kind":"hands", "index":4, "set":4, "price":0,
+		"category":"armor", "slot":"hands", "starter_armor":true, "icon_id":"armor_makeshift_hands",
+		"summary":"Splintered knuckle bindings (Necromancer starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_bone_legs": {"name":"Ossuary Leggings", "short":"Bone Legs", "kind":"legs", "index":4, "set":4, "price":0,
+		"category":"armor", "slot":"legs", "starter_armor":true, "icon_id":"armor_makeshift_legs",
+		"summary":"Tattered hide and bone shins (Necromancer starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_bone_feet": {"name":"Bone-Strapped Boots", "short":"Bone Boots", "kind":"feet", "index":4, "set":4, "price":0,
+		"category":"armor", "slot":"feet", "starter_armor":true, "icon_id":"armor_makeshift_feet",
+		"summary":"Sinew-lashed grave boots (Necromancer starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_hatchet_head": {"name":"Woodsman's Bare Brow", "short":"Bare Brow", "kind":"head", "index":5, "set":5, "price":0,
+		"category":"armor", "slot":"head", "starter_armor":true, "icon_id":"armor_naked_head",
+		"summary":"Uncovered head braced for the wood (Woodsman starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_hatchet_chest": {"name":"Briar-Hide Vest", "short":"Briar Vest", "kind":"chest", "index":4, "set":4, "price":0,
+		"category":"armor", "slot":"chest", "starter_armor":true, "icon_id":"armor_makeshift_chest",
+		"summary":"Scrap bark and raw hide vest (Woodsman starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_hatchet_hands": {"name":"Briar-Thorn Wraps", "short":"Briar Wraps", "kind":"hands", "index":4, "set":4, "price":0,
+		"category":"armor", "slot":"hands", "starter_armor":true, "icon_id":"armor_makeshift_hands",
+		"summary":"Rough hide forearm wraps (Woodsman starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_hatchet_legs": {"name":"Briar-Hide Leggings", "short":"Briar Legs", "kind":"legs", "index":4, "set":4, "price":0,
+		"category":"armor", "slot":"legs", "starter_armor":true, "icon_id":"armor_makeshift_legs",
+		"summary":"Crude hide breeches strapped with bark (Woodsman starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_hatchet_feet": {"name":"Root-Bound Boots", "short":"Root Boots", "kind":"feet", "index":4, "set":4, "price":0,
+		"category":"armor", "slot":"feet", "starter_armor":true, "icon_id":"armor_makeshift_feet",
+		"summary":"Bark-soled woodsman boots (Woodsman starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_sword_head": {"name":"Rusted Levy Coif", "short":"Levy Coif", "kind":"head", "index":1, "set":1, "price":0,
+		"category":"armor", "slot":"head", "starter_armor":true, "icon_id":"armor_mail_head",
+		"summary":"Pitted, broken-link levy coif (Levy Footman starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_sword_chest": {"name":"Patched Levy Hauberk", "short":"Levy Shirt", "kind":"chest", "index":1, "set":1, "price":0,
+		"category":"armor", "slot":"chest", "starter_armor":true, "icon_id":"armor_mail_chest",
+		"summary":"Torn salvage chain worn thin (Levy Footman starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_sword_hands": {"name":"Worn Levy Gloves", "short":"Levy Gloves", "kind":"hands", "index":0, "set":0, "price":0,
+		"category":"armor", "slot":"hands", "starter_armor":true, "icon_id":"armor_leather_hands",
+		"summary":"Split palm footman gloves (Levy Footman starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_sword_legs": {"name":"Patched Levy Chausses", "short":"Levy Legs", "kind":"legs", "index":1, "set":1, "price":0,
+		"category":"armor", "slot":"legs", "starter_armor":true, "icon_id":"armor_mail_legs",
+		"summary":"Mismatched salvage leg rings (Levy Footman starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_sword_feet": {"name":"Worn Levy Boots", "short":"Levy Boots", "kind":"feet", "index":0, "set":0, "price":0,
+		"category":"armor", "slot":"feet", "starter_armor":true, "icon_id":"armor_leather_feet",
+		"summary":"Resoled march boots (Levy Footman starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_dagger_head": {"name":"Soot-Dyed Hood", "short":"Soot Hood", "kind":"head", "index":3, "set":3, "price":0,
+		"category":"armor", "slot":"head", "starter_armor":true, "icon_id":"armor_cloth_head",
+		"summary":"Low pulled alley hood (Cutthroat starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_dagger_chest": {"name":"Vagrant Linen Shirt", "short":"Vagrant Shirt", "kind":"chest", "index":5, "set":5, "price":0,
+		"category":"armor", "slot":"chest", "starter_armor":true, "icon_id":"armor_naked_chest",
+		"summary":"Thin collarless shirt for quick hands (Cutthroat starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_dagger_hands": {"name":"Cutthroat Cloth Wraps", "short":"Cloth Wraps", "kind":"hands", "index":3, "set":3, "price":0,
+		"category":"armor", "slot":"hands", "starter_armor":true, "icon_id":"armor_cloth_hands",
+		"summary":"Fingerless knuckle strips (Cutthroat starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_dagger_legs": {"name":"Vagrant Trousers", "short":"Vagrant Legs", "kind":"legs", "index":0, "set":0, "price":0,
+		"category":"armor", "slot":"legs", "starter_armor":true, "icon_id":"armor_leather_legs",
+		"summary":"Scuffed dark street trousers (Cutthroat starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_dagger_feet": {"name":"Soft Alley Boots", "short":"Alley Boots", "kind":"feet", "index":3, "set":3, "price":0,
+		"category":"armor", "slot":"feet", "starter_armor":true, "icon_id":"armor_cloth_feet",
+		"summary":"Thin-soled quiet boots (Cutthroat starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_bow_head": {"name":"Scout's Bare Crown", "short":"Bare Crown", "kind":"head", "index":5, "set":5, "price":0,
+		"category":"armor", "slot":"head", "starter_armor":true, "icon_id":"armor_naked_head",
+		"summary":"Unencumbered sightlines for drawing a twig bow (Briar Scout starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_bow_chest": {"name":"Homespun Scout Shirt", "short":"Scout Shirt", "kind":"chest", "index":5, "set":5, "price":0,
+		"category":"armor", "slot":"chest", "starter_armor":true, "icon_id":"armor_naked_chest",
+		"summary":"Plain homespun tunic, worn at the elbows (Briar Scout starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_bow_hands": {"name":"Rough Hide Bracers", "short":"Hide Bracers", "kind":"hands", "index":0, "set":0, "price":0,
+		"category":"armor", "slot":"hands", "starter_armor":true, "icon_id":"armor_leather_hands",
+		"summary":"Scrap leather guard against string slap (Briar Scout starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_bow_legs": {"name":"Briar-Patched Leggings", "short":"Scout Legs", "kind":"legs", "index":4, "set":4, "price":0,
+		"category":"armor", "slot":"legs", "starter_armor":true, "icon_id":"armor_makeshift_legs",
+		"summary":"Thorn-patched hunting breeches (Briar Scout starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
+	"armor_starter_bow_feet": {"name":"Twigsman Trail Boots", "short":"Trail Boots", "kind":"feet", "index":4, "set":4, "price":0,
+		"category":"armor", "slot":"feet", "starter_armor":true, "icon_id":"armor_makeshift_feet",
+		"summary":"Root-strapped trail boots (Briar Scout starter)", "detail":"Starter garb / 0% armor / replaced by looted gear"},
 	# The catalog supplies the name and likeness. Only a rolled run piece owns the stats.
 	"ring_blood": {"name":"Blood Signet", "short":"Signet", "kind":"ring", "index":0, "price":0,
 		"category":"jewelry", "slot":"ring",
@@ -352,27 +444,11 @@ const VENDORS := [
 ]
 
 var credits := STARTING_CREDITS
-var _purse_dirty := false
-var save_path := DEFAULT_SAVE_PATH:
-	set(path):
-		if path != save_path and flush_purse():
-			save_path = path
+var save_path := ""
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	set_physics_process(false)
-	# Script-mode regressions must not read or overwrite a player's real purse.
-	if DisplayServer.get_name() == "headless" and OS.get_cmdline_args().has("--script"):
-		save_path = "user://player_state_test.json"
-		reset(false)
-		return
-	# Each campaign has its own purse (`SaveSlots`): the bound one is the file
-	# this node reads and writes. A machine with no campaign keeps the single
-	# pre-slot path, which is what the ledger adopts on first launch.
-	var slots := get_node_or_null("/root/SaveSlots")
-	if slots != null and not str(slots.active).is_empty():
-		save_path = str(slots.purse_path(str(slots.active)))
-	load_state()
+	credits = STARTING_CREDITS
 
 ## How many copies one visit to a keeper's shelf hands over. Ammunition is the
 ## only piece sold in a bunch; every other row is one piece at a time. Static
@@ -380,18 +456,18 @@ func _ready() -> void:
 static func item_bundle(id: String) -> int:
 	return maxi(int((ITEMS.get(id, {}) as Dictionary).get("bundle", 1)), 1)
 
-static func build_loadout(main_id: String, off_id: String, armor_pieces: Dictionary) -> Dictionary:
+static func build_loadout(main_id: String, off_id: String, armor_pieces: Dictionary, starter_armor_mask: int = 0) -> Dictionary:
 	if not EquipmentRules.allowed(ITEMS.get(main_id, {}), "main"):
 		main_id = ""
 	if not EquipmentRules.off_allowed(ITEMS.get(main_id, {}), ITEMS.get(off_id, {})):
 		off_id = ""
-	return _rig_loadout(main_id, off_id, armor_pieces)
+	return _rig_loadout(main_id, off_id, armor_pieces, starter_armor_mask)
 
 ## Hostile grips come from their authored equipment, not the player slot rules.
 static func build_enemy_loadout(main_id: String, off_id: String, armor_pieces: Dictionary) -> Dictionary:
-	return _rig_loadout(main_id, off_id, armor_pieces)
+	return _rig_loadout(main_id, off_id, armor_pieces, 0)
 
-static func _rig_loadout(main_id: String, off_id: String, armor_pieces: Dictionary) -> Dictionary:
+static func _rig_loadout(main_id: String, off_id: String, armor_pieces: Dictionary, starter_armor_mask: int = 0) -> Dictionary:
 	var armor := {}
 	for slot in ArmorData.SLOTS:
 		armor[slot] = int(armor_pieces.get(slot, ArmorData.NONE))
@@ -432,7 +508,8 @@ static func _rig_loadout(main_id: String, off_id: String, armor_pieces: Dictiona
 	var kit := {
 		"main":main_id, "off":off_id, "weapon":weapon,
 		"bow":bow, "sword":sword, "staff":staff, "dagger":dagger,
-		"armor":armor, "shield":shield, "focus":focus, "trinkets":{"off":off_id},
+		"armor":armor, "starter_armor_mask":starter_armor_mask,
+		"shield":shield, "focus":focus, "trinkets":{"off":off_id},
 	}
 	if not off_weapon.is_empty():
 		kit["off_weapon"] = off_weapon
@@ -443,74 +520,22 @@ func _note(message: String, data: Dictionary = {}) -> void:
 	if log != null:
 		log.event("state", message, data)
 
-## Only combat receipts wait for the next physics step. No balances or paths
-## are captured in a delayed callback: a fence always seals the *current* total.
-func _physics_process(_delta: float) -> void:
-	flush_purse()
-
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:
-		flush_purse()
-
-func _exit_tree() -> void:
-	flush_purse()
-
 func flush_purse() -> bool:
-	return not _purse_dirty or save_state()
+	return true
 
-## Reset only the purse, not the band's gear or banked keys.
-func reset(persist: bool = true) -> void:
-	if not persist and not flush_purse():
-		return # A memory-only reset must not discard an earned balance.
-	_note("reset", {"persist": persist, "path": save_path})
+## Reset the session purse in memory. Nothing is written to disk.
+func reset(_persist: bool = false) -> void:
 	credits = STARTING_CREDITS
-	if persist:
-		_commit()
-	else:
-		changed.emit()
+	changed.emit()
 
-func add_credits(amount: int, combat_receipt: bool = false) -> void:
+func add_credits(amount: int, _combat_receipt: bool = false) -> void:
 	if amount == 0:
 		return
 	credits = maxi(0, credits + amount)
-	_commit(combat_receipt)
-
-func _commit(combat_receipt: bool = false) -> void:
-	_purse_dirty = true
-	if combat_receipt:
-		set_physics_process(true)
 	changed.emit()
-	if not combat_receipt:
-		flush_purse()
 
 func save_state() -> bool:
-	# On failure keep the dirty balance, but don't retry/log at 60 Hz. The
-	# next receipt, explicit save or lifecycle fence will attempt it again.
-	set_physics_process(false)
-	if not SaveFileScript.write(save_path, {"credits": credits}):
-		_note("save_failed", {"path": save_path})
-		push_warning("Could not write player state to %s" % save_path)
-		return false
-	_purse_dirty = false
-	_note("save", {"path": save_path, "credits": credits})
-	return true
+	return false
 
-## Only the purse is read back; any other key an older file carries is ignored.
-## A file this build will not open - missing, unreadable, or sealed and edited -
-## falls back to the starting purse rather than to whatever half parsed.
 func load_state() -> void:
-	if not flush_purse():
-		return
-	var opened: Dictionary = SaveFileScript.inspect(save_path)
-	if not bool(opened.get("ok", false)):
-		var problem := str(opened.get("problem", ""))
-		_note("load_missing" if problem == "missing" else "load_failed",
-			{"path": save_path, "problem": problem})
-		if problem != "missing":
-			push_warning("Ignoring %s player state at %s" % [problem, save_path])
-		reset(false)
-		return
-	var data: Dictionary = opened.get("data", {})
-	credits = maxi(0, int(data.get("credits", STARTING_CREDITS)))
-	_note("load", {"path": save_path, "credits": credits})
-	changed.emit()
+	reset(false)

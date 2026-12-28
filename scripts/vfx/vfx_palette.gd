@@ -4,7 +4,7 @@ const COLOURS := {
 	"proc_blood": Color(0.95, 0.22, 0.16), "proc_spark": Color(1.0, 0.72, 0.36),
 	"proc_heal": Color(0.56, 0.94, 0.62), "proc_gold": Color(1.0, 0.84, 0.40),
 	"proc_steel": Color("e9f2ff"),
-	"fireball": Color("ff5b18"), "cinder_lance": Color("ffad35"), "bone_spear": Color("e42b46"),
+	"fireball": Color("ff5b18"), "cinder_lance": Color("ffad35"), "bone_spear": Color("e8dec4"),
 	"grave_bloom": Color("8ade36"), "splinter_bolt": Color("58caff"), "orrery_seed": Color("72dd46"),
 	"thorn_lance": Color("38ef64"), "sporeburst": Color("bbeb24"),
 	"frost_shard": Color("35caff"), "winter_star": Color("84e6ff"),
@@ -34,7 +34,10 @@ const COLOURS := {
 	"vitriol_cloud": Color("bcdf32"), "slag_causeway": Color("ff9b35"), "black_bells": Color("9065ef"),
 	"kiln_jaws": Color("ff4935"), "counterwheels": Color("32d6f1"), "returning_falx": Color("ce76f3"),
 	"glass_march": Color("51d7bb"), "scissor_gates": Color("ff527b"), "gambler_tiles": Color("b790f8"),
-	"blood_spawn": Color("f63258"), "brood_birth": Color("e9599c")}
+	"blood_spawn": Color("f63258"), "brood_birth": Color("e9599c"),
+	"lich_soul_volley": Color("28f0b0"), "lich_grave_eruption": Color("24d89e"),
+	"lich_blight_nova": Color("44ffc8"), "lich_summon": Color("32e6a8"),
+	"lich_phase_pulse": Color("69ffe8")}
 const CORES := {
 	"fireball": "fractured_orb", "cinder_lance": "energy_spike", "bone_spear": "crystal_shard",
 	"grave_bloom": "fractured_orb", "splinter_bolt": "sharp_splinter", "orrery_seed": "warped_torus",

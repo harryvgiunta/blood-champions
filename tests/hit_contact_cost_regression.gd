@@ -70,6 +70,7 @@ func run() -> void:
 	for _tick in 4:
 		await physics_frame
 	var ground_counts := {}
+	var wound_amounts := {}
 	for beat in range(1, 3):
 		var before := Surface.measurements
 		var paid: int = caster.combat.ability_blast(CENTRE, 3.0, DAMAGE)
@@ -99,8 +100,14 @@ func run() -> void:
 			check(count >= int(ground_counts.get(mob, 0)) + 3,
 				"missing ground spatter at %s on beat %d" % [mob.name, beat])
 			ground_counts[mob] = count
-			check(_wounds_on_worn_skin(mob) >= beat, "missing attached wound on %s on beat %d" % [mob.name, beat])
-		check(_ground_near(marks, outside) == 0 and _wounds_on_worn_skin(outside) == 0,
+			var tint_amount := _wound_tint_on_worn_skin(mob)
+			check(tint_amount > float(wound_amounts.get(mob, 0.0)),
+				"missing or unstacked armor blood tint on %s on beat %d (got %.3f)"
+				% [mob.name, beat, tint_amount])
+			wound_amounts[mob] = tint_amount
+			check(not _has_floating_wound(mob),
+				"unexpected floating BloodSoak mesh on %s on beat %d" % [mob.name, beat])
+		check(_ground_near(marks, outside) == 0 and is_zero_approx(_wound_tint_on_worn_skin(outside)),
 			"miss painted the out-of-range watcher")
 	await _dressed_arrow()
 	_check_steel()
@@ -190,27 +197,30 @@ func _ground_near(marks: Array[MeshInstance3D], mob: Watcher) -> int:
 	return count
 
 
-func _wounds_on_worn_skin(mob: Watcher) -> int:
-	# Inspect the armature the visible skin actually deforms with. The GLB's
-	# imported skeleton still exists but does not animate this watcher.
+func _wound_tint_on_worn_skin(mob: Watcher) -> float:
+	var best := 0.0
 	for node in mob.blood_rig().find_children("*", "MeshInstance3D", true, false):
 		var skin := node as MeshInstance3D
 		if skin.skin == null or not skin.is_visible_in_tree():
 			continue
-		var live := skin.get_node_or_null(skin.skeleton) as Skeleton3D
-		if live == null:
-			continue
-		var count := 0
-		for child in live.find_children("*", "MeshInstance3D", true, false):
-			var mark := child as MeshInstance3D
-			var mount := mark.get_parent() as BoneAttachment3D
-			if mark.get_meta("blood_stain", "") == "wound" and mark.is_visible_in_tree() \
-					and mark.mesh != null and mark.mesh.get_surface_count() > 0 and mount != null \
-					and mount.get_parent() == live and live.find_bone(mount.bone_name) >= 0 \
-					and mark.to_global(mark.get_aabb().get_center()).distance_to(mob.get_aim_position()) < 0.75:
-				count += 1
-		return count
-	return 0
+		for surface in skin.mesh.get_surface_count():
+			var mat := skin.get_active_material(surface)
+			if mat == null:
+				continue
+			var next := mat.next_pass as ShaderMaterial
+			while next != null:
+				if next.has_meta("blood_tint"):
+					best = maxf(best, float(next.get_shader_parameter(&"amount")))
+					break
+				next = next.next_pass as ShaderMaterial
+	return best
+
+
+func _has_floating_wound(mob: Watcher) -> bool:
+	for node in mob.find_children("*", "MeshInstance3D", true, false):
+		if node.get_meta("blood_stain", "") == "wound":
+			return true
+	return false
 
 
 ## A high contact beside the lip of a tilted, lifted floor. The next island

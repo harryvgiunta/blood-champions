@@ -135,6 +135,28 @@ func check_doses(enemy: Spawn) -> void:
 func check_contacts(enemy: Spawn, a: Player, b: Player) -> void:
 	var hit := enemy.get_aim_position()
 	var hp := enemy.health
+	# Plain bow shots deal Physical damage without inherent Bleed.
+	var plain_arrow := Arrow.new()
+	plain_arrow.shooter = b.body
+	plain_arrow.source_id = b.body.slot
+	plain_arrow.damage = 20.0
+	plain_arrow.on_hit = b.hit_hook()
+	room.add_child(plain_arrow)
+	plain_arrow._apply_body_hit(enemy, hit, false)
+	plain_arrow.free()
+	near(hp - enemy.health, 20.0, "ordinary bow arrow pays full physical contact damage")
+	check(Elements.count(int(enemy.get_meta(Elements.MARKS, 0)), Elements.PHYSICAL) == 0,
+		"ordinary bow arrow does not inherently apply Bleed without bleed upgrades")
+	b.skill_hit(enemy, 20.0, Elements.PHYSICAL, false, false, false)
+	check(Elements.count(int(enemy.get_meta(Elements.MARKS, 0)), Elements.PHYSICAL) == 0,
+		"bow physical skills (Barrage / Arrow Rain / Big Arrow) do not inherently apply Bleed")
+	enemy.health = hp
+	# With Sanguine Shot (bleed_shot), bow hits DO apply Bleed.
+	check(b.engine.add_mod("bleed_shot", 10), "equip Sanguine Shot for bow bleed verification")
+	b.skill_hit(enemy, 20.0, Elements.PHYSICAL, false, false, false)
+	check(Elements.count(int(enemy.get_meta(Elements.MARKS, 0)), Elements.PHYSICAL) == 1,
+		"bow physical skills can apply Bleed once Sanguine Shot is active")
+	host.elements.clear()
 	var arrow := Arrow.new()
 	arrow.shooter = b.body
 	arrow.source_id = b.body.slot
@@ -142,11 +164,15 @@ func check_contacts(enemy: Spawn, a: Player, b: Player) -> void:
 	arrow.on_hit = b.hit_hook()
 	room.add_child(arrow)
 	arrow._apply_body_hit(enemy, hit, false)
+	arrow.free()
+	check(Elements.count(int(enemy.get_meta(Elements.MARKS, 0)), Elements.PHYSICAL) == 1,
+		"bow arrow applies Bleed once Sanguine Shot is active")
+	b.engine.replace_stacks({})
 	var thrown := Throw.new()
 	thrown.shooter = b.body
 	thrown.source_id = b.body.slot
 	thrown.damage = 20.0
-	thrown.on_hit = b.hit_hook()
+	thrown.on_hit = b.hit_hook({}, Elements.PHYSICAL, 0.0, Elements.LIFE, 0.0, "throw")
 	room.add_child(thrown)
 	thrown._apply_body_hit(enemy, hit, false)
 	thrown.free()

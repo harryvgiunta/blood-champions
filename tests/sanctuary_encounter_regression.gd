@@ -101,7 +101,7 @@ func play() -> void:
 		run.tick(DT)
 		await frames(2)
 		check(run.level_cleared and run.live_mobs().is_empty() and run._fire_live.is_empty()
-			and run._owed_chests.values().has(0), "boss pays the shared Key and dismisses the escort and its live fire")
+			and run._owed_chests.values().has(1), "boss stands the Warden's Hoard and dismisses the escort and its live fire")
 	mirror.clear()
 	run._close_run()
 	view.queue_free()

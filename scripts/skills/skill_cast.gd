@@ -4,6 +4,7 @@ extends Node3D
 const Combat = preload("res://scripts/combat.gd")
 const Elements = preload("res://scripts/elements.gd")
 const Feedback = preload("res://scripts/skills/skill_feedback.gd")
+const ProcEngine = preload("res://scripts/roguelite/proc_engine.gd")
 const MAX_TARGET_DISTANCE := 24.0
 const ECHO_INTERVAL := 0.125
 
@@ -58,8 +59,26 @@ func setup(scene: Node3D, caster, skill: String, handler, at: Vector3, point: Ve
 	weapon_damage = Combat.throw_damage(actor.rig) / Combat.THROW_DAMAGE
 	if is_instance_valid(run):
 		_field = run.director.pose_field()
-		_power = run.damage_multiplier() * (1.0 + run.engine.stat("throw_damage_mult"))
-		weapon_damage *= float(run.active_profile().get("damage_mult", 1.0))
+		var family_bonus := 0.0
+		var cap_extra := 1.25
+		if id in ["fireball", "fire_ray", "fire_nova", "flame_wall", "meteor", "fire_tornado", "phoenix", "pyromancer", "ember_edge"]:
+			family_bonus = run.engine.stat("spell_damage_mult")
+		elif id in ["bone_spear", "bone_shrapnel", "bone_prison", "soul_harvest", "corpse_explosion", "raise_dead", "summon_demon"]:
+			family_bonus = run.engine.stat("spell_damage_mult")
+			cap_extra = 1.35
+		elif id in ["arrow_rain", "barrage", "big_arrow"]:
+			family_bonus = run.engine.stat("arrow_damage_mult")
+			cap_extra = 1.20
+		elif id in ["earthsplitter", "blade_dance", "earthquake", "bladestorm", "whirling_axe", "impale"]:
+			family_bonus = run.engine.stat("melee_damage_mult")
+			cap_extra = 1.35
+		var raw_power: float = run.engine.stat("damage_mult") + family_bonus \
+			+ run.engine.stat("throw_damage_mult") \
+			+ (run.conditional_multiplier() - 1.0) + (run.timed_damage_multiplier() - 1.0)
+		_power = maxf(0.0, 1.0 + ProcEngine.diminish(raw_power, 0.65, cap_extra)) \
+			* run.engine.stat("compact_damage_factor")
+		var eff_local_pct := ProcEngine.diminish(run.local_phys_pct(), 0.55, 0.35)
+		weapon_damage = (weapon_damage + run.local_phys_flat()) * (1.0 + eff_local_pct) * float(run.active_profile().get("damage_mult", 1.0))
 	_ray.collision_mask = 1
 	_ray.hit_from_inside = true
 	_overlap.collision_mask = 2
@@ -133,7 +152,7 @@ func hit(unit: Node3D, base: float, element := Elements.PHYSICAL, crit_bonus := 
 	if run != null:
 		var roll: Dictionary = run.engine.roll_crit(crit_bonus)
 		crit = roll.crit
-		var multiplier: float = roll.mult + (crit_damage_bonus if crit else 0.0)
+		var multiplier: float = minf(4.2, float(roll.mult) + (crit_damage_bonus if crit else 0.0)) if crit else 1.0
 		amount *= multiplier * run.proximity_multiplier(center(unit))
 	elif crit_bonus > 0.0:
 		crit = actor.ability.proc_rng.randf() < crit_bonus
@@ -155,9 +174,10 @@ func hit(unit: Node3D, base: float, element := Elements.PHYSICAL, crit_bonus := 
 	if paid <= 0.0: return 0.0
 	if strike != null: strike.landed(unit, paid)
 	var serrated := id == "fan_of_knives" and level >= 3 and crit
+	var apply_element := not (id in ["arrow_rain", "barrage", "big_arrow"] and element == Elements.PHYSICAL)
 	if run != null:
-		run.skill_hit(unit, paid, element, crit, serrated)
-	elif unit.has_meta(&"admin_practice") and actor.practice_elements != null:
+		run.skill_hit(unit, paid, element, crit, serrated, apply_element)
+	elif unit.has_meta(&"admin_practice") and actor.practice_elements != null and apply_element:
 		actor.practice_elements.apply(unit, element, paid, actor.slot)
 	return paid
 

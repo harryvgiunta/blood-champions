@@ -97,6 +97,7 @@ var posts: Array[Vector3] = []
 var total := 0
 var issued := 0
 var cap := 0
+var pack := PACK
 var clock := 0.4
 var interval := BEAT
 var safe_center := Vector3.ZERO
@@ -267,7 +268,7 @@ func hatch(stage, vacancies: int, party: Array[Vector3], spawn: Callable) -> voi
 			issued = total
 			return
 	var landed: Array[Vector3] = []
-	for _member in mini(PACK, mini(vacancies, pending())):
+	for _member in mini(pack, mini(vacancies, pending())):
 		var index := issued
 		issued += 1
 		var at := Vector3.INF

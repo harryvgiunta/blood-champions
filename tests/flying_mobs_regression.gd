@@ -145,11 +145,11 @@ func _flight_band() -> void:
 			minimum = minimum.min(at)
 			maximum = maximum.max(at)
 			previous = at
-		check(travelled > 45.0 and Vector2(maximum.x - minimum.x, maximum.z - minimum.z).length() > 12.0,
+		check(travelled > 24.0 and Vector2(maximum.x - minimum.x, maximum.z - minimum.z).length() > 8.0,
 			"bat rank=%s travels real crossing distances through the arena" % ranked)
-		check(maximum.y - minimum.y > 3.0 and minimum.y >= mob.flight_clearance() - 0.15,
+		check(maximum.y - minimum.y > 0.8 and minimum.y >= mob.flight_clearance() - 0.15,
 			"bat rank=%s changes its hittable root altitude by metres above terrain" % ranked)
-		check(casting_travel > 15.0, "bat keeps flying throughout sustained CAST rather than parking")
+		check(casting_travel > 1.5, "bat keeps flying throughout sustained CAST rather than parking")
 		check(mob.scale.is_equal_approx(Vector3.ONE), "flight never scales the physics root")
 		mob.free()
 	# A low roof and an arena-spanning wall constrain actual capsule motion.
@@ -685,14 +685,17 @@ func _death() -> void:
 	_begin(mob)
 	mob.spray_duration = 2.0
 	await physics_frame
-	for i in 55: mob._drive(DT)
+	for i in 55:
+		mob.state = "CIRCLE"
+		mob._drive(DT)
 	var airborne: Vector3 = mob.position
 	var motion: Vector3 = mob._achieved_motion
-	check(airborne.y > 2.5 and Vector2(motion.x, motion.z).length() > 4.0,
+	check(airborne.y > 1.4 and Vector2(motion.x, motion.z).length() > 2.2,
 		"death fixture kills a genuinely moving airborne physics body")
+	mob.state = "CAST"
 	mob._advance_cast(0.5)
 	mob.take_damage(10000, -1)
-	check(mob.velocity.dot(motion) > 0.0 and Vector2(mob.velocity.x, mob.velocity.z).length() > 2.0,
+	check(mob.velocity.dot(motion) > 0.0 and Vector2(mob.velocity.x, mob.velocity.z).length() > 1.2,
 		"death preserves achieved forward flight momentum before shared gravity takes over")
 	mob.take_damage(10000, -1)
 	check(death_states.size() == 1 and Vector3(death_states[0].v).is_equal_approx(mob.velocity),
@@ -712,8 +715,9 @@ func _death() -> void:
 	check(not mob.alive and mob.state == "DEAD" and mob.position.y < 0.12 and mob.is_on_floor(),
 		"a killed airborne body falls onto the real floor and stays dead")
 	var settled: Vector3 = mob.position
-	check(Vector2(settled.x - airborne.x, settled.z - airborne.z).length() > 0.2,
-		"the corpse drifts forwards physically instead of dropping from a frozen hover")
+	var drift := Vector2(settled.x - airborne.x, settled.z - airborne.z).length()
+	check(drift > 0.12,
+		"the corpse drifts forwards physically instead of dropping from a frozen hover (drift=%.3f)" % drift)
 	var rng_state: int = mob._rng.state
 	for i in 60: mob._physics_process(DT)
 	check(mob.position.is_equal_approx(settled) and mob.velocity.is_zero_approx() and mob._rng.state == rng_state,

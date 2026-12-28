@@ -28,7 +28,7 @@ var _pointer := true
 func _init() -> void:
 	name = "InventoryBoard"
 	horizontal_scroll_mode = SCROLL_MODE_DISABLED
-	vertical_scroll_mode = SCROLL_MODE_AUTO
+	vertical_scroll_mode = SCROLL_MODE_RESERVE
 	follow_focus = true
 	size_flags_horizontal = SIZE_EXPAND_FILL
 	size_flags_vertical = SIZE_EXPAND_FILL

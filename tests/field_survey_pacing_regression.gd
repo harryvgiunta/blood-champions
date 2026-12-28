@@ -259,7 +259,9 @@ func _run() -> void:
 		director._reveal_gates_if_ready()
 		var serial := -1
 		for prop: Node3D in director._props:
-			if Props.prop_kind(prop) == "portal" and Props.payload_of(prop).get("biome") == "caves":
+			var payload := Props.payload_of(prop)
+			if Props.prop_kind(prop) == "portal" and payload.get("biome") == "caves" \
+					and not bool(payload.get("market", false)):
 				serial = int(prop.get_meta("serial"))
 				hero.global_position = prop.global_position + Vector3.RIGHT * 1.5
 				break
@@ -298,7 +300,9 @@ func _run() -> void:
 		director.level_cleared = true
 		director._reveal_gates_if_ready()
 		for prop: Node3D in director._props:
-			if Props.prop_kind(prop) == "portal" and Props.payload_of(prop).get("biome") == "caves":
+			var payload := Props.payload_of(prop)
+			if Props.prop_kind(prop) == "portal" and payload.get("biome") == "caves" \
+					and not bool(payload.get("market", false)):
 				hero.global_position = prop.global_position + Vector3.BACK
 				director.handle_request(1, {"t": "use", "serial": prop.get_meta("serial")})
 				break

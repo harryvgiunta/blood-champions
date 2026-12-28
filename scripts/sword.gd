@@ -3,7 +3,7 @@ extends Node3D
 ## overrides. +X is the leading edge and -Z the long axis from the primary fist.
 const Art := preload("res://scripts/weapon_art.gd")
 const MODELS := ["sword_short", "sword_arming", "sword_great", "club_makeshift",
-	"branch_heavy", "axe_makeshift", "javelin_iron"]
+	"branch_heavy", "axe_makeshift", "javelin_iron", "sword_makeshift"]
 const AXE_SKINS := ["hatchet_makeshift", "throwing_axe"]
 var blade_length := 0.8
 var sword_kind := 0

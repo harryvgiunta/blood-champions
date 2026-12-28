@@ -18,27 +18,22 @@ extends RefCounted
 const State = preload("res://scripts/player_state.gd")
 const Archer = preload("res://scripts/archer.gd")
 const Gear = preload("res://scripts/equipment_rules.gd")
+const StarterKits = preload("res://scripts/roguelite/starter_kits.gd")
 
 const RANGED := "ranged"
 const MELEE := "melee"
 const STAFF := "staff"
-const STARTER_RANGED := "bow_long"
+const STARTER_RANGED := "bow_twig"
 const STARTER_MELEE := "hatchet_makeshift"
-## The two pieces the arena issues free beside the starters: the ember staff and
-## the makeshift dagger (the catalog's own ironwood shiv, `dagger_makeshift`).
-## A free piece is fielded from level one by every player whatever their ledger
-## says: it is never locked or priced, and grants no saleable forge copy.
+const STARTER_SWORD := "sword_makeshift"
 const STARTER_STAFF := "staff_fire"
+const STARTER_BONE_STAFF := "staff_bone"
 const STARTER_DAGGER := "dagger_ironwood"
-## Shared development builds expose every practice weapon and shield, including
-## on existing profiles. Keep the normal prices and purchased rights intact.
-const DEV_UNLOCK_ALL := true
-## The baseline free pieces when development access is disabled. The ledger,
-## rack and run read the active policy through `is_default`.
-const FREE_IDS: Array[String] = [STARTER_RANGED, STARTER_MELEE, STARTER_STAFF,
-	STARTER_DAGGER]
-## Shields have key prices but never main-hand attack profiles.
-const SHIELD_KEYS: Dictionary[String, int] = {"shield_wood": 0, "shield_buckler": 2, "shield_kite": 4, "shield_tower": 6}
+## The Town Armory only offers the six starter kits; every real weapon beyond
+## them is earned inside a run from chests or the floor Peddler.
+const DEV_UNLOCK_ALL := false
+const FREE_IDS: Array[String] = StarterKits.WEAPON_IDS
+const SHIELD_KEYS: Dictionary[String, int] = {}
 
 const RARITY_COMMON := "common"
 const RARITY_EPIC := "epic"
@@ -50,16 +45,44 @@ const RARITY_LEGENDARY := "legendary"
 ## a piece whose whole purpose is a firing profile should be read in one place.
 const AUTHORED := {
 	STARTER_RANGED: {
-		# The war bow, free to every body that steps onto an island: the heaviest
-		# shaft in the armory on the slowest draw. `damage_mult` and `proc` are the
-		# longbow's own derived row, spelled out because a starter is authored.
-		"weapon_class": RANGED, "item_kind": "bow", "item_index": 2, "archetype": "starter_bow",
+		"weapon_class": RANGED, "item_kind": "bow", "item_index": 5, "archetype": "starter_bow",
+		"damage_mult": 0.90, "attack_mult": 0.95, "proc": 0.90, "pierce": 0,
+		"spread": 0.0, "projectile": "arrow", "homing": 0.0, "ricochet": 0,
+		"knockback": 0.85, "gore": 0.85, "throw_charges": 0, "throw_regen": 0.0,
+		"rarity": RARITY_COMMON, "unlock_cost": 0,
+		"description": "A bent forest sapling strung with raw sinew. Weak starter bow.",
+	},
+	"bow_long": {
+		"weapon_class": RANGED, "item_kind": "bow", "item_index": 2, "archetype": "war_bow",
 		"damage_mult": 1.36, "attack_mult": 1.0, "proc": 1.2, "pierce": 0,
 		"spread": 0.0, "projectile": "arrow", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.0, "gore": 1.0, "throw_charges": 0, "throw_regen": 0.0,
-		"rarity": RARITY_EPIC, "unlock_cost": 0,
-		"description": "The bow a prisoner walks out of the wood with. A two-second " +
-"draw, the hardest arrow among the bows, and a 1.2x proc coefficient.",
+		"rarity": RARITY_EPIC, "unlock_cost": 4,
+		"description": "Heavy heartwood war bow found in chests and Peddler shops.",
+	},
+	STARTER_SWORD: {
+		"weapon_class": MELEE, "item_kind": "sword", "item_index": 7, "archetype": "starter_sword",
+		"damage_mult": 1.0, "attack_mult": 1.0, "proc": 0.95, "pierce": 0,
+		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
+		"knockback": 0.95, "gore": 1.0, "throw_charges": 1, "throw_regen": 1.4,
+		"rarity": RARITY_COMMON, "unlock_cost": 0,
+		"description": "A hammered scrap-iron blade lashed to a rough oak hilt.",
+	},
+	STARTER_STAFF: {
+		"weapon_class": STAFF, "item_kind": "staff", "item_index": 0, "archetype": "staff",
+		"damage_mult": 1.0, "attack_mult": 1.0, "proc": 1.1, "pierce": 0,
+		"spread": 0.0, "projectile": "spell", "homing": 0.0, "ricochet": 0,
+		"knockback": 1.0, "gore": 1.0, "throw_charges": 0, "throw_regen": 0.0,
+		"rarity": RARITY_COMMON, "unlock_cost": 0,
+		"description": "Charred oak starter staff. Casts Fireball on RMB.",
+	},
+	STARTER_BONE_STAFF: {
+		"weapon_class": STAFF, "item_kind": "staff", "item_index": 1, "archetype": "staff",
+		"damage_mult": 1.0, "attack_mult": 1.0, "proc": 1.1, "pierce": 0,
+		"spread": 0.0, "projectile": "spell", "homing": 0.0, "ricochet": 0,
+		"knockback": 1.0, "gore": 1.0, "throw_charges": 0, "throw_regen": 0.0,
+		"rarity": RARITY_COMMON, "unlock_cost": 0,
+		"description": "Lashed bone starter staff. Casts Bone Spear on RMB.",
 	},
 	STARTER_MELEE: {
 		"weapon_class": MELEE, "item_kind": "sword", "item_index": 5, "archetype": "hatchet",
@@ -187,17 +210,15 @@ static func all_ids() -> Array[String]:
 
 
 static func armory_ids() -> Array[String]:
-	var ids := all_ids()
-	ids.append_array(SHIELD_KEYS.keys())
-	return ids
+	return StarterKits.WEAPON_IDS.duplicate()
 
 
 static func armory_slot(id: String) -> String:
-	if SHIELD_KEYS.has(id): return "off"
-	return "main" if has(id) else ""
+	return "main" if StarterKits.is_starter_weapon(id) else ""
+
 
 static func armory_fits_slot(id: String, slot: String) -> bool:
-	return not armory_slot(id).is_empty() and Gear.allowed(State.ITEMS.get(id, {}), slot)
+	return slot == "main" and StarterKits.is_starter_weapon(id)
 
 
 
@@ -221,26 +242,18 @@ static func class_of(weapon_id: String) -> String:
 
 ## Whether the player fields the piece from level one whatever their ledger says.
 static func is_default(weapon_id: String) -> bool:
-	if DEV_UNLOCK_ALL:
-		return not armory_slot(weapon_id).is_empty()
-	return FREE_IDS.has(weapon_id) or SHIELD_KEYS.get(weapon_id, -1) == 0
+	return StarterKits.is_starter_weapon(weapon_id)
 
 
-## Every piece a player fields from the first level. A fresh copy each call: the
-## ledger, the rack and the admin board all walk it and some of them sort it.
 static func default_ids() -> Array[String]:
-	if DEV_UNLOCK_ALL:
-		return armory_ids()
-	var ids := FREE_IDS.duplicate()
-	for id: String in SHIELD_KEYS:
-		if is_default(id): ids.append(id)
-	return ids
+	return StarterKits.WEAPON_IDS.duplicate()
 
 
-## The pool the Unlock Totem draws from: every piece that is not a starter.
+## No weapon in the starter armory is locked behind town keys; every non-starter
+## weapon is earned via chests and Peddlers inside runs.
 static func unlock_pool() -> Array[String]:
 	var out: Array[String] = []
-	for id in all_ids():
+	for id in armory_ids():
 		if not is_default(id):
 			out.append(id)
 	return out

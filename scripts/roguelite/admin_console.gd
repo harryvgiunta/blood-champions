@@ -394,6 +394,7 @@ func _build_switches() -> void:
 			_head(_left, "THE RUN")
 			_button(_left, "TO HEARTHSTEAD", "DangerButton", _on_town)
 			_button(_left, "NEXT LEVEL  ·  PORTAL", "PrimaryButton", _on_next_level)
+			_button(_left, "VISIT MARKET", "Button", _on_market)
 			_button(_left, "NEXT BOSS", "Button", _on_next_boss)
 			_head(_left, "FLOOR")
 			var row := HBoxContainer.new()
@@ -680,6 +681,10 @@ func _on_town() -> void:
 
 func _on_next_level() -> void:
 	_say(_call("admin_goto_level", [_level() + 1]))
+
+
+func _on_market() -> void:
+	_say(_call("admin_goto_market"))
 
 
 func _on_next_boss() -> void:

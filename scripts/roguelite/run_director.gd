@@ -1,6 +1,7 @@
 class_name RunDirector
 extends Node
 const SkillRules = preload("res://scripts/skills/skill_rules.gd")
+const SkillFeedback = preload("res://scripts/skills/skill_feedback.gd")
 const MobSenses = preload("res://scripts/mob_senses.gd")
 ## The run director owns the expedition through Forest, Cave and Sanctuary, from the
 ## Start Run Portal to victory or a party wipe, with host-authoritative rewards.
@@ -42,6 +43,8 @@ const Props = preload("res://scripts/roguelite/roguelite_props.gd")
 const ProcFx = preload("res://scripts/roguelite/proc_fx.gd")
 const ProcProjectile = preload("res://scripts/roguelite/proc_projectile.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
+const LecternTree = preload("res://scripts/roguelite/lectern_tree.gd")
+const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
 const ShopStock = preload("res://scripts/roguelite/shop_stock.gd")
 const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
@@ -57,6 +60,7 @@ const ThrownScript = preload("res://scripts/thrown_weapon.gd")
 const WatcherScript = preload("res://scripts/warband/cage_watcher.gd")
 const ArcherScript = preload("res://scripts/warband/watcher_archer.gd")
 const CasterScript = preload("res://scripts/warband/watcher_caster.gd")
+const LichScript = preload("res://scripts/warband/the_lich.gd")
 const DemonFireScript = preload("res://scripts/warband/demon_fire.gd")
 const DevilScript = preload("res://scripts/devil_mob.gd")
 const FlyingScript = preload("res://scripts/flying_mob.gd")
@@ -69,6 +73,7 @@ const Brood = preload("res://scripts/roguelite/blood_spawn_brood.gd")
 const FieldRelics = preload("res://scripts/roguelite/field_relics.gd")
 const Fortune = preload("res://scripts/roguelite/fortune_pickup.gd")
 const EliteConductor = preload("res://scripts/roguelite/elites/elite_conductor.gd")
+const MobArchetypes = preload("res://scripts/roguelite/elites/mob_archetypes.gd")
 const InfernalMirror = preload("res://scripts/roguelite/infernal_mirror.gd")
 const CloneScript = preload("res://scripts/ranger_clone.gd")
 const CloneAi = preload("res://scripts/clone_ai.gd")
@@ -82,18 +87,31 @@ const FINAL_LEVEL := 30
 const COMBAT_GATE_COUNT := 3
 const FLOOR_SHAPES := 5
 const BOSS_EVERY := LEVELS_PER_ISLAND
-## Local to each biome. The last stop is the full pre-boss shop.
-const SHOP_STOPS := [3, 6, 9]
-## The market carries fewer wares than the full shop; both add `shop_offers`.
-const MARKET_WARES := 5
-const SHOP_WARES := 6
 ## On the flat reward patch, beyond interaction reach of the main counter.
 const MARKET_FLANK := 4.2
 const REROLL_BASE := 20
-## Lesson allowances are personal and refresh at every stop.
-const MARKET_LESSONS := 2
-const SHOP_LESSONS := 3
-const COMPACTS_PER_STOP := 2
+const REROLL_PER_LEVEL := 12
+const REROLL_GROWTH := 1.45
+## Post-clear Risk Shrine standing beside the exit portal(s): empowers the NEXT
+## level with 2x/3x/4x/5x of its entire roster (monsters, elites, bosses & brood)
+## paired with a Common, Uncommon, Rare, or Legendary Risk Shrine Chest on clear.
+## Base spawn chance is 35% (upgradeable up to 100% via the Portals Lectern tree).
+## Early floors are exclusively 2x; 3x/4x/5x unlock deeper in the run while 2x
+## remains the most common roll unless upgraded in the Portals tree.
+const RISK_SHRINE_CHANCE := 0.35
+const RISK_TIERS := [
+	{"mult": 2, "tier": Mods.RARITY_COMMON,    "min_next_level": 2,  "weight": 68},
+	{"mult": 3, "tier": Mods.RARITY_UNCOMMON,  "min_next_level": 6,  "weight": 18},
+	{"mult": 4, "tier": Mods.RARITY_RARE,      "min_next_level": 11, "weight": 9},
+	{"mult": 5, "tier": Mods.RARITY_LEGENDARY, "min_next_level": 16, "weight": 5},
+]
+const MAX_INITIAL_CROWD := 36
+## Optional Blood Arena portal randomly spawns beside the forward gate on cleared
+## floors (base 25%, upgradeable up to 100% via the Portals Lectern tree).
+const BLOOD_ARENA_PORTAL_CHANCE := 0.25
+const BLOOD_ARENA_KILL_GOLD_MULT := 2.0
+const BLOOD_ARENA_CLEAR_GOLD_MULT := 2.5
+const BLOOD_ARENA_CHEST_GOLD_MULT := 1.75
 ## Only the Hollow's initial formation is limited. Its entire rolled queue
 ## arrives on the clock regardless of how many earlier enemies survived.
 const CAVE_OPENING_GROUND := 2
@@ -103,7 +121,7 @@ const CAVE_HATCH_SECONDS := 1.5
 ## party's own line keeps clear of it. A crowd that stood on the party's heads
 ## would be an ambush, not a map to clear.
 const MAP_SWEEP_MARGIN := 5.0
-const MAP_SWEEP_PARTY_CLEAR := 9.0
+const MAP_SWEEP_PARTY_CLEAR := 12.0
 
 ## The Pit's queue delivers one duellist at a time.
 ## The level's opening rhythm, one wait per body, as tuned: the first waits ten
@@ -111,14 +129,14 @@ const MAP_SWEEP_PARTY_CLEAR := 9.0
 ## every body past the tenth comes at the tail. The waits keep the front of the
 ## queue slow and turn quick only at the end - not a straight ten-to-one ramp.
 ## These are the tuned seconds; `spawn_interval` scales them by `LEVEL_LENGTH`.
-const SPAWN_STEPS := [10.0, 9.0, 8.0, 7.0, 6.0, 5.0, 4.0, 3.2, 2.2, 1.0]
+const SPAWN_STEPS := [4.5, 4.0, 3.6, 3.2, 2.8, 2.4, 2.0, 1.8, 1.4, 1.0]
 const PLACEMENT_RETRY_SECONDS := 0.5
 ## A level is half the fight it was tuned as. `LEVEL_LENGTH` scales the bodies a
 ## level spends and the waits between them together, so the clock halves with the
 ## count: half the mobs arrive at the same press a second, and the level is simply
 ## twice as short. One number, because a shorter level that kept its old queue
 ## would be a shorter level only after the tenth body.
-const LEVEL_LENGTH := 0.5
+const LEVEL_LENGTH := 1.0
 ## The tail a queued wave settles at, after that scale: every body past the
 ## tenth comes at this wait. The opening wait is `SPAWN_STEPS[0]` at the same
 ## scale, and only a level that queues a wave ever asks for it.
@@ -159,9 +177,14 @@ const NO_SAFE_RING := Vector3.INF
 const LEVEL_BUDGET := 26.0 * LEVEL_LENGTH
 const ISLAND_GROWTH := 1.26
 const WAVE_GROWTH := 1.13
-const OPENING_SPAWN_SCALE := 0.5
+const ENEMY_COUNT_SCALE := 0.75
+const OPENING_SPAWN_SCALE := 0.75
 const LIGHT_FOREST_START := 5
-const LIGHT_FOREST_SCALE := 0.25
+const LIGHT_FOREST_SCALE := 0.75
+const EARLY_SPAWN_MAX_LEVEL := 5
+const EARLY_SPAWN_INTERVAL_MULT := 4.5
+const EARLY_BROOD_PACK := 2
+const EARLY_EMPTY_FIELD_WAIT := 0.75
 const BOSS_COST := 10.0
 ## One regular flyer per three levels. The Caldera starts its own progression.
 const FLYING_LEVEL_STEP := 3
@@ -170,7 +193,7 @@ const FLYING_LEVEL_STEP := 3
 ## it by the opening island's last level: the ramp is the first island's own
 ## length, so the next island keeps the curve untouched. Only the pool is eased -
 ## `rate` is not, because a soft opening is a shorter fight, not a slower one.
-const OPENING_HEALTH_SCALE := 0.7
+const OPENING_HEALTH_SCALE := 0.72
 
 ## The island's edge is not a wall. A body may walk out past the treeline into the
 ## fog - the ground runs `RogueliteStage.OUTER_DEPTH` further - and this is what
@@ -229,8 +252,7 @@ const FACTIONS := {
 ## The faction's final wave draws one boss from its seeded pool.
 const BOSSES := {
 	"watchers": [
-		{"kind": "archer", "species": "hollow_warden", "cost": BOSS_COST, "boss": true},
-		{"kind": "flying", "species": "cursed_grimoire", "cost": BOSS_COST, "boss": true},
+		{"kind": "lich", "species": "the_lich", "cost": BOSS_COST, "boss": true},
 	],
 	"demons": [
 		{"kind": "devil", "species": "gargoyle", "cost": BOSS_COST, "boss": true},
@@ -299,7 +321,7 @@ const FACTION_OPENING := {
 ## Where the three gates stand: a shallow arc past the reward cluster, 24 degrees
 ## between neighbours so the arches never touch and a line of sight from the
 ## chest reads all three.
-const GATE_REACH := 9.5
+const GATE_REACH := 13.5
 const GATE_FAN := 0.4189
 
 var world = null
@@ -345,8 +367,8 @@ var boss_level := false
 # Settle the faction boss's spent casualty receipt outside the damage stack,
 # after the wipe check (a final rupture can hit both sides).
 var _boss_fell := false
-## A market or the full shop: an optional brood outside the protected stalls.
-## `market_level` is the light version at 3 and 6; `shop_level` covers all stops.
+## The uncounted market floor. `shop_level` means a trading floor is live (the
+## market); `market_level` marks it as the market. Both are false on fights.
 var shop_level := false
 var market_level := false
 ## A guest's copy of the host's purse. The host reads its own `Warband` total;
@@ -388,6 +410,10 @@ var _rite_rng := RandomNumberGenerator.new()
 ## `run_seed` and the level, so a "roll again" press is the one thing that has to
 ## move the seed: it is folded into the gate's own seed and reset with the run.
 var _gate_salt := 0
+## The exact next-level contracts rolled when a match settled. The market
+## re-stands these portals instead of rolling again, so shopping never changes
+## the destinations or promises waiting on the other side.
+var _board_contracts: Array[Dictionary] = []
 ## Which bodies have already been paid the chest's gold/armour. A choice chest
 ## is opened again by the same body until it picks; the payout happens once.
 var _chest_paid: Dictionary = {}
@@ -397,6 +423,20 @@ var _chest_paid: Dictionary = {}
 var _owed_chests: Dictionary[int, int] = {}
 ## True once this level's first reward chest has raised the downed.
 var _level_raised := false
+## Opt-in Risk Shrine state: pending arms the next floor through the portal;
+## active reflects the multiplier running on the current floor.
+var _pending_risk_mult := 0
+var _pending_risk_tier := ""
+var _risk_shrine_active := false
+var _risk_chest_stood := false
+var _floor_clear_paid := false
+var _floors_without_gear_chest := 0
+var _risk_curse := ""
+var _risk_mult := 0
+var _risk_reward_tier := ""
+var _risk_shrine_serial := 0
+## Carrot-on-a-stick pity counter: floors elapsed since last high-tier pivot weapon drop.
+var _floors_since_pivot := 0
 
 var _rng := RandomNumberGenerator.new()
 var _fortune_rng := RandomNumberGenerator.new()
@@ -445,6 +485,8 @@ var _placement_retry := 0.0 # Backpressure on a full floor, not the wave's clock
 ## queue's own progress (`spawn_interval`).
 var _spawn_done := 0
 var _retarget_clock := 0.0
+var _archetype_clock := 0.0
+var _vibrant_fx_clock := 0.0
 var _serial := 0
 var _mob_serial := 0
 var _down_clock := 0.0
@@ -606,10 +648,14 @@ func pose_field() -> int:
 
 
 func _request_door(biome: String, chosen_seed: int, index: int, target: int,
-		variation: int, contract: Dictionary) -> void:
+		variation: int, contract: Dictionary, market: bool = false) -> void:
 	_next_ticket += 1
 	var plan := {"t": "gate_prepare", "ticket": _next_ticket, "biome": biome,
 		"seed": chosen_seed, "index": index, "level": target, "variation": variation}
+	if market:
+		plan["market"] = true
+	if bool(contract.get("blood_arena", false)):
+		plan["blood_arena"] = true
 	_broadcast(plan)
 	_prepare(plan, contract)
 
@@ -641,15 +687,29 @@ func _prepare(plan: Dictionary, contract: Dictionary = {}) -> void:
 	if job != _work:
 		return
 	var party := _collect_party()
-	var starting: bool = plan.level == 1
-	if party.is_empty() or (starting and run_active) or (not starting and (
-			not run_active or level + 1 != plan.level or run_seed != plan.seed
-			or not (level_cleared or shop_level) or not _opened.has("chest"))):
+	var market: bool = bool(plan.get("market", false))
+	var blood_arena: bool = bool(plan.get("blood_arena", false))
+	var starting: bool = plan.level == 1 and not market and not blood_arena
+	var stale := party.is_empty() or (starting and run_active)
+	if not stale:
+		if market:
+			stale = not run_active or market_level or level != int(plan.level) \
+				or run_seed != plan.seed or not level_cleared or not _opened.has("chest") \
+				or _board_contracts.is_empty()
+		elif blood_arena:
+			stale = not run_active or biome_id == "arena" or level != int(plan.level) \
+				or run_seed != plan.seed or not (level_cleared or shop_level) or not _opened.has("chest")
+		elif not starting:
+			stale = not run_active or level + 1 != plan.level or run_seed != plan.seed \
+				or not (level_cleared or shop_level) or not _opened.has("chest")
+	if stale:
 		_cancel_door()
 		return
 	_stage_ticket = plan.ticket
 	if starting:
 		_open_run(plan.seed, party, job.stage)
+	elif market:
+		_enter_market(plan.biome, job.stage)
 	else:
 		_enter_level(plan.level, plan.index, plan.biome, contract, job.stage)
 	_broadcast_gate_open()
@@ -667,7 +727,7 @@ func _broadcast_gate_open() -> void:
 # see a half-formed wave. Its first live step is still after _field_crowd.
 func _prepare_crowd(plan: Dictionary, contract: Dictionary, job: GatePreparation) -> void:
 	var step := posmod(int(plan.level) - 1, LEVELS_PER_ISLAND) + 1
-	if plan.biome not in RUN_BIOMES or step in SHOP_STOPS:
+	if bool(plan.get("market", false)) or plan.biome not in RUN_BIOMES:
 		return
 	var dice := RandomNumberGenerator.new()
 	var rites := RandomNumberGenerator.new()
@@ -864,8 +924,10 @@ func _open_run(chosen_seed: int, built: Array, prepared: RogueliteStage) -> void
 	_rng.seed = run_seed
 	run_active = true
 	# Commit once on the host, never on a pending portal request, floor
-	# transition or late join. The opening state carries the new balance.
+	# transition or late join. The opening state carries the fresh session balance
+	# and empty run supplies.
 	world.warband.reset_gold()
+	world.warband.reset_supplies()
 	gold_mirror = gold()
 	run_started.emit()
 	stage_index = 0
@@ -884,11 +946,23 @@ func _open_run(chosen_seed: int, built: Array, prepared: RogueliteStage) -> void
 	_lessons_used.clear()
 	_shop_rolls.clear()
 	_chest_paid.clear()
+	_pending_risk_mult = 0
+	_pending_risk_tier = ""
+	_risk_shrine_active = false
+	_risk_chest_stood = false
+	_floor_clear_paid = false
+	_risk_curse = ""
+	_risk_mult = 0
+	_risk_reward_tier = ""
+	_risk_shrine_serial = 0
+	_floors_since_pivot = 0
+	_floors_without_gear_chest = 0
 	active_contract.clear() # The starter promise needs the entering players' equipment.
 	_route_rng.seed = run_seed
 	_rite_rng.seed = run_seed ^ RITE_SALT
 	_fortune_rng.seed = run_seed ^ 0x4672746e
 	_gate_salt = 0
+	_board_contracts.clear()
 	# The crowd the last run's frames earned is not this machine's answer for this
 	# one: the island measures its own frame before it thins anything.
 	_earned_cap = 0
@@ -967,16 +1041,17 @@ func _warm_every_crowd() -> void:
 		DevilScript.warm_creatures(devils)
 
 
-## Begin the level the run's counters currently name. A combat level rolls its
-## wave; the shop level rolls nothing and stands the stalls; the boss level rolls
-## the boss and its escort. Only the opening group is posted immediately.
+## Begin the counted level the run's counters currently name. A combat level
+## rolls its wave; the boss level rolls the boss and its escort. Only the opening
+## group is posted immediately. The market has its own uncounted constructor.
 func _begin_level() -> void:
 	_floor_serial += 1
 	level = stage_index * LEVELS_PER_ISLAND + wave
 	var kind := _kind_for_level(level)
-	market_level = kind == "market"
-	shop_level = market_level or kind == "shop"
-	boss_level = kind == "boss"
+	var is_blood_arena := biome_id == "arena" and bool(active_contract.get("blood_arena", false))
+	market_level = false
+	shop_level = false
+	boss_level = kind == "boss" and not is_blood_arena
 	level_cleared = false
 	wave_active = false
 	queue_clear()
@@ -989,19 +1064,23 @@ func _begin_level() -> void:
 		active_contract = _starter_contract()
 	_trial = active_contract.get("trial_params", {})
 	_trial_clock = 0.0
-	if shop_level:
-		# Guests clear the previous level's props on this state, before the new
-		# stop's chests arrive.
-		_broadcast_state()
-		_spawn_shop_level(market_level)
-		_prepare_brood()
-		var line := "Kit up and claim your chest to reveal the boss gates."
-		if market_level:
-			if field_relics != null:
-				field_relics.begin_floor()
-			line = "Break fountains to heal. Trade and claim your chest to reveal the gates."
-		_status(line, 5.0)
-		return
+	var carried_mult := int(_trial.get("risk_mult", 0))
+	var carried_tier := str(_trial.get("risk_tier", ""))
+	if carried_mult < 2 and _pending_risk_mult >= 2:
+		carried_mult = _pending_risk_mult
+		carried_tier = _pending_risk_tier
+		_trial = _trial.duplicate(true)
+		_trial["risk_mult"] = carried_mult
+		_trial["risk_tier"] = carried_tier
+	_pending_risk_mult = 0
+	_pending_risk_tier = ""
+	_risk_shrine_active = carried_mult >= 2
+	_risk_chest_stood = false
+	_floor_clear_paid = false
+	_risk_mult = clampi(carried_mult, 2, 5) if _risk_shrine_active else 0
+	_risk_reward_tier = (carried_tier if not carried_tier.is_empty() else _risk_tier_for_mult(_risk_mult)) if _risk_shrine_active else ""
+	_risk_curse = ("%d× Level" % _risk_mult) if _risk_shrine_active else ""
+	_risk_shrine_serial = 0
 	wave_active = true
 	# State owns teardown on a guest. Announce the new field BEFORE its first
 	# reliable mob event, or the following state discards the new map sweep.
@@ -1018,20 +1097,54 @@ func _begin_level() -> void:
 	_prepare_brood()
 	if biome_id in RUN_BIOMES:
 		_field_crowd()
+	_stand_camp_props()
 	if field_relics != null:
 		field_relics.begin_floor()
 	# The combat plate owns the live count; a birth or rupture changes it.
 	# Don't keep a stale opening faction tally beside the actual total.
 	var order := "Sweep the ground and its nests."
-	if biome_id == "arena": order = "Hold the pit against the brood."
-	elif not stands_whole_map(): order = "Defeat the incoming waves and clear the nests."
-	_status("Defeat the faction boss for its hoard and Key chest." if boss_level else order)
+	if _risk_shrine_active:
+		order = "%d× RISK LEVEL  ·  %d× MONSTERS, ELITES & BOSSES  ·  %s CHEST ON CLEAR!" % [
+			_risk_mult, _risk_mult, _risk_reward_tier.to_upper()]
+	elif biome_id == "arena":
+		order = "THE BLOOD ARENA  ·  2× KILL GOLD & CHAMPION'S HOARD  ·  HOLD THE PIT!"
+	elif not stands_whole_map():
+		order = "Defeat the incoming waves and clear the nests."
+	if boss_level and not _risk_shrine_active:
+		_status("Defeat the faction boss for its hoard and Key chest.")
+	else:
+		_status(order, 5.0 if _risk_shrine_active else 3.5)
 	_broadcast_state()
 
 
 # Both the private entry and a direct tool roll exactly this roster. Preview
 # dice are independent: cancelling a door cannot spend the live field's RNG.
+# A Risk Shrine multiplier (2x..5x) literally multiplies the entire level's
+# monsters, flyers, elites, and bosses by rolling N full level copies.
 func _roll_wave(at_level: int, biome: String, budget: float, params: Dictionary,
+		dice: RandomNumberGenerator, rites: RandomNumberGenerator) -> Array[Dictionary]:
+	var risk_mult := clampi(int(params.get("risk_mult", 1)), 1, 5)
+	if risk_mult <= 1:
+		return _roll_single_wave(at_level, biome, budget, params, dice, rites)
+	var bosses_list: Array[Dictionary] = []
+	var elites_list: Array[Dictionary] = []
+	var regulars_list: Array[Dictionary] = []
+	for _copy in risk_mult:
+		for spec: Dictionary in _roll_single_wave(at_level, biome, budget, params, dice, rites):
+			if bool(spec.get("boss", false)):
+				bosses_list.append(spec)
+			elif bool(spec.get("elite", false)):
+				elites_list.append(spec)
+			else:
+				regulars_list.append(spec)
+	var rolled: Array[Dictionary] = []
+	rolled.append_array(bosses_list)
+	rolled.append_array(elites_list)
+	rolled.append_array(regulars_list)
+	return rolled
+
+
+func _roll_single_wave(at_level: int, biome: String, budget: float, params: Dictionary,
 		dice: RandomNumberGenerator, rites: RandomNumberGenerator) -> Array[Dictionary]:
 	var rolled: Array[Dictionary] = []
 	var extra := int(params.get("extra_elites", 0))
@@ -1039,13 +1152,17 @@ func _roll_wave(at_level: int, biome: String, budget: float, params: Dictionary,
 	var faction := str(StageScript.biome(biome).faction)
 	var sanctuary := biome == "sanctuary"
 	var escort: Array = FACTIONS[faction]
-	if step == BOSS_EVERY:
+	if step == BOSS_EVERY and not bool(params.get("blood_arena", false)):
 		var pool: Array = BOSSES[faction]
 		var boss: Dictionary = pool[dice.randi_range(0, pool.size() - 1)].duplicate(true)
 		rolled.append(_draw_rite(boss, at_level, rites))
 		budget -= BOSS_COST
-	elif step >= 2:
+	elif step >= 2 or int(params.get("risk_mult", 1)) >= 2:
 		extra += 1
+		if at_level >= 3 and step != BOSS_EVERY:
+			extra += 1
+		if at_level >= 11 and step != BOSS_EVERY:
+			extra += 1
 	# Reserve the normal flyer slots before charging the guaranteed elite.
 	# On a small floor the elite can be the last spend across the budget,
 	# rather than a costly elite randomly removing the first flying threat.
@@ -1124,7 +1241,7 @@ func _prepare_brood() -> void:
 		if is_instance_valid(market_dummy): fixtures.append(market_dummy.global_position)
 		# Reserve safe ground for the exits now, without creating any visible
 		# doorway, label, lamp, collider or interaction before the chests settle.
-		for slot in COMBAT_GATE_COUNT:
+		for slot in 3:
 			fixtures.append(stage.gate_point(slot, GATE_FAN, GATE_REACH))
 		fixtures.append_array(stage.entry_posts(maxi(1, players.size())))
 	var seed_value := (run_seed ^ (level * 104729) ^ biome_id.hash()) & 0x7fffffff
@@ -1134,12 +1251,21 @@ func _prepare_brood() -> void:
 	if biome_id == "caves" and wave_active and not boss_level:
 		_brood.interval = CAVE_HATCH_SECONDS
 		_brood.clock = _brood.interval
+	var early_pace := early_spawn_interval_mult(level)
+	if early_pace > 1.0 and not shop_level:
+		_brood.interval *= early_pace
+		_brood.clock = _brood.interval
+		if level <= EARLY_SPAWN_MAX_LEVEL:
+			_brood.pack = EARLY_BROOD_PACK
 	# Fewer at once in the opening; larger parties get more packs, not an
 	# unbounded number of live bodies around the shop or boss.
 	_brood.cap = mini(_brood.cap, roundi(_brood.cap * population))
 	if _trial.get("id") == "tide":
 		_brood.total += int(_brood.total / 2)
 		_brood.cap += 4
+	if _risk_shrine_active and _risk_mult >= 2:
+		_brood.total *= _risk_mult
+		_brood.cap = mini(_brood.cap * _risk_mult, 18)
 
 
 func stands_whole_map() -> bool:
@@ -1148,8 +1274,12 @@ func stands_whole_map() -> bool:
 
 ## The roll reserves flyers first. Taking a simple prefix would still open with
 ## a flock. Select one special and a few ground troops without rerolling either.
+## For huge 3x-5x risk floors on whole-map biomes, cap the initial simultaneous
+## burst at MAX_INITIAL_CROWD (keeping all bosses & elites upfront) and stream
+## remaining reinforcements smoothly via _tick_spawn.
 func _opening_pack(rolls: Array[Dictionary], biome: String) -> Array[Dictionary]:
-	if biome != "caves": return rolls
+	if biome != "caves":
+		return rolls if rolls.size() <= MAX_INITIAL_CROWD else rolls.slice(0, MAX_INITIAL_CROWD)
 	var pack: Array[Dictionary] = []
 	var ground := CAVE_OPENING_GROUND + party_size() - 1
 	var special_available := true
@@ -1212,29 +1342,61 @@ func _party_ground() -> Array[Vector3]:
 	return out
 
 
-## A shop stop stands its business before the optional perimeter hatch. Trading
-## and the gates never depend on clearing it. The market's second counter
-## points at the same personal gear shelf, never a second roll or receipt.
-func _spawn_shop_level(market: bool = false) -> void:
+## The market is its own floor and never advances the level counter. It stands
+## the stalls and the exact next-level portals already rolled when the match
+## settled, so shopping cannot reroll the destinations or their promises.
+func _enter_market(market_biome: String, prepared: RogueliteStage = null) -> void:
+	_begin_island(market_biome, [], prepared)
+	_begin_market()
+
+
+func _begin_market() -> void:
+	_floor_serial += 1
+	# level, wave, stage_index and run_biome_id stay on the settled match.
+	market_level = true
+	shop_level = true
+	boss_level = false
+	level_cleared = false
+	wave_active = false
+	queue_clear()
+	_roster.clear()
+	_spawn_done = 0
+	_trial = {}
+	active_contract = {}
+	_clear_stage_props()
+	_free_mobs()
+	# The market keeps no reward chest: its exits are the next level's own
+	# portals, already open and unchanged from the cleared match's board.
+	_opened["chest"] = true
+	_broadcast_state()
+	_stand_market()
+	_stand_gates(_board_contracts)
+	_prepare_brood()
+	if field_relics != null:
+		field_relics.begin_floor()
+	_status("Kit up and break fountains, then take one of the same gates onward.", 5.0)
+
+
+## Stand the market's counters before the optional perimeter hatch. Trading and
+## the gates never depend on clearing it. The second counter points at the same
+## personal gear shelf, never a second roll or receipt.
+func _stand_market() -> void:
 	var stock := {}
 	for peer in player_peers():
-		stock[peer] = _shop_wares(players[peer], market)
+		stock[peer] = _shop_wares(players[peer])
 	var shop_payload := {
 		"stock": stock,
-		"market": market,
-		"label": "THE MARKET" if market else "THE SHOP ISLAND",
+		"market": true,
+		"label": "THE MARKET",
 	}
 	var shop = _spawn_prop("shop", stage.reward_point(0, 4, 3.2), shop_payload)
 	if shop != null:
 		var serial := int(shop.get_meta("serial"))
 		shop_wares[serial] = stock
 		_broadcast_prop(shop, "shop", shop_payload)
-		if market:
-			var gear_payload := {"shop_serial": serial, "label": "GEAR STALL"}
-			var gear := _spawn_prop(Props.GEAR_STALL, shop.global_position + Vector3.LEFT * MARKET_FLANK, gear_payload)
-			_broadcast_prop(gear, Props.GEAR_STALL, gear_payload)
-	_stand_chests()
-	_reveal_gates_if_ready()
+		var gear_payload := {"shop_serial": serial, "label": "GEAR STALL"}
+		var gear := _spawn_prop(Props.GEAR_STALL, shop.global_position + Vector3.LEFT * MARKET_FLANK, gear_payload)
+		_broadcast_prop(gear, Props.GEAR_STALL, gear_payload)
 
 
 func _build_stage(prepared: RogueliteStage = null, destination: int = 0) -> void:
@@ -1377,6 +1539,9 @@ func _add_runner(peer: int) -> void:
 		else:
 			_dress_weapon(body, player_id, run.weapon_id)
 	else:
+		run.ensure_weapon_piece()
+		run.engine.set_worn(run.worn_all())
+		run._sync_weapon_default_slots("")
 		_dress_weapon(body, player_id, run.weapon_id)
 	if _pending_inventory.has(peer):
 		_receive_inventory(_pending_inventory[peer])
@@ -1401,7 +1566,7 @@ func peer_field_ready(peer: int) -> void:
 		_move_party_in([players[peer].body], [best])
 		for serial in shop_wares:
 			var stock: Dictionary = shop_wares[serial]
-			stock[peer] = _shop_wares(players[peer], market_level)
+			stock[peer] = _shop_wares(players[peer])
 			_send_stock(serial, peer)
 		_send_state_to(peer, true)
 
@@ -1441,8 +1606,12 @@ func refresh_runner_gear(body) -> bool:
 	if not is_instance_valid(run):
 		return false
 	var gear: Dictionary = world.warband.roster.equipped_of(run.player_id)
-	if not _client:
-		run.set_weapon(str(gear.get("main", "")))
+	var roster_main := str(gear.get("main", ""))
+	if not _client and (run.weapon_piece.is_empty() or roster_main != str(run._roster_main_id)):
+		run._roster_main_id = roster_main
+		if roster_main != run.weapon_id:
+			run.weapon_piece = {}
+		run.set_weapon(roster_main)
 	_dress_weapon(body, run.player_id, run.weapon_id)
 	if not _client:
 		_publish_inventory(run)
@@ -1464,22 +1633,33 @@ func _dress_weapon(body, player_id: int, weapon_id: String) -> bool:
 		gear = world.warband.roster.equipped_of(player_id)
 	var off_id := str(gear.get("off", ""))
 	var run = player_for(body)
+	if is_instance_valid(run) and run.can_dual_wield() and not run.off_weapon_id.is_empty() \
+			and PlayerScript.is_one_hand_melee_id(weapon_id) and PlayerScript.is_one_hand_melee_id(run.off_weapon_id):
+		off_id = run.off_weapon_id
 	var pieces := {}
-	for armor_slot in ArmorData.SLOTS:
-		var won: Dictionary = run.armor_piece(str(armor_slot)) \
+	var starter_mask := 0
+	for slot_idx in ArmorData.SLOTS.size():
+		var armor_slot: String = ArmorData.SLOTS[slot_idx]
+		var won: Dictionary = run.armor_piece(armor_slot) \
 			if run != null and is_instance_valid(run) else {}
 		if not won.is_empty():
 			pieces[armor_slot] = int(won.get("set", ArmorData.NONE))
 			continue
-		var item_id := str(gear.get(str(armor_slot), ""))
+		var item_id := str(gear.get(armor_slot, ""))
 		pieces[armor_slot] = int((State.ITEMS.get(item_id, {}) as Dictionary).get("set", ArmorData.NONE))
-	var loadout := State.build_loadout(weapon_id, off_id, pieces)
+		if bool((State.ITEMS.get(item_id, {}) as Dictionary).get("starter_armor", false)):
+			starter_mask |= 1 << slot_idx
+	var loadout := State.build_loadout(weapon_id, off_id, pieces, starter_mask)
 	if is_instance_valid(run):
 		loadout["gear_stats"] = run.engine.gear_stats
 	if world != null and world.get("warband") != null and player_id > 0:
 		loadout["starter_choices"] = world.warband.starter_choices(player_id, weapon_id)
-		body.skill_id = world.warband.skill_for(player_id)
-		body.skill_f_id = world.warband.skill_for(player_id, true)
+		# Preserve active run bindings (Lectern/hotkeys); only seed town defaults outside a live run.
+		if not run_active or not is_instance_valid(run):
+			body.skill_id = world.warband.skill_for(player_id)
+			body.skill_f_id = world.warband.skill_for(player_id, true)
+			if body.get("extra_skills") is Dictionary:
+				body.extra_skills = {"rmb": "", "1": "", "2": "", "3": "", "4": ""}
 	if is_instance_valid(body.rig):
 		body.rig.apply_loadout(loadout)
 		if is_instance_valid(run):
@@ -1514,11 +1694,28 @@ func inventory_action(peer: int, verb: String, kind: String, key: String, expect
 		if verb == "equip":
 			var slot := str(piece.slot)
 			var permanent := str(world.warband.roster.equipped_of(run.player_id).get(slot, ""))
-			if expected != str(run.armor_piece(slot).get("uid", permanent)):
+			if slot == GearStats.WEAPON_SLOT:
+				var current_wep_id := str(run.weapon_piece.get("uid", run.weapon_id))
+				if expected != current_wep_id and expected != run.weapon_id and not (expected.is_empty() and run.weapon_id.is_empty()):
+					return refused
+				run.equip_packed(key)
+			else:
+				var current_id := str(run.armor_piece(slot).get("uid", permanent))
+				if expected != current_id and not (expected.is_empty() and run.armor_piece(slot).is_empty() and GearRules.bare_garment(permanent)):
+					return refused
+				run.equip_packed(key)
+				if not permanent.is_empty() and not GearRules.bare_garment(permanent) and not world.warband.is_armory_issue(run.player_id, slot):
+					world.warband.unequip_player(run.player_id, slot)
+		elif verb == "equip_off":
+			if str(piece.get("slot", "")) != GearStats.WEAPON_SLOT:
 				return refused
-			run.equip_packed(key)
-			if not permanent.is_empty() and not GearRules.bare_garment(permanent) and not world.warband.is_armory_issue(run.player_id, slot):
-				world.warband.unequip_player(run.player_id, slot)
+			var cur_off_id := str(run.off_weapon_piece.get("uid", str(world.warband.roster.equipped_of(run.player_id).get("off", ""))))
+			if not expected.is_empty() and expected != cur_off_id and expected != run.off_weapon_id:
+				return refused
+			var off_res: Dictionary = run.equip_offhand_piece(piece)
+			if not bool(off_res.get("ok", false)):
+				return off_res
+			result["message"] = str(off_res.get("message", "Equipped Off Hand."))
 		elif verb == "drop":
 			run.packed_armor.erase(key)
 		else:
@@ -1536,7 +1733,7 @@ func inventory_action(peer: int, verb: String, kind: String, key: String, expect
 	else:
 		return refused
 	if not piece.is_empty():
-		if kind == "run_worn" or verb == "equip":
+		if kind == "run_worn" or verb in ["equip", "equip_off"]:
 			_dress_weapon(run.body, run.player_id, run.weapon_id)
 		if verb == "drop":
 			result["drop"] = {"kind": "run_armor", "piece": piece}
@@ -1576,6 +1773,13 @@ func collect_inventory_drop(peer: int, item_id: String, payload: Dictionary) -> 
 			var piece: Dictionary = payload.piece
 			if piece.item_id != item_id or not run.pack_armor(piece): return refused
 			var slot := str(piece.slot)
+			if slot == GearStats.WEAPON_SLOT:
+				if not run.weapon_piece.is_empty() and not str(run.weapon_piece.get("uid", "")).is_empty():
+					result.armor_drop = run.weapon_piece.duplicate(true)
+				run.equip_packed(piece.uid, false)
+				result.message = "Equipped %s." % GearStats.display_name(piece)
+				_publish_inventory(run)
+				return result
 			if run.armor.has(slot): result.armor_drop = run.armor[slot]
 			run.equip_packed(piece.uid, false)
 			result.message = "Equipped %s." % piece.name
@@ -1650,8 +1854,7 @@ func _publish_inventory(run, sale_serial: int = 0) -> void:
 		var stock: Dictionary = shop_wares[serial]
 		if not stock.has(run.peer_id):
 			continue
-		var rolls: Vector2i = _shop_rolls.get(run.player_id, Vector2i.ZERO)
-		if ShopStock.update(run, stock[run.peer_id], level, stage_index + 1, rolls.x) or serial == sale_serial:
+		if serial == sale_serial:
 			_send_stock(serial, run.peer_id)
 	_broadcast(_inventory_event(run))
 	_refresh_personal_stock(run.peer_id)
@@ -1674,6 +1877,12 @@ func _receive_inventory(event: Dictionary) -> void:
 	if run.restore_inventory(event.inventory):
 		_dress_weapon(run.body, run.player_id, run.weapon_id)
 	_refresh_personal_stock(peer)
+	if peer == local_peer() and is_instance_valid(world) and world.get("roguelite_hud") != null:
+		var hud = world.roguelite_hud
+		if hud.has_method("refresh_lectern"):
+			hud.refresh_lectern()
+		if hud.has_method("refresh_forge"):
+			hud.refresh_forge()
 
 
 # --- the frame -------------------------------------------------------------
@@ -1699,6 +1908,7 @@ func tick(delta: float) -> void:
 		return
 	_tick_bounds(delta)
 	_tick_zones(delta)
+	_tick_archetypes(delta)
 	elements.advance(delta)
 	if _boss_fell and wave_active:
 		_tick_down_check(delta)
@@ -1707,13 +1917,17 @@ func tick(delta: float) -> void:
 			_clear_wave()
 			state_changed.emit()
 		return
-	if _brood != null and (wave_active or shop_level) and _brood.beat_due(delta):
-		# The pit still measures what its frame can hold. Spend that allowance
-		# on the brood without ever borrowing the faction's one duel slot.
-		var ceiling := _brood.cap
-		if wave_active and biome_id == "arena":
-			ceiling = mini(ceiling, _live_cap())
-		_brood.hatch(stage, ceiling - _blood_live(), _party_ground(), _spawn_spec)
+	if _brood != null and (wave_active or shop_level):
+		if wave_active and not shop_level and _queue.is_empty() and _live_mobs() == 0 \
+				and _brood.pending() > 0 and _brood.clock > EARLY_EMPTY_FIELD_WAIT:
+			_brood.clock = EARLY_EMPTY_FIELD_WAIT
+		if _brood.beat_due(delta):
+			# The pit still measures what its frame can hold. Spend that allowance
+			# on the brood without ever borrowing the faction's one duel slot.
+			var ceiling := _brood.cap
+			if wave_active and biome_id == "arena":
+				ceiling = mini(ceiling, _live_cap())
+			_brood.hatch(stage, ceiling - _blood_live(), _party_ground(), _spawn_spec)
 	if wave_active or shop_level:
 		_retarget_clock += delta
 		if _retarget_clock >= RETARGET_INTERVAL:
@@ -1855,10 +2069,23 @@ func _party_multiplier(per_extra: float) -> float:
 	return 1.0 + per_extra * (party_size() - 1)
 
 
-func _floor_population(at_level: int) -> float:
-	if at_level > LEVELS_PER_ISLAND:
+static func early_spawn_interval_mult(at_level: int) -> float:
+	if at_level <= 0:
 		return 1.0
-	return OPENING_SPAWN_SCALE if at_level < LIGHT_FOREST_START else LIGHT_FOREST_SCALE
+	if at_level <= 3:
+		return EARLY_SPAWN_INTERVAL_MULT
+	if at_level <= EARLY_SPAWN_MAX_LEVEL:
+		return 3.5
+	if at_level <= 7:
+		return 2.2
+	if at_level <= 9:
+		return 1.5
+	return 1.0
+
+
+func _floor_population(at_level: int) -> float:
+	var opening := 1.0 if at_level >= LIGHT_FOREST_START else OPENING_SPAWN_SCALE
+	return opening * ENEMY_COUNT_SCALE
 
 
 func wave_budget() -> float:
@@ -1911,6 +2138,10 @@ func _draw_spec(force_elite: bool, at_level: int, biome: String,
 	if force_elite:
 		chosen["elite"] = true
 		chosen["cost"] = float(chosen.get("cost", 2.0)) * 1.6
+		if not chosen.has("archetype"):
+			var arch := MobArchetypes.roll_for_elite(dice)
+			if not arch.is_empty():
+				chosen["archetype"] = arch
 	return _draw_rite(chosen, at_level, rites)
 
 
@@ -1958,8 +2189,9 @@ func _live_cap() -> int:
 
 ## What this level means to press with, before the frame is asked (`_live_cap`).
 func _depth_cap() -> int:
+	var risk_add := 4 * maxi(0, _risk_mult - 1) if _risk_shrine_active else 0
 	return LIVE_CAP_BASE + LIVE_CAP_PER_ISLAND * maxi(0, stage_index) \
-		+ LIVE_CAP_PER_PLAYER * maxi(0, party_size() - 1) + int(_trial.get("live_cap_add", 0))
+		+ LIVE_CAP_PER_PLAYER * maxi(0, party_size() - 1) + int(_trial.get("live_cap_add", 0)) + risk_add
 
 
 ## The frame's own say in the crowd above. `TIME_PROCESS` is the last drawn frame
@@ -1993,13 +2225,14 @@ func _tick_budget(delta: float) -> void:
 ## Index zero sets the initial delay. After that the Pit ramps up while a
 ## Hollow floor keeps a steady reinforcement interval.
 func spawn_interval(index: int) -> float:
-	# Keep the initial five seconds even in co-op. Only subsequent arrivals
+	var early := early_spawn_interval_mult(level)
+	# Keep the initial wait even in co-op. Only subsequent arrivals
 	# speed up to account for the extra players' larger roster.
 	if index > 0 and biome_id == "caves":
-		return CAVE_ARRIVAL_SECONDS / _party_multiplier(0.5)
+		return CAVE_ARRIVAL_SECONDS * early / _party_multiplier(0.5)
 	var tuned := float(SPAWN_STEPS[index]) if index >= 0 and index < SPAWN_STEPS.size() \
 		else float(SPAWN_STEPS[SPAWN_STEPS.size() - 1])
-	return tuned * LEVEL_LENGTH
+	return tuned * LEVEL_LENGTH * early
 
 
 func queue_clear() -> void:
@@ -2026,7 +2259,8 @@ func _tick_spawn(delta: float) -> void:
 			if is_instance_valid(mob) and not (mob is BloodSpawn) and _flag(mob, "alive", true):
 				live += 1
 		empty = live == 0
-		var cap := (2 if boss_level else 1) if biome_id == "arena" else _live_cap()
+		var arena_cap := (mini(maxi(2, _risk_mult), 4) if boss_level else mini(maxi(1, _risk_mult), 3)) if _risk_shrine_active else (2 if boss_level else 1)
+		var cap := arena_cap if biome_id == "arena" else _live_cap()
 		if live >= cap: return
 	_spawn_clock -= delta
 	if _spawn_clock <= 0.0 or (empty and _spawn_done > 0):
@@ -2141,9 +2375,10 @@ func _standing_bodies() -> Array:
 				and not (body.has_method("is_downed") and body.is_downed()):
 			out.append(body)
 	if is_instance_valid(world) and world.is_inside_tree():
-		for boy in world.get_tree().get_nodes_in_group(&"skill_boys"):
-			if boy.alive and not boy.downed and not boy.is_queued_for_deletion() and world.is_ancestor_of(boy):
-				out.append(boy)
+		for group_name in [&"skill_boys", &"skill_skeletons"]:
+			for ally in world.get_tree().get_nodes_in_group(group_name):
+				if ally.alive and not ally.downed and not ally.is_queued_for_deletion() and world.is_ancestor_of(ally):
+					out.append(ally)
 	return out
 
 
@@ -2208,49 +2443,70 @@ func faction_scale(key: String) -> float:
 	return lerpf(float(opening.get(key, 1.0)), value, faction_opening_ramp())
 
 
-## The depth curve every faction's base rides: one number for the level, before
-## the faction's own base is applied. The opening ramp is part of it, so a first
-## level is soft whichever gate was taken; nothing else about the wave is.
+## Smooth, strictly monotonic depth health curve across Floors 1..30 (no Floor 11 dip!):
+## F1=0.72x, F5=1.22x, F10=2.07x, F11=2.27x, F20=4.52x, F30=7.97x.
 func depth_health() -> float:
-	return (1.0 + 0.13 * float(stage_index) + 0.055 * float(wave)) \
-		* opening_health_scale()
+	var t := float(maxi(0, level - 1))
+	return OPENING_HEALTH_SCALE + 0.105 * t + 0.0050 * t * t
+
+
+## Smooth enemy damage curve: gentler opening (0.85x on Floor 1) climbing to 1.85x at Floor 30.
+func depth_damage() -> float:
+	var t := float(maxi(0, level - 1))
+	return 0.85 + 0.0345 * t
 
 
 func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 	# The base is the faction's; the depth curve is one multiplier on top of it,
 	# so a demon gate at level 12 is a harder island than the wood at level 12 and
-	# both are easier than either at level 40. What a faction is worth is read
+	# both are easier than either at level 30. What a faction is worth is read
 	# through `faction_scale`, so the opening island is fought on the yardstick and
 	# the caves' own mass arrives with the depth that pays for it.
+	var archetype := str(spec.get("archetype", ""))
+	var arch_row: Dictionary = MobArchetypes.get_row(archetype)
+	var is_boss := bool(spec.get("boss", false))
+	var is_elite := bool(spec.get("elite", false)) or not arch_row.is_empty()
 	var life := depth_health() * faction_scale("health")
 	var rate := (1.0 + 0.05 * float(stage_index) + 0.02 * float(wave)) \
 		* faction_scale("rate")
-	if bool(spec.get("boss", false)):
-		life *= 3.1
-	elif bool(spec.get("elite", false)):
-		life *= 1.9
+	if is_boss:
+		# Meaty multi-phase boss pools: 10.5x Forest -> 12.75x Caves -> 15.0x Sanctuary
+		life *= 10.5 + 2.25 * float(mini(2, stage_index))
+	elif is_elite:
+		life *= 2.1
 		# The Brood's own configuration owns its scaled physique. Other
 		# families adjust their actual travel and swing cadence in apply_rank.
 		if spec.get("kind") == Brood.KIND:
 			rate *= 1.12
+	if not arch_row.is_empty():
+		life *= float(arch_row.get("life_mult", 1.0))
+		rate *= float(arch_row.get("rate_mult", 1.0))
 	life *= _party_multiplier(0.5)
 	# The greed mods that make enemies crueller are the party's own: the worst
 	# case of every player is what the island answers with.
-	var enemy_damage := faction_scale("damage")
+	var enemy_damage := faction_scale("damage") * depth_damage()
+	if not arch_row.is_empty():
+		enemy_damage *= float(arch_row.get("damage_mult", 1.0))
 	var enemy_speed := 1.0
 	for peer in players:
 		var run = players[peer]
 		if run == null or not is_instance_valid(run):
 			continue
-		enemy_damage = maxf(enemy_damage, 1.0 + run.engine.stat("enemy_damage_mult"))
+		enemy_damage = maxf(enemy_damage, (1.0 + run.engine.stat("enemy_damage_mult")) * depth_damage())
 		enemy_speed = maxf(enemy_speed, 1.0 + run.engine.stat("enemy_speed_mult"))
 	rate *= enemy_speed
 	# Double Trouble's own cost: every body arrives with a bigger pool.
 	life *= 1.0 + _party_stat("enemy_health_mult")
+	# Empowered Risk Shrine floors scale enemy toughness & threat alongside headcount
+	# (+22% HP & +10% damage per extra x) so juiced totems stay genuinely dangerous.
+	if _risk_shrine_active and _risk_mult >= 2:
+		life *= 1.0 + 0.22 * float(_risk_mult - 1) + maxf(0.0, _party_stat("portal_risk_enemy_hp"))
+		enemy_damage *= 1.0 + 0.10 * float(_risk_mult - 1)
 	life *= float(_trial.get("life", 1.0)) * float(spec.get("life", 1.0))
-	if spec.get("elite", false):
+	if is_elite:
 		life *= float(_trial.get("elite_life", 1.0))
-	var speed := float(_trial.get("speed", 1.0)) * float(spec.get("speed", 1.0))
+	var speed := float(_trial.get("speed", 1.0)) * float(spec.get("speed", 1.0)) \
+		* (float(arch_row.get("speed_mult", 1.0)) if not arch_row.is_empty() else 1.0)
 	# The post-rank damage factor covers clones and elite spells as well as
 	# regular attacks. Applying it to the faction profile too would double it.
 	var damage := _party_multiplier(0.25) * float(_trial.get("damage", 1.0)) * float(spec.get("damage", 1.0))
@@ -2265,7 +2521,7 @@ func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 			_blood_serial += 1
 			var label := "RogueB_%08x_%04d" % [run_seed, _blood_serial]
 			mob = _build_blood(spec, at, life, rate, enemy_damage, label, false)
-		"devil", "flying", "ocular", "sanctuary":
+		"devil", "flying", "ocular", "sanctuary", "lich":
 			mob = _build_devil(spec, at, life, rate, enemy_damage)
 		"archer":
 			mob = _build_watcher(spec, at, life, rate, enemy_damage, true)
@@ -2291,10 +2547,18 @@ func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 		_mob_batch.append(event)
 	else:
 		_broadcast(event)
-	if bool(spec.get("elite", false)) or bool(spec.get("boss", false)):
-		_mark_elite(mob, bool(spec.get("boss", false)))
-		if elite_rites != null and not mob is BloodSpawn and not mob is FlyingScript and not mob is OcularScript and not mob is SanctuaryMob:
-			elite_rites.register(mob, str(StageScript.biome(biome_id).faction), bool(spec.get("boss", false)), level, run_seed)
+	if not arch_row.is_empty():
+		mob.set_meta(&"mob_archetype", archetype)
+		if float(arch_row.get("armor_dr", 0.0)) > 0.0:
+			mob.set_meta(&"armor_dr", float(arch_row.armor_dr))
+		if float(arch_row.get("regen_pct", 0.0)) > 0.0:
+			mob.set_meta(&"vibrant_regen_pct", float(arch_row.regen_pct))
+	if is_elite or is_boss:
+		_mark_elite(mob, is_boss, archetype)
+		var is_spelltwister := bool(arch_row.get("spelltwister", false))
+		if elite_rites != null and not mob is LichScript:
+			if is_spelltwister or (not mob is BloodSpawn and not mob is FlyingScript and not mob is OcularScript and not mob is SanctuaryMob):
+				elite_rites.register(mob, str(StageScript.biome(biome_id).faction), is_boss, level, run_seed, is_spelltwister)
 	if speed != 1.0 or damage != 1.0:
 		mob.apply_trial(speed, damage)
 
@@ -2390,6 +2654,19 @@ func _wave_label(prefix: String, index: int, serial: int) -> String:
 	return "Rogue%s_%02d_%04d" % [prefix, index, serial]
 
 
+## A Lich thrall is a counted, zero-bounty spectral runt cleared automatically if its master falls.
+func _on_lich_thrall(spec: Dictionary, at: Vector3, master: LichScript, field: int) -> void:
+	if _client or _clearing_all or not run_active or not wave_active or _boss_fell or level_cleared or shop_level \
+			or field != _floor_serial or not is_instance_valid(master) or not master.alive \
+			or master.is_queued_for_deletion() or not _mob_specs.has(master.get_instance_id()) \
+			or not at.is_finite() or _standing_bodies().is_empty():
+		return
+	var before := _mobs.size()
+	_spawn_spec(spec, at)
+	if _mobs.size() > before:
+		master.track_thrall(_mobs[-1])
+
+
 func _prefix_for(kind: String) -> String:
 	match kind:
 		"devil", "native": return "D"
@@ -2398,6 +2675,7 @@ func _prefix_for(kind: String) -> String:
 		"ocular": return "O"
 		"caster": return "C"
 		"archer": return "A"
+		"lich": return "L"
 	return "W"
 
 
@@ -2409,6 +2687,7 @@ func _creature(kind: String, species: String):
 		"sanctuary": return SanctuaryMob.new()
 		"ocular": return OcularScript.new()
 		"native": return Wildkin.new()
+		"lich": return LichScript.new()
 	return DevilScript.new()
 
 
@@ -2424,7 +2703,7 @@ func _birth_sweep(spec: Dictionary, label: String, at: Vector3, life: float, par
 	if row.size() == 4 and row[1] == kind and row[2] == species and row[3].is_equal_approx(at):
 		mob = row[0]
 		_primed.erase(label)
-		if "pool_scale" in mob:
+		if "pool_scale" in mob and "health_pool" in mob:
 			mob.pool_scale = maxf(0.05, life)
 			mob.health_pool *= mob.pool_scale # private _ready ran at unit pool
 			mob.max_health = maxf(mob.health_pool, 1.0)
@@ -2433,7 +2712,7 @@ func _birth_sweep(spec: Dictionary, label: String, at: Vector3, life: float, par
 		match kind:
 			"caster": mob = CasterScript.new()
 			"archer": mob = ArcherScript.new()
-			"devil", "flying", "sanctuary", "ocular", "native": mob = _creature(kind, species)
+			"devil", "flying", "sanctuary", "ocular", "native", "lich": mob = _creature(kind, species)
 			_: mob = WatcherScript.new()
 		if mob is Wildkin:
 			mob.configure(spec)
@@ -2442,7 +2721,7 @@ func _birth_sweep(spec: Dictionary, label: String, at: Vector3, life: float, par
 			mob.configure(spec)
 		else:
 			mob.mob_id = species
-		if "pool_scale" in mob:
+		if "pool_scale" in mob and "health_pool" in mob:
 			mob.pool_scale = maxf(0.05, life)
 	mob.name = label
 	mob.position = parent.to_local(at)
@@ -2492,6 +2771,8 @@ func _build_watcher(spec: Dictionary, at: Vector3, life: float, rate: float,
 		if not spec.has("arm"): spec["arm"] = _watcher_arm()
 		if mob.weapon_item != spec.arm:
 			mob.arm(spec.arm)
+	if spec.has("summoned_tint") and is_instance_valid(mob.get("_visual")) and mob._visual.has_method("set_tint"):
+		mob._visual.set_tint(spec.summoned_tint)
 	if parent == null: mob.defeated.connect(_on_enemy_defeated)
 	if parent == null and world.has_method("_on_enemy_attack"):
 		mob.attacked.connect(Callable(world, "_on_enemy_attack"))
@@ -2540,11 +2821,15 @@ func _build_devil(spec: Dictionary, at: Vector3, life: float, rate: float,
 			mob.stare_seconds = 0.5
 			mob.brood_scale = _floor_population(level)
 		mob.brood_released.connect(_on_ocular_brood.bind(mob, _floor_serial))
+	if parent == null and mob is LichScript:
+		mob.thrall_born.connect(_on_lich_thrall.bind(mob, _floor_serial))
 	if parent == null and world.has_method("_on_enemy_attack"):
 		mob.attacked.connect(Callable(world, "_on_enemy_attack"))
 	if mob.has_method("apply_difficulty"):
 		mob.apply_difficulty(life, rate)
-	if damage_scale > 1.0 or mob is FlyingScript or mob is OcularScript:
+	if mob is LichScript:
+		mob.spell_damage_scale = damage_scale
+	if damage_scale > 1.0 or mob is FlyingScript or mob is OcularScript or mob is LichScript:
 		mob.profile["damage"] = float(mob.profile.get("damage", 8.0)) * damage_scale
 	if mob is FlyingScript:
 		if bool(spec.get("boss", false)) or bool(spec.get("elite", false)):
@@ -2585,7 +2870,7 @@ func _build_clone(spec: Dictionary, at: Vector3, life: float, rate: float, paren
 		mob.attacked.connect(Callable(world, "_on_enemy_attack"))
 	if mob.has_method("apply_difficulty"):
 		mob.apply_difficulty(life, rate)
-	mob.aggro_range = 60.0
+	mob.aggro_range = 120.0
 	# The island is placed in world space; the frontier's origin-centred box
 	# can be nowhere near it. Stage geometry owns the wave's footing.
 	mob.bounds = INF
@@ -2624,12 +2909,12 @@ func _build_replica(event: Dictionary, parent: Node3D):
 	if kind == Brood.KIND:
 		mob = _build_blood(spec, at, float(event.life), float(event.rate),
 			float(event.damage), label, true, parent)
-	elif kind in ["native", "devil", "flying", "ocular", "sanctuary"]:
+	elif kind in ["native", "devil", "flying", "ocular", "sanctuary", "lich"]:
 		var species := str(spec.get("species", "hell_goat"))
 		mob = _creature(kind, species)
 		if kind in ["native", "ocular"]: mob.configure(spec)
 		else: mob.mob_id = species
-		if kind in ["flying", "ocular", "sanctuary"]: mob.replica = true
+		if kind in ["flying", "ocular", "sanctuary", "lich"]: mob.replica = true
 		_attach_mob(parent, mob, spec)
 		mob.global_position = at
 		if mob.has_method("apply_difficulty"): mob.apply_difficulty(float(event.get("life", 1.0)), float(event.get("rate", 1.0)))
@@ -2669,22 +2954,30 @@ func _build_replica(event: Dictionary, parent: Node3D):
 		mob.set_fire_spell(str(spec.get("spell", "")))
 	elif spec.has("arm") and mob.has_method("arm"):
 		mob.arm(str(spec.arm))
+	if spec.has("summoned_tint") and is_instance_valid(mob.get("_visual")) and mob._visual.has_method("set_tint"):
+		mob._visual.set_tint(spec.summoned_tint)
 	if mob.has_method("mark_replica"):
 		mob.mark_replica()
 	else:
 		mob.set("replica", true)
 	if kind != Brood.KIND and "safe_center" in mob:
 		mob.safe_center = NO_SAFE_RING
-	if bool(spec.get("elite", false)) or bool(spec.get("boss", false)):
-		_mark_elite(mob, bool(spec.get("boss", false)))
+	var r_arch := str(spec.get("archetype", ""))
+	if bool(spec.get("elite", false)) or bool(spec.get("boss", false)) or MobArchetypes.valid(r_arch):
+		_mark_elite(mob, bool(spec.get("boss", false)), r_arch)
 	if event.has("snapshot"): mob.apply_snapshot(event.snapshot)
 	return mob
 
 
-func _mark_elite(mob, boss: bool) -> void:
+func _mark_elite(mob, boss: bool, archetype: String = "") -> void:
 	if mob == null or not is_instance_valid(mob):
 		return
+	var has_arch := MobArchetypes.valid(archetype)
 	mob.set_meta(&"elite_bar", true)
+	if has_arch:
+		mob.set_meta(&"mob_archetype", archetype)
+		mob.set_meta(&"bar_color", MobArchetypes.bar_color_of(archetype))
+		mob.set_meta(&"bar_tag", MobArchetypes.label_of(archetype))
 	if "elite" in mob:
 		mob.elite = true
 	if boss and "boss" in mob:
@@ -2693,22 +2986,51 @@ func _mark_elite(mob, boss: bool) -> void:
 		mob.apply_rank(boss)
 	var label := Label3D.new()
 	label.name = CorpseHold.RANK_TAG
-	label.text = "MAW MATRIARCH" if mob is BloodSpawn and mob.matriarch else ("BOSS" if boss else "ELITE")
-	label.font_size = 64 if boss else 40
+	var tag_text := "THE LICH" if mob is LichScript else ("MAW MATRIARCH" if mob is BloodSpawn and mob.matriarch else ("BOSS" if boss else (MobArchetypes.label_of(archetype) if has_arch else "ELITE")))
+	var tag_color: Color = Color(0.32, 0.98, 0.78) if mob is LichScript else (Color(1.0, 0.42, 0.26) if boss else (MobArchetypes.color_of(archetype) if has_arch else Color(1.0, 0.78, 0.35)))
+	var glow_color: Color = Color(0.18, 0.94, 0.70) if mob is LichScript else (Color(1.0, 0.4, 0.2) if boss else (MobArchetypes.light_of(archetype) if has_arch else Color(1.0, 0.4, 0.2)))
+	label.text = tag_text
+	label.font_size = 64 if boss else 44
 	label.pixel_size = 0.006
-	label.modulate = Color(1.0, 0.42, 0.26) if boss else Color(1.0, 0.78, 0.35)
-	label.outline_modulate = Color(0.05, 0.03, 0.02, 0.9)
+	label.modulate = tag_color
+	label.outline_modulate = Color(0.05, 0.03, 0.02, 0.95)
 	label.outline_size = 14
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.no_depth_test = true
 	label.position.y = float(mob.rank_tag_height()) if mob.has_method("rank_tag_height") else 2.6
 	mob.add_child(label)
 	var light := OmniLight3D.new()
-	light.light_color = Color(1.0, 0.4, 0.2)
-	light.light_energy = 1.6
-	light.omni_range = 6.0
+	light.light_color = glow_color
+	light.light_energy = 2.1 if has_arch else 1.6
+	light.omni_range = 6.5 if has_arch else 6.0
 	light.position = Vector3(0.0, 2.0, 0.0)
 	mob.add_child(light)
+
+
+## Tick live champion archetype behaviours on the host (VIBRANT continuous HP regen & emerald pulse).
+func _tick_archetypes(delta: float) -> void:
+	if _client or _mobs.is_empty():
+		return
+	_archetype_clock += delta
+	_vibrant_fx_clock += delta
+	if _archetype_clock < 0.25:
+		return
+	var step := _archetype_clock
+	_archetype_clock = 0.0
+	var emit_fx := _vibrant_fx_clock >= 2.0
+	if emit_fx:
+		_vibrant_fx_clock = 0.0
+	for mob in _mobs:
+		if not is_instance_valid(mob) or mob.get("alive") != true:
+			continue
+		if mob.has_meta(&"vibrant_regen_pct"):
+			var pct := float(mob.get_meta(&"vibrant_regen_pct", 0.0))
+			var cur := float(mob.get("health"))
+			var cap := float(mob.get("max_health"))
+			if pct > 0.0 and cur > 0.0 and cur < cap:
+				mob.health = minf(cap, cur + cap * pct * step)
+				if emit_fx and is_instance_valid(stage) and mob is Node3D:
+					ProcFx.ring(stage, (mob as Node3D).global_position, Color("38f27a"), 1.65)
 
 
 func _free_mobs() -> void:
@@ -2768,6 +3090,17 @@ func _dismiss_encounter() -> void:
 	_replicas.clear()
 
 
+func _count_remaining_bosses() -> int:
+	var left := 0
+	for raw_spec in _mob_specs.values():
+		if raw_spec is Dictionary and bool((raw_spec as Dictionary).get("boss", false)):
+			left += 1
+	for q_spec: Dictionary in _queue:
+		if bool(q_spec.get("boss", false)):
+			left += 1
+	return left
+
+
 func _on_enemy_defeated(enemy, reward: int) -> void:
 	if _client or not run_active or not is_instance_valid(enemy):
 		return
@@ -2790,12 +3123,17 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 	_mob_events.erase(str(enemy.name))
 	var blood := str(spec.get("kind", "")) == Brood.KIND
 	var spiderling := str(spec.get("species", "")) == "ocular_spiderling"
+	var summoned := bool(spec.get("summoned", false))
 	var main_boss := boss_level and wave_active and bool(spec.get("boss", false))
 	if main_boss:
-		_boss_fell = true
+		var bosses_left := _count_remaining_bosses()
+		if bosses_left <= 0:
+			_boss_fell = true
+		else:
+			_status("Boss defeated  ·  %d boss%s remaining!" % [bosses_left, "" if bosses_left == 1 else "es"], 3.5)
 	# Faction deaths only. A nest, self-burst or summoned child must not
 	# multiply into another litter or a chain of dozens of overlapping blasts.
-	if wave_active and not blood and not spiderling and not main_boss:
+	if wave_active and not blood and not spiderling and not summoned and not main_boss:
 		match _trial.get("id"):
 			"respawn":
 				if not spec.get("returned", false):
@@ -2822,15 +3160,24 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 	# The corpse isn't a container. Its killer's optional personal fortune
 	# roll is separate from the wave's normal income.
 	var killer = _killer_of(enemy)
-	if killer != null and not enemy.has_meta(&"admin_practice") and not spiderling and not (blood and enemy.state == "BURST"):
+	if killer != null and not enemy.has_meta(&"admin_practice") and not spiderling and not summoned and not (blood and enemy.state == "BURST"):
 		Fortune.try_drop(self, killer, "mob_card_chance", Fortune.hunt_scale(spec), enemy.global_position)
 	# Regular encounters contribute part of a purchase. Bosses still carry
 	# the large bounty; swarms pay only for actual kills, never self-bursts.
-	var gain := ceili(maxf(1.0, float(reward)) * (2.5 if main_boss else 0.5))
+	var gain := ceili(maxf(1.0, float(reward)) * (2.5 if main_boss else 0.5)) * 2
 	if blood:
-		gain = 1 if reward > 0 and enemy.state != "BURST" else 0
+		gain = 2 if reward > 0 and enemy.state != "BURST" else 0
 	elif spiderling:
-		gain = 1 if reward > 0 else 0
+		gain = 2 if reward > 0 else 0
+	elif summoned:
+		gain = 0
+	if biome_id == "arena" and gain > 0:
+		var arena_mult := BLOOD_ARENA_KILL_GOLD_MULT * (1.0 + maxf(0.0, _party_stat("portal_arena_gold_mult")))
+		gain = roundi(float(gain) * arena_mult)
+	elif _risk_shrine_active and gain > 0:
+		var risk_bonus := maxf(0.0, _party_stat("portal_risk_gold_mult"))
+		if risk_bonus > 0.0:
+			gain = roundi(float(gain) * (1.0 + risk_bonus))
 	_earn_gold(gain, killer, GoldReceipt.CASUALTY)
 	if bool(spec.get("elite", false)) or bool(spec.get("boss", false)):
 		# An elite or a boss comes apart in a way a runt does not: a low ring, a
@@ -3012,6 +3359,12 @@ func _spawn_prop(kind: String, at: Vector3, payload: Dictionary, serial: int = 0
 				node.add_child(market_dummy)
 		Props.GEAR_STALL:
 			node = Props.shop(stage, at, gear_wares_for(int(payload.shop_serial), local_peer()), payload)
+		Props.PEDDLER:
+			node = Props.peddler(stage, at, payload)
+		Props.LECTERN:
+			node = Props.lectern(stage, at, payload)
+		Props.RISK_SHRINE:
+			node = Props.risk_shrine(stage, at, payload)
 		Fortune.KIND:
 			var card := Fortune.new()
 			card.stand(self, at, payload)
@@ -3064,6 +3417,11 @@ func _clear_stage_props() -> void:
 	_chest_paid.clear()
 	_owed_chests.clear()
 	_level_raised = false
+	_floor_clear_paid = false
+	_risk_chest_stood = false
+	_risk_shrine_serial = 0
+	_risk_mult = 0
+	_risk_reward_tier = ""
 	# A standing field belongs to the level that opened it: a new island is a new
 	# set of coordinates and a fresh mob list.
 	_zones.clear()
@@ -3075,18 +3433,13 @@ func _clear_stage_props() -> void:
 				child.queue_free()
 
 
-## The contract a fresh run opens under. Level one has no gate behind it, so its
-## chest is the island's first: an ABILITY chest of commons, three skills and one
-## kept - the run opens by handing the player a skill, before a wave asks them to
-## build a hand around one. A player who has opened every skill gets the teaching
-## Attack chest instead, because a promise that pays nothing is not a promise.
+## The contract a fresh run opens under: Floor 1 rewards gold, supplies, and PoE gear.
 func _starter_contract() -> Dictionary:
-	var surface := Mods.CHEST_ABILITY if _ability_promise_available() else Mods.CHEST_ATTACK
-	var chest := {"surface": surface, "tier": Mods.RARITY_COMMON, "mult": 1}
+	var chest := {"surface": "", "tier": Mods.RARITY_COMMON, "mult": 1, "payout": Mods.PAYOUT_GEAR}
 	return {
 		"kind": "combat", "biome": "wilderness", "faction": "watchers",
 		"trial": TRIAL_OPEN, "trial_params": {},
-		"chest": chest, "label": _contract_label(chest, TRIAL_OPEN), "next_level": 1,
+		"chest": chest, "label": "FLOOR 1", "next_level": 1,
 	}
 
 
@@ -3125,134 +3478,305 @@ func _shuffle(items: Array) -> void:
 		items[other] = held
 
 
-## Every new biome has one guaranteed entry gate. Fixed stops and bosses
-## never roll a Blood Pit.
+## Stand the mid-way Peddler + Arcane Lectern on every floor.
+## Risk Shrines no longer spawn at level start: they appear next to exit portals after clear.
+func _stand_camp_props() -> void:
+	if not is_instance_valid(stage):
+		return
+	var posts: Array[Vector3] = stage.midway_camp_posts()
+	var peddler_at: Vector3 = posts[0]
+	var lectern_at: Vector3 = posts[1]
+	var stock := {}
+	for peer in player_peers():
+		stock[peer] = _shop_wares(players[peer])
+	var peddler_payload := {"stock": stock, "label": "Peddler", "yaw": 0.35}
+	var peddler := _spawn_prop(Props.PEDDLER, peddler_at, peddler_payload)
+	if peddler != null:
+		var serial := int(peddler.get_meta("serial"))
+		shop_wares[serial] = stock
+		_broadcast_prop(peddler, Props.PEDDLER, peddler_payload)
+	var lectern_payload := {"label": "Lectern", "yaw": -0.35}
+	var lectern := _spawn_prop(Props.LECTERN, lectern_at, lectern_payload)
+	if lectern != null:
+		_broadcast_prop(lectern, Props.LECTERN, lectern_payload)
+
+
+static func _risk_tier_for_mult(mult: int) -> String:
+	for row: Dictionary in RISK_TIERS:
+		if int(row.mult) == mult:
+			return str(row.tier)
+	return Mods.RARITY_COMMON
+
+
+func _roll_risk_chest_tier(mult: int, next_level: int) -> String:
+	var table: Array[Dictionary] = []
+	match mult:
+		2:
+			if next_level <= LEVELS_PER_ISLAND:
+				table = [
+					{"tier": Mods.RARITY_COMMON, "w": 55},
+					{"tier": Mods.RARITY_UNCOMMON, "w": 35},
+					{"tier": Mods.RARITY_RARE, "w": 10},
+				]
+			else:
+				table = [
+					{"tier": Mods.RARITY_COMMON, "w": 35},
+					{"tier": Mods.RARITY_UNCOMMON, "w": 38},
+					{"tier": Mods.RARITY_RARE, "w": 22},
+					{"tier": Mods.RARITY_LEGENDARY, "w": 5},
+				]
+		3:
+			table = [
+				{"tier": Mods.RARITY_UNCOMMON, "w": 45},
+				{"tier": Mods.RARITY_RARE, "w": 40},
+				{"tier": Mods.RARITY_LEGENDARY, "w": 15},
+			]
+		4:
+			table = [
+				{"tier": Mods.RARITY_RARE, "w": 60},
+				{"tier": Mods.RARITY_LEGENDARY, "w": 40},
+			]
+		_:
+			return Mods.RARITY_LEGENDARY
+	var total := 0
+	for row in table:
+		total += int(row.w)
+	var pick := _rng.randi_range(0, maxi(0, total - 1))
+	var chosen_tier := str(table[0].tier)
+	for row in table:
+		pick -= int(row.w)
+		if pick < 0:
+			chosen_tier = str(row.tier)
+			break
+	# Portals tree `portal_chest_rarity` can promote a Risk Chest by +1 rarity tier.
+	var upgrade_chance := clampf(_party_stat("portal_chest_rarity"), 0.0, 1.0)
+	if upgrade_chance > 0.0 and _rng.randf() < upgrade_chance:
+		match chosen_tier:
+			Mods.RARITY_COMMON: chosen_tier = Mods.RARITY_UNCOMMON
+			Mods.RARITY_UNCOMMON: chosen_tier = Mods.RARITY_RARE
+			Mods.RARITY_RARE: chosen_tier = Mods.RARITY_LEGENDARY
+	return chosen_tier
+
+
+func effective_risk_shrine_chance() -> float:
+	return clampf(RISK_SHRINE_CHANCE + maxf(0.0, _party_stat("portal_shrine_chance")), 0.0, 1.0)
+
+
+func effective_blood_arena_chance() -> float:
+	return clampf(BLOOD_ARENA_PORTAL_CHANCE + maxf(0.0, _party_stat("portal_arena_chance")), 0.0, 1.0)
+
+
+func _roll_risk_shrine_offer(at_level: int = -1) -> Dictionary:
+	var cur_lvl := level if at_level < 0 else at_level
+	var next_lvl := cur_lvl + 1
+	var next_island := int(maxi(0, next_lvl - 1) / LEVELS_PER_ISLAND)
+	var high_weight_mult := 1.0 + maxf(0.0, _party_stat("portal_high_risk_weight"))
+	var total := 0
+	var eligible: Array[Dictionary] = []
+	var weights: Array[int] = []
+	for row: Dictionary in RISK_TIERS:
+		if next_lvl < int(row.get("min_next_level", 2)):
+			continue
+		var w := int(row.weight)
+		if int(row.mult) == 4:
+			w += next_island * 2
+		elif int(row.mult) == 5:
+			w += maxi(0, next_island - 1) * 3
+		if int(row.mult) >= 3 and high_weight_mult > 1.0:
+			w = maxi(w, roundi(float(w) * high_weight_mult))
+		eligible.append(row)
+		weights.append(w)
+		total += w
+	if eligible.is_empty():
+		return {"mult": 2, "tier": _roll_risk_chest_tier(2, next_lvl)}
+	var roll := _rng.randi_range(0, maxi(0, total - 1))
+	var chosen: Dictionary = eligible[0]
+	for idx in eligible.size():
+		roll -= weights[idx]
+		if roll < 0:
+			chosen = eligible[idx]
+			break
+	var mult := int(chosen.mult)
+	return {
+		"mult": mult,
+		"tier": _roll_risk_chest_tier(mult, next_lvl),
+	}
+
+
+## Spawn the post-clear Risk Shrine right beside the exit portal arch.
+## Base chance is 35%, upgradeable up to 100% via the Portals Lectern tree,
+## so players can invest in juicing floors with 2x/3x/4x/5x totems.
+func _stand_portal_risk_shrine() -> Node3D:
+	if _client or not is_instance_valid(stage) or shop_level or market_level \
+			or level >= FINAL_LEVEL or _risk_shrine_serial != 0:
+		return null
+	if _rng.randf() >= effective_risk_shrine_chance():
+		return null
+	var offer := _roll_risk_shrine_offer()
+	var at: Vector3 = stage.risk_shrine_point(1, GATE_FAN, GATE_REACH)
+	var shrine_payload := {
+		"mult": int(offer.mult),
+		"tier": str(offer.tier),
+		"label": "%d× Risk Shrine" % int(offer.mult),
+		"spent": false,
+	}
+	var shrine := _spawn_prop(Props.RISK_SHRINE, at, shrine_payload)
+	if shrine != null:
+		_risk_shrine_serial = int(shrine.get_meta("serial"))
+		_broadcast_prop(shrine, Props.RISK_SHRINE, shrine_payload)
+	return shrine
+
+
+## Forward gate per cleared floor, plus an optional randomly-spawning Blood Arena
+## bonus portal (2x kill gold, 2.5x clear purse & Champion's Hoard) on regular floors.
+## Biomes transition at floors 10 and 20; victory settles at floor 30.
 func _gate_contracts(next_level: int) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	if next_level < 1 or next_level > FINAL_LEVEL:
 		return out
 	var kind := _kind_for_level(next_level)
-	var transition := next_level > 1 and _opens_island(next_level)
-	var choices := COMBAT_GATE_COUNT if kind == "combat" and not _opens_island(next_level) else 1
 	var destination: String = RUN_BIOMES[int((next_level - 1) / LEVELS_PER_ISLAND)]
-	_route_rng.seed = (run_seed ^ (next_level * 7919) ^ (_gate_salt * 104729)) & 0x7fffffff
-	var blood_slot := -1
-	if choices == COMBAT_GATE_COUNT and _route_rng.randf() < 0.5:
-		blood_slot = _route_rng.randi_range(0, choices - 1)
-	var trials: Array = TRIALS.duplicate()
-	_shuffle(trials)
-	var island := int((next_level - 1) / LEVELS_PER_ISLAND) + 1
-	var luck := _party_luck()
-	var hands := _party_hands()
-	var skill_available := _ability_promise_available()
-	# A reliable chance to level up at the start of each pair of fights.
-	# Keep the seeded rolls if the board already offers an Ability route.
-	var ensure_ability := skill_available and kind == "combat" and (
-		_opens_island(next_level) or _kind_for_level(next_level - 1) == "market")
-	var promised: Array = []
-	var doubled: Dictionary = {}
-	for slot in choices:
-		var gate_biome := "arena" if slot == blood_slot else destination
-		var trial := str(trials[slot]) if choices == COMBAT_GATE_COUNT else TRIAL_OPEN
-		var chest: Dictionary
-		var label: String
-		if kind == "boss":
-			chest = {"surface": "", "tier": "", "mult": 1, "payout": Mods.PAYOUT_HOARD}
-			label = "BOSS  ·  HOARD + KEY CHEST"
-		else:
-			var promise := Mods.roll_promise(_route_rng, island, luck, hands,
-				trial == TRIAL_ELITE, promised, skill_available)
-			if ensure_ability and slot == choices - 1 and not promised.has(Mods.CHEST_ABILITY):
-				promise = _skill_promise(promise)
-			promised.append(str(promise.get("surface", "")))
-			chest = _contract_chest(trial, promise)
-			label = _contract_label(chest, trial)
-			if kind in ["market", "shop"]:
-				label = kind.to_upper() + "  ·  " + label
-			elif transition:
-				# The gate's upper plaque already names the new biome.
-				label += "  +  DAMAGE CHEST"
-		var params := {"budget_mult": 0.9, "extra_elites": 1} if trial == TRIAL_ELITE else {}
-		var contract := {"kind": kind, "biome": gate_biome,
-			"faction": str(StageScript.biome(gate_biome).faction),
-			"trial": trial, "trial_params": params,
-			"chest": chest, "label": label, "next_level": next_level}
-		out.append(contract)
-		if trial == TRIAL_DOUBLE:
-			doubled = contract
-	# Last, so adding a challenge cannot change the seeded destinations or
-	# promises. The chosen row travels with the contract, never rerolled on use.
-	if not doubled.is_empty():
-		doubled.trial_params = GateTrials.roll(_route_rng, doubled.biome)
-		doubled.label = _contract_label(doubled.chest, doubled.trial_params.label)
+	var chest: Dictionary
+	var label: String
+	if kind == "boss":
+		chest = {"surface": "", "tier": Mods.RARITY_LEGENDARY, "mult": 1, "payout": Mods.PAYOUT_GEAR}
+		label = "BOSS  ·  THE LICH  ·  WARDEN'S HOARD" if next_level == LEVELS_PER_ISLAND else "BOSS  ·  WARDEN'S HOARD"
+	else:
+		chest = {"surface": "", "tier": Mods.RARITY_COMMON, "mult": 1, "payout": Mods.PAYOUT_GEAR}
+		label = "FLOOR %d" % next_level
+	out.append({
+		"kind": kind,
+		"biome": destination,
+		"faction": str(StageScript.biome(destination).faction),
+		"trial": TRIAL_OPEN,
+		"trial_params": {},
+		"chest": chest,
+		"label": label,
+		"next_level": next_level,
+	})
+	# Optional Blood Arena portal: randomly spawns alongside the forward gate on
+	# cleared mid-biome floors (never inside a Blood Arena, never replacing boss/biome transitions).
+	if biome_id != "arena" and next_level >= 2 and next_level <= FINAL_LEVEL \
+			and (next_level % LEVELS_PER_ISLAND) not in [0, 1]:
+		var arena_rng := RandomNumberGenerator.new()
+		arena_rng.seed = (int(run_seed) ^ (next_level * 2654435761) ^ 0xB100D) & 0x7fffffff
+		if arena_rng.randf() < effective_blood_arena_chance():
+			out.append({
+				"kind": "combat",
+				"biome": "arena",
+				"faction": str(StageScript.biome("arena").faction),
+				"trial": TRIAL_OPEN,
+				"trial_params": {"blood_arena": true, "label": "2× Gold Bonus"},
+				"chest": {
+					"surface": "",
+					"tier": Mods.RARITY_LEGENDARY if stage_index >= 1 else Mods.RARITY_EPIC,
+					"mult": 1,
+					"payout": Mods.PAYOUT_GEAR,
+				},
+				"label": "OPTIONAL BONUS  ·  2× GOLD",
+				"next_level": maxi(1, next_level - 1),
+				"blood_arena": true,
+				"optional": true,
+			})
 	return out
 
 
-## Promise an ability chest only when each participating player can use it.
-## At run start no runner has bound yet and every class has a starter to level.
-func _ability_promise_available() -> bool:
-	for run in players.values():
-		if _ability_pool(run).is_empty():
-			return false
-	return true
-
-
-func _ability_pool(run) -> Array[String]:
-	var ids: Array[String] = []
-	for id in AbilityRules.catalog_ids():
-		if run.can_gain_ability(id):
-			ids.append(id)
-	return ids
-
-
-## Whether the level behind the gates is the first of a depth block - the level
-## whose chest is the island's first.
+## Whether the level behind the gates is the first of a depth block.
 func _opens_island(level_number: int) -> bool:
 	return (int(level_number) - 1) % LEVELS_PER_ISLAND == 0
 
 
-## Prefer two rank-ups and one discovery. If either pool runs short, keep
-## the remaining shuffled, eligible choices. The free starter counts as owned.
-func _ability_offers(peer_id: int) -> Array[String]:
-	var run = players.get(peer_id)
-	if not is_instance_valid(run):
-		return []
-	var fits := _ability_pool(run)
-	_fisher_yates(fits)
-	var count := mini(3, fits.size())
-	for slot in count:
-		var want_known := slot < 2
-		for index in range(slot, fits.size()):
-			if (run.ability_level(fits[index]) > 0) != want_known: continue
-			var chosen := fits[index]
-			fits[index] = fits[slot]
-			fits[slot] = chosen
-			break
-	fits.resize(count)
-	return fits
+static func _rarity_order(rarity: String) -> int:
+	if rarity == GearStats.RARITY_UNIQUE:
+		return 5
+	return maxi(0, Mods.STANDARD_TIERS.find(rarity))
 
 
-## Roll once when standing the chest. IDs and full pieces belong to its host
-## payload; clients submit only the displayed ID, never a replacement piece.
-func _gear_offers(peer: int, tier: String) -> Dictionary:
+static func _clamp_piece_rarity(piece: Dictionary, min_tier: String) -> void:
+	if min_tier.is_empty():
+		return
+	var cur := str(piece.get("rarity", Mods.RARITY_COMMON))
+	if _rarity_order(cur) < _rarity_order(min_tier):
+		piece["rarity"] = min_tier
+
+
+## Roll 3 exciting PoE-style gear offers:
+## 1) A Weapon — driven by our Carrot-on-a-Stick pity director so finding a wild
+##    Epic/Legendary/Unique of a DIFFERENT archetype (e.g. Hatchet -> Stormstring Bow!)
+##    happens reliably every few floors, tempting bold mid-run pivots.
+## 2) An Armor piece matching depth & luck.
+## 3) Jewelry (or occasional Unique Avarice Signet ring!) / second armor piece.
+func _gear_offers(peer: int, tier: String, risk_bonus: bool = false) -> Dictionary:
 	var run = players.get(peer)
 	if not is_instance_valid(run):
 		return {}
-	var slots := ArmorData.SLOTS.duplicate()
-	_fisher_yates(slots)
-	# Two distinct armour slots and a jewel. Nothing here replaces either hand.
-	var jewels := ArmorLoot.GearStats.JEWELRY.keys()
-	slots[2] = jewels[_rng.randi_range(0, jewels.size() - 1)]
+	var island := stage_index + 1
 	var worn := _worn_armor(run)
 	var luck := int(run.luck())
-	var rank := Mods.tier_rank(tier)
+	var tier_idx := maxi(0, Mods.STANDARD_TIERS.find(tier))
+	var rank := 2 if tier_idx >= 4 else (1 if tier_idx >= 2 else 0)
+	var high_tier := tier_idx >= 2
+	var slots := ArmorData.SLOTS.duplicate()
+	_fisher_yates(slots)
+	var jewels := ArmorLoot.GearStats.JEWELRY.keys()
+	var jewel_slot: String = str(jewels[_rng.randi_range(0, jewels.size() - 1)])
 	var descriptors := {}
-	for index in 3:
-		var piece := ArmorLoot.roll(_rng, level, stage_index + 1, worn, luck, rank, slots[index])
-		piece.rarity = tier
-		_piece_serial += 1
-		piece["uid"] = "%d:%d" % [run_seed, _piece_serial]
-		descriptors[piece.uid] = piece
+
+	var want_pivot_spike := (risk_bonus and high_tier) or boss_level or _floors_since_pivot >= 3 \
+		or _rng.randf() < clampf(0.16 + 0.07 * float(_floors_since_pivot) + 0.02 * float(luck), 0.16, 0.65)
+	var wep: Dictionary
+	if want_pivot_spike:
+		var force_high := (risk_bonus and high_tier) or boss_level or _floors_since_pivot >= 3 \
+			or (level >= 3 and _rng.randf() < 0.42 + 0.05 * float(island - 1))
+		wep = ArmorLoot.roll_pivot_weapon(_rng, level, island, str(run.weapon_id), force_high, luck)
+		if str(wep.get("rarity", "common")) in [Mods.RARITY_EPIC, Mods.RARITY_LEGENDARY, GearStats.RARITY_UNIQUE]:
+			_floors_since_pivot = 0
+		else:
+			_floors_since_pivot += 1
+	else:
+		wep = ArmorLoot.roll_weapon(_rng, level, island, "", rank, level >= 3, luck)
+		_floors_since_pivot += 1
+	if risk_bonus:
+		_clamp_piece_rarity(wep, tier)
+	elif boss_level:
+		_clamp_piece_rarity(wep, Mods.RARITY_LEGENDARY)
+	if GearStats.archetype_of(str(wep.item_id)) != GearStats.archetype_of(str(run.weapon_id)):
+		wep["pivot"] = true
+	_piece_serial += 1
+	wep["uid"] = "%d:%d" % [run_seed, _piece_serial]
+	descriptors[wep.uid] = wep
+
+	var arm := ArmorLoot.roll(_rng, level, island, worn, luck, rank, str(slots[0]))
+	if risk_bonus:
+		_clamp_piece_rarity(arm, tier)
+	_piece_serial += 1
+	arm["uid"] = "%d:%d" % [run_seed, _piece_serial]
+	descriptors[arm.uid] = arm
+
+	var piece3: Dictionary
+	if ((risk_bonus and high_tier) or boss_level or island >= 2) and _rng.randf() < clampf(0.10 + 0.04 * float(luck), 0.10, 0.25):
+		# Roll Unique Avarice Signet ring!
+		piece3 = ArmorLoot.roll_unique(_rng, level, "", false)
+		for u in ArmorLoot.UNIQUES:
+			if str(u.id) == "avarice_signet":
+				piece3["unique_id"] = "avarice_signet"
+				piece3["item_id"] = str(u.item_id)
+				piece3["slot"] = str(u.slot)
+				piece3["name"] = str(u.name)
+				piece3["base_name"] = str(u.name)
+				piece3["flavor"] = str(u.flavor)
+				piece3["stats"] = (u.stats as Dictionary).duplicate()
+				piece3.erase("grants")
+				piece3.erase("skill_bonus")
+				break
+	else:
+		var extra_slot: String = jewel_slot if _rng.randf() < 0.65 else str(slots[1])
+		piece3 = ArmorLoot.roll(_rng, level, island, worn, luck, rank, extra_slot)
+	if risk_bonus:
+		_clamp_piece_rarity(piece3, tier)
+	_piece_serial += 1
+	piece3["uid"] = "%d:%d" % [run_seed, _piece_serial]
+	descriptors[piece3.uid] = piece3
 	return descriptors
 
 
@@ -3277,37 +3801,11 @@ func _chest_title(surface: String, tier: String, mult: int) -> String:
 	return label
 
 
-## The offers one box lays out, a row per named peer. Each body rolls its own row
-## off its own engine, so Big Chests and Hoarder move only that body's count.
-## A sparse promised shelf gives fewer cards, never a different category or tier.
-##
-## A personal chest passes a single peer. A shared drop can deal to all players.
-func _chest_offers(surface: String, tier: String, only: Array = []) -> Dictionary:
-	var table: Dictionary = {}
-	var peers: Array = only if not only.is_empty() else players.keys()
-	var skills := Mods.surface_payout(surface) == Mods.PAYOUT_SKILLS
-	var opening_damage := surface == Mods.CHEST_DAMAGE and tier == Mods.RARITY_COMMON and _opens_island(level)
-	for peer in peers:
-		var run = players.get(int(peer))
-		if run == null or not is_instance_valid(run):
-			continue
-		var offers: Array = _ability_offers(int(peer)) if skills \
-			else run.chest_draft(surface, tier)
-		if offers.is_empty():
-			continue
-		# The separate opener lid is always Common Damage. Reserve one of
-		# its normal slots for the shared F/G level, never an extra payout.
-		if opening_damage and not run.mod_at_cap("level_up_skill") and not offers.has("level_up_skill"):
-			offers[0] = "level_up_skill"
-		table[int(peer)] = offers
-	return table
-
-
 func _active_chest_spec() -> Dictionary:
 	var chest: Variant = active_contract.get("chest", {})
 	if chest is Dictionary and not (chest as Dictionary).is_empty():
 		return chest
-	return {"surface": Mods.CHEST_ATTACK, "tier": Mods.RARITY_COMMON, "mult": 1}
+	return {"surface": "", "tier": Mods.RARITY_COMMON, "mult": 1, "payout": Mods.PAYOUT_GEAR}
 
 
 # --- the level's boxes -----------------------------------------------------
@@ -3353,58 +3851,96 @@ func _peer_colour(peer_id: int) -> Color:
 	return WarbandBody.RING_COLOURS[slot % WarbandBody.RING_COLOURS.size()]
 
 
-## Personal rewards stand together for each player. The boss Key chest occupies
-## one additional spot for the whole party, since its payout credits every bank.
-func _stand_chests(include_party_key: bool = false, extra_caches: int = 0) -> int:
+## Reward chests stand every 5 floors (5, 10, 15, 20, 25, 30).
+const REWARD_CHEST_EVERY := 5
+
+
+static func is_reward_chest_level(at_level: int) -> bool:
+	return at_level > 0 and at_level % REWARD_CHEST_EVERY == 0
+
+
+## Personal chests stand for each player every 5 levels (and on opt-in Risk Shrine
+## clears or Portals-tree Rift Plunder rolls): gold, supplies, and PoE-rolled gear.
+func _stand_chests(_include_party_key: bool = false, extra_caches: int = 0, force_reward: bool = false, include_floor: bool = true, portal_bonus: int = 0) -> int:
 	var boxes: Array[Dictionary] = []
-	if boss_level:
-		boxes.append({"payout": Mods.PAYOUT_HOARD, "style": "elite", "contract": active_contract})
-	else:
-		var spec := _active_chest_spec()
-		var primary := Mods.promise(str(spec.surface), str(spec.tier))
-		primary["contract"] = active_contract
-		for _copy in maxi(1, int(spec.get("mult", 1))):
-			boxes.append(primary)
-		if _opens_island(level):
-			boxes.append(Mods.promise(Mods.CHEST_DAMAGE, Mods.RARITY_COMMON))
-	for _cache in extra_caches:
-		boxes.append({"style": "mini"})
+	var is_arena := biome_id == "arena"
+	var milestone := include_floor and (force_reward or boss_level or is_arena or is_reward_chest_level(level))
+	if include_floor and boss_level:
+		_floors_without_gear_chest = 0
+		boxes.append({"payout": Mods.PAYOUT_GEAR, "tier": Mods.RARITY_LEGENDARY,
+			"style": "elite", "label": "WARDEN'S HOARD", "contract": active_contract})
+	elif include_floor and is_arena:
+		_floors_without_gear_chest = 0
+		boxes.append({"payout": Mods.PAYOUT_GEAR,
+			"tier": Mods.RARITY_LEGENDARY if stage_index >= 1 else Mods.RARITY_EPIC,
+			"style": "elite", "arena_hoard": true, "label": "BLOOD ARENA HOARD", "contract": active_contract})
+	elif milestone:
+		_floors_without_gear_chest = 0
+		boxes.append({"payout": Mods.PAYOUT_GEAR,
+			"tier": Mods.RARITY_UNCOMMON if stage_index >= 1 else Mods.RARITY_COMMON,
+			"style": "chest", "label": "REWARD CHEST", "contract": active_contract})
+	if _risk_shrine_active and not _risk_chest_stood:
+		_risk_chest_stood = true
+		var r_tier := _risk_reward_tier if not _risk_reward_tier.is_empty() else Mods.RARITY_RARE
+		var r_style := "elite" if r_tier in [Mods.RARITY_RARE, Mods.RARITY_EPIC, Mods.RARITY_LEGENDARY] else "chest"
+		boxes.append({
+			"payout": Mods.PAYOUT_GEAR,
+			"tier": r_tier,
+			"style": r_style,
+			"risk": true,
+			"risk_mult": maxi(2, _risk_mult),
+			"label": "%s RISK SHRINE CHEST" % r_tier.to_upper(),
+		})
+	if include_floor:
+		for _p in portal_bonus:
+			boxes.append({
+				"payout": Mods.PAYOUT_GEAR,
+				"tier": Mods.RARITY_UNCOMMON if stage_index >= 1 else Mods.RARITY_COMMON,
+				"style": "chest",
+				"label": "RIFT PLUNDER CHEST",
+			})
+	if milestone:
+		for _cache in extra_caches:
+			var bonus_gear := _rng.randf() < 0.55
+			boxes.append({
+				"payout": Mods.PAYOUT_GEAR if bonus_gear else Mods.PAYOUT_HOARD,
+				"tier": Mods.RARITY_COMMON, "style": "mini",
+				"label": "BONUS GEAR CACHE" if bonus_gear else "GOLD & SUPPLY CACHE",
+			})
+	if boxes.is_empty():
+		return 0
 	var peers := player_peers()
-	var count := boxes.size() * peers.size() + int(include_party_key)
-	# Reserve the front for the counter. At a market also leave its two
-	# neighbours clear of co-op chests for the gear stall and practice lane.
-	var slot := 2 if market_level else int(shop_level)
-	var total := count + (3 if market_level else slot)
-	var ring := 3.2 + 0.9 * maxi(0, peers.size() - 1) if shop_level else minf(7.0, 4.5 + 0.7 * count)
+	var count := boxes.size() * peers.size()
+	var slot := 0
+	var total := count
+	var ring := minf(7.0, 4.2 + 0.65 * count)
 	for peer in peers:
 		for box in boxes:
 			_stand_reward_chest(box, peer, stage.reward_point(slot, total, ring))
 			slot += 1
-	if include_party_key:
-		_stand_reward_chest(Mods.promise(Mods.CHEST_KEY, Mods.RARITY_LEGENDARY), 0,
-			stage.reward_point(slot, total, ring))
 	return count
 
 
 func _stand_reward_chest(box: Dictionary, owner: int, at: Vector3) -> Node3D:
-	var surface := str(box.get("surface", ""))
-	var tier := str(box.get("tier", ""))
-	var payout := Mods.surface_payout(surface) if not surface.is_empty() else str(box.get("payout", Mods.PAYOUT_ROLL))
-	var payload := {"surface": surface, "tier": tier, "payout": payout, "mult": 1,
-		"style": box.get("style", "chest"), "level": level, "owner": owner}
+	var tier := str(box.get("tier", Mods.RARITY_COMMON))
+	var raw_payout := str(box.get("payout", Mods.PAYOUT_GEAR))
+	var payout := Mods.PAYOUT_HOARD if raw_payout == Mods.PAYOUT_HOARD else Mods.PAYOUT_GEAR
+	var is_risk := bool(box.get("risk", false))
+	var is_arena_hoard := bool(box.get("arena_hoard", false))
+	var payload := {"surface": "", "tier": tier, "payout": payout, "mult": 1,
+		"style": box.get("style", "chest"), "level": level, "owner": owner,
+		"risk": is_risk, "arena_hoard": is_arena_hoard}
 	if owner > 0:
 		payload["owner_name"] = _peer_name(owner)
 		payload["owner_colour"] = _peer_colour(owner)
 	if box.has("contract"):
 		payload["contract"] = box.contract
-	if not surface.is_empty():
-		payload["label"] = _chest_title(surface, tier, 1)
-	if payout in [Mods.PAYOUT_CARDS, Mods.PAYOUT_SKILLS]:
-		payload["offers"] = _chest_offers(surface, tier, [owner])
-		if payout == Mods.PAYOUT_SKILLS:
-			payload["offer_kind"] = "skill"
-	elif payout == Mods.PAYOUT_GEAR:
-		var gear := _gear_offers(owner, tier)
+	if box.has("label"):
+		payload["label"] = str(box.label)
+	else:
+		payload["label"] = "SUPPLY & GOLD CHEST" if payout == Mods.PAYOUT_HOARD else "REWARD CHEST"
+	if payout == Mods.PAYOUT_GEAR:
+		var gear := _gear_offers(owner, tier, is_risk or is_arena_hoard)
 		payload["offer_kind"] = "gear"
 		payload["gear"] = gear
 		payload["offers"] = {owner: gear.keys()}
@@ -3454,31 +3990,61 @@ func _clear_level() -> void:
 	# has ended has no island left to stand them on.
 	if _client or not run_active or not is_instance_valid(stage) or (boss_level and (not _boss_fell or level_cleared)):
 		return
+	var first_clear := not _floor_clear_paid
+	_floor_clear_paid = true
 	level_cleared = true
 	wave_active = false
 	queue_clear()
-	for peer in players:
-		var run = players[peer]
-		if run == null or not is_instance_valid(run):
-			continue
-		run.stage_clear()
-	_earn_gold(12 + 6 * stage_index + 2 * wave)
-	var extra_caches := 0
-	var extra_chance := float(_party_stat("chest_chance"))
-	if extra_chance > 0.0 and _rng.randf() < extra_chance:
-		extra_caches += 1
-	# Pay whole caches first; a combined chance over 100% still improves.
-	var packages := _party_stat("extra_chest_islands")
-	extra_caches += floori(packages)
-	var remainder := packages - floorf(packages)
-	if remainder > 0.0 and _rng.randf() < remainder:
-		extra_caches += 1
-	_stand_chests(boss_level, extra_caches)
-	if not _reveal_gates_if_ready():
-		if boss_level:
-			_status("Boss defeated  ·  claim your hoard and the party's Key chest.", 6.0)
-		else:
-			_status("Floor %d cleared  ·  claim your rewards to reveal the gates." % level, 3.5)
+	if first_clear:
+		for peer in players:
+			var run = players[peer]
+			if run == null or not is_instance_valid(run):
+				continue
+			run.stage_clear()
+		var clear_gold := 2 * (10 + 3 * level + 10 * stage_index)
+		var portal_clear_bonus := maxf(0.0, _party_stat("portal_clear_gold_mult")) \
+			+ (maxf(0.0, _party_stat("portal_risk_gold_mult")) if _risk_shrine_active else 0.0)
+		if biome_id == "arena":
+			var arena_clear_mult := BLOOD_ARENA_CLEAR_GOLD_MULT * (1.0 + portal_clear_bonus + maxf(0.0, _party_stat("portal_arena_gold_mult")))
+			clear_gold = roundi(float(clear_gold) * arena_clear_mult)
+		elif portal_clear_bonus > 0.0:
+			clear_gold = roundi(float(clear_gold) * (1.0 + portal_clear_bonus))
+		var paid_clear := _earn_gold(clear_gold)
+		var extra_caches := 0
+		if boss_level or biome_id == "arena" or is_reward_chest_level(level):
+			var extra_chance := float(_party_stat("chest_chance"))
+			if extra_chance > 0.0 and _rng.randf() < extra_chance:
+				extra_caches += 1
+			# Pay whole caches first; a combined chance over 100% still improves.
+			var packages := _party_stat("extra_chest_islands")
+			extra_caches += floori(packages)
+			var remainder := packages - floorf(packages)
+			if remainder > 0.0 and _rng.randf() < remainder:
+				extra_caches += 1
+		var portal_chest_stat := maxf(0.0, _party_stat("portal_extra_chest_chance"))
+		var portal_bonus := floori(portal_chest_stat)
+		var portal_rem := portal_chest_stat - floorf(portal_chest_stat)
+		if portal_rem > 0.0 and _rng.randf() < portal_rem:
+			portal_bonus += 1
+		_stand_chests(false, extra_caches, false, true, portal_bonus)
+		if not _reveal_gates_if_ready():
+			if boss_level and _risk_shrine_active:
+				_status("%d× Boss floor conquered  ·  claim your Warden's Hoard & %s Risk Shrine Chest!" % [
+					_risk_mult, _risk_reward_tier.to_upper()], 6.0)
+			elif boss_level:
+				_status("Boss defeated  ·  claim your Warden's Hoard.", 6.0)
+			elif _risk_shrine_active:
+				_status("%d× RISK FLOOR CONQUERED  ·  CLAIM YOUR %s RISK SHRINE CHEST!" % [
+					_risk_mult, _risk_reward_tier.to_upper()], 5.5)
+			elif biome_id == "arena":
+				_status("BLOOD ARENA CONQUERED  ·  +%d BONUS GOLD  ·  CLAIM YOUR CHAMPION'S HOARD!" % paid_clear, 6.0)
+			else:
+				_status("Floor %d cleared  ·  claim your chest to open the next gate." % level, 3.5)
+	else:
+		_stand_chests(false, 0, false, false)
+		if not _reveal_gates_if_ready():
+			var reward_label := (_risk_reward_tier.to_upper() + " ") if not _risk_reward_tier.is_empty() else ""
+			_status("Risk Shrine ambush defeated  ·  claim your %sRisk Shrine Chest!" % reward_label, 4.5)
 	_broadcast_state()
 
 
@@ -3494,7 +4060,21 @@ func _reveal_gates_if_ready() -> bool:
 		return true
 	var gates := _spawn_gates(level + 1)
 	_broadcast({"t": "unseal", "field": _floor_serial, "seed": run_seed})
-	_status("The next gate has opened." if gates == 1 else "Choose your reward route.", 3.0)
+	var has_arena := false
+	for c: Dictionary in _board_contracts:
+		if bool(c.get("blood_arena", false)):
+			has_arena = true
+			break
+	var has_shrine := _risk_shrine_serial != 0
+	if has_arena and has_shrine:
+		_status("Exit gate, Risk Shrine & optional BLOOD ARENA portal (2× Gold Bonus) have opened!", 5.0)
+	elif has_arena:
+		_status("Exit gate & optional BLOOD ARENA portal (2× Gold Bonus) have opened!", 5.0)
+	elif has_shrine:
+		_status("The next gate & portal Risk Shrine have opened  ·  challenge it or move on." if gates == 1
+			else "Choose your reward route, or challenge the portal Risk Shrine.", 3.5)
+	else:
+		_status("The exit gate has opened  ·  step through when ready.", 3.0)
 	return true
 
 
@@ -3528,16 +4108,24 @@ func _on_reward_owner_left(peer_id: int) -> void:
 		_broadcast_state()
 
 
-## Spawn only the trusted route board; travel resolves against these live props.
+## Spawn the trusted route board for a freshly settled match and remember its
+## exact contracts: the market re-stands these same portals without rolling.
 func _spawn_gates(next_level: int) -> int:
-	var contracts := _gate_contracts(next_level)
-	for slot in contracts.size():
-		var contract: Dictionary = contracts[slot]
+	_board_contracts = _gate_contracts(next_level)
+	return _stand_gates(_board_contracts)
+
+
+## Stand the forward portal (center Gate1) and any optional Blood Arena portal (flank Gate2).
+func _stand_gates(contracts: Array[Dictionary]) -> int:
+	for idx in contracts.size():
+		var contract: Dictionary = contracts[idx]
+		var is_blood_arena := bool(contract.get("blood_arena", false))
+		var gate_slot := 2 if is_blood_arena else (1 if contracts.size() <= 2 else idx)
 		var gate_biome := str(contract.get("biome", "wilderness"))
 		var label := str(contract.get("label", ""))
 		var destination := floor_name(gate_biome)
 		var payload := {
-			"next_level": next_level,
+			"next_level": int(contract.get("next_level", level + 1)),
 			"kind": str(contract.get("kind", "combat")),
 			"biome": gate_biome,
 			"faction": str(contract.get("faction", "watchers")),
@@ -3545,22 +4133,24 @@ func _spawn_gates(next_level: int) -> int:
 			"label": label,
 			"name": "%s  ·  %s" % [label, destination],
 			"contract": contract,
-			# The Hollow's gates turn to face the party's own line; an island's
-			# gates stand in their frame as the far rim always has.
-			"yaw": stage.gate_yaw(slot),
+			"blood_arena": is_blood_arena,
+			"optional": bool(contract.get("optional", false)),
+			"yaw": stage.gate_yaw(gate_slot),
 		}
-		var portal = _spawn_prop("portal", stage.gate_point(slot, GATE_FAN, GATE_REACH), payload)
+		var portal = _spawn_prop("portal", stage.gate_point(gate_slot, GATE_FAN, GATE_REACH), payload)
 		_broadcast_prop(portal, "portal", payload)
+	if not contracts.is_empty():
+		_stand_portal_risk_shrine()
 	return contracts.size()
 
 
 func _kind_for_level(level_number: int) -> String:
-	var mark := level_number % BOSS_EVERY
-	if mark == 0:
-		return "boss"
-	if mark in SHOP_STOPS:
-		return "shop" if mark == SHOP_STOPS[-1] else "market"
-	return "combat"
+	return "boss" if level_number % BOSS_EVERY == 0 else "combat"
+
+
+## The kind of floor currently standing, including the uncounted market.
+func _current_kind() -> String:
+	return "market" if market_level else _kind_for_level(level)
 
 
 ## The luck the party's surfaces roll with: the highest any body carries.
@@ -3597,31 +4187,22 @@ func _party_stat(key: String) -> float:
 	return best
 
 
-## Validate the promise before either displaying rewards or paying the open.
-## Dropped cards, caches and hoards intentionally have no named surface.
+## Chests only hold gold, supplies, and PoE gear (never upgrade or skill cards).
 func _valid_chest_payload(payload: Dictionary) -> bool:
-	var surface := str(payload.get("surface", ""))
-	var payout := str(payload.get("payout", Mods.PAYOUT_ROLL))
-	var kind := str(payload.get("offer_kind", "mod"))
-	if surface.is_empty():
-		return kind == "mod" and payout in [Mods.PAYOUT_CARDS, Mods.PAYOUT_ROLL, Mods.PAYOUT_HOARD]
-	if payout != Mods.surface_payout(surface) or payout.is_empty():
-		return false
-	var tier := str(payload.get("tier", ""))
-	if Mods.CARD_SURFACES.has(surface):
-		return kind == "mod" and Mods.STANDARD_TIERS.has(tier)
-	var expected_kind := "skill" if payout == Mods.PAYOUT_SKILLS else ("gear" if payout == Mods.PAYOUT_GEAR else "mod")
-	return Mods.PAYOUT_BY_TIER.has(tier) and kind == expected_kind
+	var payout := str(payload.get("payout", Mods.PAYOUT_HOARD))
+	if payout == Mods.PAYOUT_HOARD:
+		return true
+	if payout == Mods.PAYOUT_GEAR:
+		return str(payload.get("offer_kind", "")) == "gear" and payload.get("gear") is Dictionary
+	return false
 
 
-## A weapon or rank can change between dealing, presentation and confirmation.
 func offers_of(payload: Dictionary, peer_id: int) -> Array:
 	var run = players.get(peer_id)
 	var owner := int(payload.get("owner", 0))
 	if not is_instance_valid(run) or (owner > 0 and owner != peer_id) or not _valid_chest_payload(payload):
 		return []
-	var payout := str(payload.get("payout", Mods.PAYOUT_ROLL))
-	if payout not in [Mods.PAYOUT_CARDS, Mods.PAYOUT_SKILLS, Mods.PAYOUT_GEAR]:
+	if str(payload.get("payout", "")) != Mods.PAYOUT_GEAR:
 		return []
 	var table: Variant = payload.get("offers", {})
 	if not table is Dictionary:
@@ -3630,27 +4211,12 @@ func offers_of(payload: Dictionary, peer_id: int) -> Array:
 	return _legal_rewards(row, run, payload) if row is Array else []
 
 
-func _legal_rewards(row: Array, run, payload: Dictionary) -> Array:
+func _legal_rewards(row: Array, _run, payload: Dictionary) -> Array:
 	var legal: Array = []
 	if payload.get("offer_kind") == "gear":
 		var pieces: Dictionary = payload.get("gear", {})
 		for id in row:
 			if id is String and pieces.has(id) and not legal.has(id):
-				legal.append(id)
-		return legal
-	var skills: bool = payload.get("payout") == Mods.PAYOUT_SKILLS
-	var surface := str(payload.get("surface", ""))
-	var tier := str(payload.get("tier", ""))
-	var tags: Array = [] if skills else run.carrier_tags()
-	for raw in row:
-		if not raw is String or legal.has(raw):
-			continue
-		var id: String = raw
-		if skills:
-			if run.can_gain_ability(id):
-				legal.append(id)
-		elif Mods.ready_of(id) and Mods.row_fits_carrier(id, tags) and not run.mod_at_cap(id):
-			if surface.is_empty() or (Mods.in_chest_surface(id, surface) and Mods.rarity_of(id) == tier):
 				legal.append(id)
 	return legal
 
@@ -3662,21 +4228,12 @@ func _offers_for(serial: int, peer_id: int) -> Array:
 	return []
 
 
-func _shop_wares(run, market: bool = false) -> Array[Dictionary]:
+func _shop_wares(run) -> Array[Dictionary]:
 	var rolls: Vector2i = _shop_rolls.get(run.player_id, Vector2i.ZERO)
-	var out := ShopStock.deal(run, level, stage_index + 1,
-		MARKET_WARES if market else SHOP_WARES, market, rolls.x)
-	var tags: Array = run.carrier_tags()
-	# Rotate optional compacts without consuming the reward RNG.
-	var compacts := Mods.compact_ids()
-	var stop := stage_index * SHOP_STOPS.size() + SHOP_STOPS.find(wave)
-	for slot in mini(COMPACTS_PER_STOP, compacts.size()):
-		var id: String = compacts[posmod(run_seed + stop * COMPACTS_PER_STOP + slot, compacts.size())]
-		if not Mods.row_fits_carrier(id, tags) or run.engine.stacks_of(id) >= Mods.max_stacks(id):
-			continue
-		out.append({"id": id, "name": Mods.name_of(id), "rarity": Mods.RARITY_GREED,
-			"price": Mods.stall_price(Mods.RARITY_GREED, level), "compact": true})
-	out.append_array(ShopStock.gear(run, level, _floor_serial, rolls.y))
+	var out: Array[Dictionary] = []
+	out.append_array(ShopStock.weapons(run, level, stage_index + 1, _floor_serial, rolls.y))
+	out.append_array(ShopStock.gear(run, level, _floor_serial, rolls.y, stage_index + 1))
+	out.append_array(ShopStock.supplies(run, level))
 	return out
 
 
@@ -3764,6 +4321,8 @@ func _resolve_prop(at: Vector3, reach: float, actor, camera: Camera3D, present: 
 	for prop: Node3D in _props:
 		if not is_instance_valid(prop) or prop.is_queued_for_deletion() or not prop.is_visible_in_tree():
 			continue
+		if Props.prop_kind(prop) == Props.RISK_SHRINE and bool(Props.payload_of(prop).get("spent", false)):
+			continue
 		var distance := prop.global_position.distance_squared_to(at)
 		if distance > reach * reach or (actor != null and prop is Fortune and not prop.owns(actor, local_peer())):
 			continue
@@ -3833,8 +4392,14 @@ func interact(actor) -> bool:
 		# The shop is a local window over host-owned facts: the wares arrived with
 		# the prop, so the guest opens the board here and the press that spends
 		# anything still goes to the host.
-		if kind in ["shop", Props.GEAR_STALL]:
+		if kind in ["shop", Props.GEAR_STALL, Props.PEDDLER]:
 			_open_shop(serial, actor)
+			return true
+		elif kind == Props.LECTERN:
+			_open_lectern(actor)
+			return true
+		elif kind == Props.RISK_SHRINE:
+			send_request({"t": "use", "serial": serial})
 			return true
 		elif kind == "chest" and payload.has("offers"):
 			var chest_hud = world.get("roguelite_hud")
@@ -3849,15 +4414,10 @@ func interact(actor) -> bool:
 			send_request({"t": "use", "serial": serial})
 			if chest_hud != null and not chest_offers.is_empty() \
 					and chest_hud.has_method("open_draft"):
-				var offer_kind := str(payload.get("offer_kind", "mod"))
-				var hint := "Choose one upgrade from the promised chest."
-				if offer_kind == "skill":
-					hint = "Choose a new attack proc or level up one you own."
-				elif offer_kind == "gear":
-					hint = "Choose one piece to equip. Replaced gear drops at your feet."
 				chest_hud.open_draft(serial, chest_offers,
-					str(payload.get("label", "THE CHEST KEEPS ITS PROMISE")), hint,
-					offer_kind, str(payload.get("tier", "")))
+					str(payload.get("label", "REWARD CHEST")),
+					"Equip one piece now, or sell it immediately for gold.",
+					"gear", str(payload.get("tier", "")))
 			elif chest_offers.is_empty():
 				_status("This chest holds nothing you have not already taken.", 2.5)
 			return true
@@ -3869,8 +4429,12 @@ func interact(actor) -> bool:
 	match kind:
 		"chest":
 			_open_chest(serial, actor)
-		"shop", Props.GEAR_STALL:
+		"shop", Props.GEAR_STALL, Props.PEDDLER:
 			_open_shop(serial, actor)
+		Props.LECTERN:
+			_open_lectern(actor)
+		Props.RISK_SHRINE:
+			_activate_risk_shrine(serial, actor)
 		"portal":
 			if party_size() > 1:
 				interact_gate_vote(local_peer(), serial)
@@ -3887,7 +4451,7 @@ func prompt_line(actor) -> String:
 		return ""
 	if prop == null:
 		if shop_level or level_cleared:
-			return "Choose a gate." if _opened.has("chest") else "The exits open when the party claims its chests."
+			return "Choose a gate." if (_opened.has("chest") and _owed_chests.is_empty()) else "The exits open when the party claims its chests."
 		return ""
 	match Props.prop_kind(prop):
 		Fortune.KIND:
@@ -3904,13 +4468,30 @@ func prompt_line(actor) -> String:
 			if not chest_available(prop, local_peer()):
 				return ""
 			return "R  -  OPEN THE CHEST"
-		"shop":
-			return "R  -  SPEND %d GOLD" % gold()
+		"shop", Props.PEDDLER:
+			return "R  ·  PEDDLER & FORGE  (%d GOLD)" % gold()
+		Props.LECTERN:
+			return "R  ·  ARCANE LECTERN  ·  SKILLS & PASSIVES (%d GOLD)" % gold()
+		Props.RISK_SHRINE:
+			var sp := Props.payload_of(prop)
+			var mult := clampi(int(sp.get("mult", 2)), 2, 5)
+			var tier_lbl := str(sp.get("tier", _risk_tier_for_mult(mult))).to_upper()
+			if bool(sp.get("spent", false)):
+				return "PORTAL EMPOWERED  ·  %d× NEXT LEVEL (%s CHEST)" % [mult, tier_lbl]
+			return "R  ·  EMPOWER NEXT LEVEL %d×  (%d× MONSTERS, ELITES & BOSSES · %s CHEST)" % [
+				mult, mult, tier_lbl]
 		Props.GEAR_STALL:
 			return "R  -  BROWSE GEAR  ·  %d GOLD" % gold()
 		"portal":
+			if wave_active and not level_cleared and not shop_level:
+				return "GATE SEALED  ·  CLEAR THE FLOOR FIRST"
+			if not _owed_chests.is_empty():
+				return "GATE SEALED  ·  CLAIM YOUR CHEST FIRST"
 			var payload := Props.payload_of(prop)
-			return "R  -  TAKE THE GATE TO %s" % str(payload.get("name", "THE NEXT LEVEL"))
+			var risk_suffix := ("  ·  %d× RISK (%s CHEST)" % [_pending_risk_mult, _pending_risk_tier.to_upper()]) if _pending_risk_mult >= 2 else ""
+			if bool(payload.get("blood_arena", false)):
+				return "R  ·  ENTER BLOOD ARENA  (OPTIONAL BONUS · 2× GOLD)%s" % risk_suffix
+			return "R  -  TAKE THE GATE TO %s%s" % [str(payload.get("name", "THE NEXT LEVEL")), risk_suffix]
 	return ""
 
 
@@ -3933,22 +4514,18 @@ func _open_chest(serial: int, actor) -> void:
 		_notice_peer(peer, "%s'S CHEST  ·  open your own" % str(
 			payload.get("owner_name", "ANOTHER SOUL")).to_upper(), 2.5)
 		return
-	var payout := str(payload.get("payout", Mods.PAYOUT_ROLL))
+	var payout := str(payload.get("payout", Mods.PAYOUT_HOARD))
 	var tier := str(payload.get("tier", ""))
 	var style := str(payload.get("style", "chest"))
 	var offers_table: Variant = draft_offers.get(serial, payload.get("offers", {}))
-	var has_choice := payout in [Mods.PAYOUT_CARDS, Mods.PAYOUT_SKILLS, Mods.PAYOUT_GEAR] \
+	var has_choice := payout == Mods.PAYOUT_GEAR \
 		and offers_table is Dictionary and not (offers_table as Dictionary).is_empty()
 	var users: Dictionary = _users.get(serial, {})
 	if has_choice and users.has(peer):
 		_notice_peer(peer, "You have already taken your choice from this chest.", 2.0)
 		return
-	# A choice chest can be opened again by the same body until it picks; its
-	# payout is paid once, not once per look.
 	var paid: Dictionary = _chest_paid.get(serial, {})
 	var first_pay := not paid.has(peer)
-	var landed: Dictionary = {}
-	var roll: Array[String] = []
 	var payout_line := ""
 	if first_pay:
 		paid[peer] = true
@@ -3956,69 +4533,62 @@ func _open_chest(serial: int, actor) -> void:
 		if not has_choice and not _claim_use(serial, peer):
 			_notice_peer(peer, "That chest has already given you its share.", 2.0)
 			return
-		var pay_base := 8
-		if style != "mini":
-			pay_base = 60 if payout == Mods.PAYOUT_HOARD \
-				else 24 + 8 * maxi(0, Mods.STANDARD_TIERS.find(tier))
-			# Keep a floor reward worth roughly a quarter of a common lesson.
-			pay_base += Mods.level_bonus(level)
-		_earn_gold(pay_base + 6 * stage_index, run)
-		var island := stage_index + 1
-		match payout:
-			Mods.PAYOUT_CARDS:
-				# The card is the reward: the draft at the bottom of this
-				# function is the whole of a card chest, and its armour is the
-				# Gear chest's business.
-				pass
-			Mods.PAYOUT_SKILLS:
-				# Three skills stand on the lid and the soul keeps one, for good:
-				# the draft below is the whole of an ABILITY chest.
-				pass
-			Mods.PAYOUT_KEYS:
-				var keys := Mods.payout_count(tier)
-				_award_keys(keys, "a %s key chest" % tier)
-				payout_line = "THE KEY CHEST PAYS  ·  %d key%s  ·  the rack spends them" \
-					% [keys, "" if keys == 1 else "s"]
-			Mods.PAYOUT_GEAR:
-				# Opening pays only the purse. The chosen piece equips on claim.
-				pass
-			Mods.PAYOUT_HOARD:
-				var count := 2 + int(run.engine.chance_roll("chest_mods"))
-				roll = Mods.hoard(_rng, count, int(run.luck()), island, run.maxed_mods(),
-					run.carrier_tags())
-				_take_roll(run, peer, roll)
-				landed = _roll_and_pack_armor(run, prop, peer)
-			_:
-				var cache_count := 1 + int(run.engine.chance_roll("chest_mods"))
-				roll = Mods.roll_shelf(_rng, Mods.SOURCE_CACHE, island,
-					cache_count, int(run.luck()), run.maxed_mods(), run.carrier_tags())
-				_take_roll(run, peer, roll)
-				landed = _roll_and_pack_armor(run, prop, peer)
+		var is_risk := bool(payload.get("risk", false))
+		var is_arena_hoard := bool(payload.get("arena_hoard", false))
+		var is_hoard := payout == Mods.PAYOUT_HOARD
+		var pay_base := 20 if style == "mini" else (150 if style == "elite" else 24 + 4 * level + 12 * maxi(0, Mods.STANDARD_TIERS.find(tier)))
+		var island_add := 45 * stage_index if style == "elite" else 8 * stage_index
+		if is_risk:
+			match tier:
+				Mods.RARITY_COMMON:
+					pay_base = 80; island_add = 20 * stage_index
+				Mods.RARITY_UNCOMMON:
+					pay_base = 110; island_add = 30 * stage_index
+				Mods.RARITY_RARE:
+					pay_base = 150; island_add = 42 * stage_index
+				Mods.RARITY_LEGENDARY:
+					pay_base = 210; island_add = 60 * stage_index
+				_:
+					pay_base = 175; island_add = 50 * stage_index
+		var paid_gold := pay_base + island_add
+		if is_hoard:
+			paid_gold = roundi(float(paid_gold) * 1.55)
+		paid_gold *= 2
+		if is_arena_hoard:
+			var arena_hoard_mult := BLOOD_ARENA_CHEST_GOLD_MULT * (1.0 + maxf(0.0, _party_stat("portal_arena_gold_mult")))
+			paid_gold = roundi(float(paid_gold) * arena_hoard_mult)
+		_earn_gold(paid_gold, run)
+		var supply_notes: Array[String] = ["+%dg" % paid_gold]
+		if world != null and world.get("warband") != null:
+			var low_bandages := int(world.warband.supplies.get("bandage", 0)) <= 1
+			var low_potions := int(world.warband.supplies.get("potion", 0)) <= 0
+			if is_risk or is_arena_hoard or is_hoard or style == "elite" or low_bandages or _rng.randf() < 0.72:
+				var bandages := 2 if (is_risk or is_arena_hoard or is_hoard or style == "elite") else 1
+				world.warband.add_supply("bandage", bandages)
+				supply_notes.append("+%d Bandage%s" % [bandages, "" if bandages == 1 else "s"])
+			if is_risk or is_arena_hoard or is_hoard or style == "elite" or low_potions or _rng.randf() < 0.50:
+				var potions := 2 if (is_risk or is_arena_hoard or (is_hoard and style != "mini")) else 1
+				world.warband.add_supply("potion", potions)
+				supply_notes.append("+%d Potion%s" % [potions, "" if potions == 1 else "s"])
+		var chest_prefix := "BLOOD ARENA HOARD  ·  " if is_arena_hoard else ("SUPPLY CHEST  ·  " if is_hoard else "CHEST  ·  ")
+		payout_line = chest_prefix + "  ·  ".join(supply_notes)
 		_raise_on_first_chest(serial)
-	if not landed.is_empty():
-		_notice_peer(peer, ArmorLoot.status_line(landed), 4.5)
-	# A key chest's own line is the last thing read: it is what it paid.
 	if not payout_line.is_empty():
 		_status(payout_line, 4.5)
-	if payout in [Mods.PAYOUT_CARDS, Mods.PAYOUT_SKILLS, Mods.PAYOUT_GEAR]:
+	if payout == Mods.PAYOUT_GEAR:
 		var offers := _offers_for(serial, peer)
 		if offers.is_empty():
 			_claim_use(serial, peer)
 			_release_if_spent(serial, "chest", prop)
-			_notice_peer(peer, "This chest holds nothing you have not already taken.", 2.5)
+			_notice_peer(peer, "This chest is empty.", 2.5)
 			state_changed.emit()
 			return
 		if int(run.peer_id) == local_peer():
 			var hud = world.get("roguelite_hud")
 			if hud != null and hud.has_method("open_draft"):
-				var title := str(payload.get("label", "THE CHEST KEEPS ITS PROMISE"))
-				var kind := str(payload.get("offer_kind", "mod"))
-				var hint := "Choose one upgrade from the promised chest."
-				if kind == "skill":
-					hint = "Choose a new attack proc or level up one you own."
-				elif kind == "gear":
-					hint = "Choose one piece to equip. Replaced gear drops at your feet."
-				hud.open_draft(serial, offers, title, hint, kind, tier)
+				var title := str(payload.get("label", "REWARD CHEST"))
+				var hint := "Equip one piece immediately, or sell it right now for gold."
+				hud.open_draft(serial, offers, title, hint, "gear", tier)
 		state_changed.emit()
 		return
 	_release_if_spent(serial, "chest", prop)
@@ -4112,12 +4682,12 @@ func _raise_on_first_chest(serial: int) -> void:
 
 ## The displayed identity is mandatory: filtering must never turn an old index
 ## into permission to grant its new neighbour, on either host or guest.
-func choose_draft(peer_id: int, serial: int, index: int, expected_id: String) -> Dictionary:
+func choose_draft(peer_id: int, serial: int, index: int, expected_id: String, to_offhand: bool = false) -> Dictionary:
 	if _client:
 		var offered := _offers_for(serial, peer_id)
 		if index < 0 or index >= offered.size() or expected_id != str(offered[index]):
 			return {"ok": false, "message": "That offer has faded.", "offers": offered}
-		send_request({"t": "choose", "serial": serial, "index": index, "id": expected_id})
+		send_request({"t": "choose", "serial": serial, "index": index, "id": expected_id, "offhand": to_offhand})
 		return {"ok": true, "message": "Sent to the host."}
 	var prop: Node3D = _props_by_serial.get(serial)
 	if prop == null or _opened.has(serial):
@@ -4135,24 +4705,32 @@ func choose_draft(peer_id: int, serial: int, index: int, expected_id: String) ->
 		return {"ok": false, "message": "You have already taken your choice."}
 	var picked := str(offers[index])
 	if Props.payload_of(prop).get("offer_kind") == "gear":
-		return _take_gear(peer_id, serial, prop, picked)
-	if Props.payload_of(prop).get("offer_kind") == "skill":
-		if not run.can_gain_ability(picked):
-			return _refresh_refused_choice(peer_id, serial, "That ability no longer fits or is at its level cap.")
-		return _take_ability(peer_id, serial, prop, picked)
-	var result: Dictionary = run.take_mod(picked)
-	if not bool(result.get("ok", false)):
-		return _refresh_refused_choice(peer_id, serial, str(result.get("message", "That reward is no longer available.")))
-	_claim_use(serial, peer_id)
-	_publish_inventory(run)
-	_keep_leftovers(peer_id, prop, offers, picked)
-	_release_if_spent(serial, Props.prop_kind(prop), prop)
-	return result
+		return _take_gear(peer_id, serial, prop, picked, to_offhand)
+	return {"ok": false, "message": "Only gear chests can be drafted.", "offers": []}
 
 
-func _take_gear(peer: int, serial: int, prop: Node3D, picked: String) -> Dictionary:
+func _take_gear(peer: int, serial: int, prop: Node3D, picked: String, to_offhand: bool = false) -> Dictionary:
 	var run = players[peer]
 	var piece: Dictionary = Props.payload_of(prop).gear[picked]
+	if str(piece.get("slot", "")) == GearStats.WEAPON_SLOT:
+		if to_offhand:
+			var off_res: Dictionary = run.equip_offhand_piece(piece)
+			if not bool(off_res.get("ok", false)):
+				return {"ok": false, "message": str(off_res.get("message", "Could not equip in Off Hand.")), "offers": _offers_for(serial, peer)}
+			_claim_use(serial, peer)
+			_publish_inventory(run)
+			_release_if_spent(serial, "chest", prop)
+			var omsg := "%s  ·  Equipped Off Hand" % str(piece.name)
+			_notice_peer(peer, omsg, 4.0)
+			return {"ok": true, "id": picked, "message": omsg}
+		if not run.equip_weapon_piece(piece):
+			return {"ok": false, "message": "Could not equip that weapon.", "offers": _offers_for(serial, peer)}
+		_claim_use(serial, peer)
+		_publish_inventory(run)
+		_release_if_spent(serial, "chest", prop)
+		var wmsg := "%s  ·  Equipped" % str(piece.name)
+		_notice_peer(peer, wmsg, 4.0)
+		return {"ok": true, "id": picked, "message": wmsg}
 	var payload := {"kind":"run_armor", "piece":piece}
 	var result: Dictionary = world.loot.receive_item(peer, piece.item_id, run.body.global_position, payload)
 	if not result.ok:
@@ -4165,6 +4743,184 @@ func _take_gear(peer: int, serial: int, prop: Node3D, picked: String) -> Diction
 	var message := "%s  ·  Equipped" % str(piece.name)
 	_notice_peer(peer, message, 4.0)
 	return {"ok": true, "id": picked, "message": message}
+
+
+## Immediately sell an offered chest gear piece for gold instead of equipping it.
+func sell_chest_offer(peer_id: int, serial: int, index: int, expected_id: String) -> Dictionary:
+	if _client:
+		send_request({"t": "chest_sell", "serial": serial, "index": index, "id": expected_id})
+		return {"ok": true, "message": "Sent to the host."}
+	var prop: Node3D = _props_by_serial.get(serial)
+	if prop == null or _opened.has(serial):
+		return {"ok": false, "message": "That choice is spent."}
+	if not _can_choose(peer_id, serial, prop):
+		return {"ok": false, "message": "Open your own chest and stay beside it to sell."}
+	var offers := _offers_for(serial, peer_id)
+	if index < 0 or index >= offers.size() or expected_id != str(offers[index]):
+		return _refresh_refused_choice(peer_id, serial, "That reward is no longer on the chest.")
+	var payload := Props.payload_of(prop)
+	if payload.get("offer_kind") != "gear":
+		return {"ok": false, "message": "Only gear offers can be sold."}
+	var piece: Dictionary = payload.gear[expected_id]
+	var run = players.get(peer_id)
+	var value := int(run.sell_price_of(piece)) if is_instance_valid(run) else GearStats.sell_price(piece)
+	_award_gold(value, false)
+	_claim_use(serial, peer_id)
+	_release_if_spent(serial, "chest", prop)
+	var msg := "Sold %s for +%d gold." % [str(piece.name), value]
+	_notice_peer(peer_id, msg, 4.0)
+	state_changed.emit()
+	return {"ok": true, "id": expected_id, "gold": value, "message": msg}
+
+
+func _open_lectern(actor) -> void:
+	if not is_instance_valid(actor) or world.controller.active_body() != actor:
+		return
+	var hud = world.get("roguelite_hud")
+	if is_instance_valid(hud) and hud.has_method("open_lectern"):
+		hud.open_lectern()
+
+
+func lectern_buy(peer_id: int, node_id: String) -> Dictionary:
+	if _client:
+		send_request({"t": "lectern_buy", "id": node_id})
+		return {"ok": true, "message": "Sent to the host."}
+	var run = players.get(peer_id)
+	if not run_active or not is_instance_valid(run) or run.is_downed():
+		return {"ok": false, "message": "Cannot study right now."}
+	if world.warband == null or world.warband.lent:
+		return {"ok": false, "message": "Only the host purse can pay."}
+	var res: Dictionary = run.buy_lectern_node(node_id, int(world.warband.gold()))
+	if not bool(res.get("ok", false)):
+		return res
+	_spend_gold(int(res.cost))
+	_reprice_peddler_for(run)
+	_publish_inventory(run)
+	_notice_peer(peer_id, str(res.message), 3.0)
+	return res
+
+
+func lectern_bind(peer_id: int, slot_key: String, skill_id: String) -> Dictionary:
+	if _client:
+		send_request({"t": "lectern_bind", "slot": slot_key, "skill": skill_id})
+		return {"ok": true, "message": "Sent to the host."}
+	var run = players.get(peer_id)
+	if not run_active or not is_instance_valid(run) or not is_instance_valid(run.body):
+		return {"ok": false, "message": "No active character."}
+	if slot_key not in LecternTree.HOTKEYS:
+		return {"ok": false, "message": "Invalid hotkey slot."}
+	if not skill_id.is_empty() and not run.is_skill_unlocked(skill_id):
+		return {"ok": false, "message": "Unlock that skill first."}
+	run.body.bind_skill_slot(slot_key, skill_id)
+	_publish_inventory(run)
+	return {"ok": true, "slot": slot_key, "skill": skill_id,
+		"message": "Bound %s to %s." % [skill_id.replace("_", " ").capitalize(), LecternTree.HOTKEY_LABELS[slot_key]]}
+
+
+func lectern_refund(peer_id: int, node_id: String) -> Dictionary:
+	if _client:
+		send_request({"t": "lectern_refund", "id": node_id})
+		return {"ok": true, "message": "Sent to the host."}
+	var run = players.get(peer_id)
+	if not run_active or not is_instance_valid(run) or run.is_downed():
+		return {"ok": false, "message": "Cannot respec right now."}
+	if world.warband == null or world.warband.lent:
+		return {"ok": false, "message": "Only the host purse can refund."}
+	var res: Dictionary = run.refund_lectern_node(node_id)
+	if not bool(res.get("ok", false)):
+		return res
+	_award_gold(int(res.refund), false)
+	_reprice_peddler_for(run)
+	_publish_inventory(run)
+	_notice_peer(peer_id, str(res.message), 3.0)
+	return res
+
+
+## Immediately apply newly bought/refunded Peddler discounts to the current floor's
+## Peddler wares (and append any newly unlocked extra slots without invalidating existing quotes).
+func _reprice_peddler_for(run) -> void:
+	if not is_instance_valid(run) or shop_wares.is_empty():
+		return
+	var peer := int(run.peer_id)
+	var discount := float(run.engine.stat("shop_discount"))
+	for stock_serial in shop_wares:
+		var table: Dictionary = shop_wares[stock_serial]
+		if not table.has(peer):
+			continue
+		var wares: Array = table[peer]
+		for ware in wares:
+			if ware is Dictionary and ware.has("list_price"):
+				ware["price"] = ShopStock._price(ware, discount)
+		_refresh_personal_stock(peer)
+
+
+func forge_upgrade(peer_id: int) -> Dictionary:
+	if _client:
+		send_request({"t": "forge_upgrade"})
+		return {"ok": true, "message": "Sent to the host."}
+	var run = players.get(peer_id)
+	if not run_active or not is_instance_valid(run) or run.is_downed():
+		return {"ok": false, "message": "Cannot forge right now."}
+	if world.warband == null or world.warband.lent:
+		return {"ok": false, "message": "Only the host purse can pay."}
+	var res: Dictionary = run.upgrade_equipped_weapon(int(world.warband.gold()))
+	if not bool(res.get("ok", false)):
+		return res
+	_spend_gold(int(res.cost))
+	_publish_inventory(run)
+	_notice_peer(peer_id, str(res.message), 3.5)
+	return res
+
+
+func forge_reforge(peer_id: int) -> Dictionary:
+	if _client:
+		send_request({"t": "forge_reforge"})
+		return {"ok": true, "message": "Sent to the host."}
+	var run = players.get(peer_id)
+	if not run_active or not is_instance_valid(run) or run.is_downed():
+		return {"ok": false, "message": "Cannot reforge right now."}
+	if world.warband == null or world.warband.lent:
+		return {"ok": false, "message": "Only the host purse can pay."}
+	var res: Dictionary = run.reforge_equipped_weapon(int(world.warband.gold()))
+	if not bool(res.get("ok", false)):
+		return res
+	_spend_gold(int(res.cost))
+	_publish_inventory(run)
+	_notice_peer(peer_id, str(res.message), 3.5)
+	return res
+
+
+## Activate the portal-side Risk Shrine: empowers the NEXT level entered
+## through the exit portal(s) with 2x/3x/4x/5x of the entire level's monsters,
+## elites, bosses & brood for a promised Common/Uncommon/Rare/Legendary Chest.
+func _activate_risk_shrine(serial: int, _actor) -> void:
+	var prop: Node3D = _props_by_serial.get(serial)
+	if prop == null or not is_instance_valid(prop) or not run_active or shop_level or market_level \
+			or level >= FINAL_LEVEL or not is_instance_valid(stage) or _client:
+		return
+	var payload := Props.payload_of(prop)
+	if bool(payload.get("spent", false)):
+		return
+	var mult := clampi(int(payload.get("mult", 2)), 2, 5)
+	var tier := str(payload.get("tier", _risk_tier_for_mult(mult)))
+	if not (tier in [Mods.RARITY_COMMON, Mods.RARITY_UNCOMMON, Mods.RARITY_RARE, Mods.RARITY_LEGENDARY]):
+		tier = _risk_tier_for_mult(mult)
+	payload["spent"] = true
+	prop.set_meta("payload", payload)
+	Props.set_shrine_spent(prop, mult, tier)
+	_pending_risk_mult = mult
+	_pending_risk_tier = tier
+	var glow := Props.gate_glow({"risk": true, "tier": tier})
+	ProcFx.ring(stage, prop.global_position, glow, 5.2)
+	for other in _props:
+		if Props.prop_kind(other) == "portal":
+			ProcFx.ring(stage, other.global_position, glow, 5.8)
+	_broadcast({"t": "shrine_spent", "serial": serial, "mult": _pending_risk_mult,
+		"tier": _pending_risk_tier, "field": _floor_serial, "seed": run_seed})
+	_status("PORTAL EMPOWERED  ·  Next level has %d× monsters, elites & bosses  ·  %s Chest awaits!" % [
+		_pending_risk_mult, _pending_risk_tier.to_upper()], 5.5)
+	state_changed.emit()
+	_broadcast_state()
 
 
 func _can_choose(peer: int, serial: int, prop: Node3D) -> bool:
@@ -4204,57 +4960,6 @@ func _write_offer_row(prop: Node3D, serial: int, peer: int, row: Array) -> void:
 	prop.set_meta("payload", payload)
 
 
-## Faulty Chests: a card the chooser did not take stays on the ground as its own
-## pickup, one a stack. The pickup is the same mini card chest a dropped card
-## uses - one offer, that soul's own name on the lid - laid at the parent box's
-## own feet so the walk back to it is a step, not a hunt.
-func _keep_leftovers(peer_id: int, prop: Node3D, offers: Array,
-		picked: String) -> void:
-	if prop == null or not is_instance_valid(prop) or stage == null \
-			or not is_instance_valid(stage):
-		return
-	var run = players.get(peer_id)
-	if run == null or not is_instance_valid(run):
-		return
-	var kept := int(round(run.engine.stat("keep_offer")))
-	if kept <= 0:
-		return
-	var left: Array[String] = []
-	for id in offers:
-		if str(id) != picked and not left.has(str(id)):
-			left.append(str(id))
-	kept = mini(kept, left.size())
-	var at: Vector3 = prop.global_position
-	var ground := Vector3(at.x, stage.global_position.y, at.z)
-	for index in kept:
-		var angle := TAU * float(index) / float(kept) + float(peer_id)
-		var payload := {
-			"payout": Mods.PAYOUT_CARDS, "style": "mini", "level": level,
-			"owner": peer_id, "owner_name": _peer_name(peer_id),
-			"owner_colour": _peer_colour(peer_id),
-			"offers": {peer_id: [left[index]]}, "label": "AN UNCHOSEN CARD",
-		}
-		var card = _spawn_prop("chest", ground + Vector3(
-			cos(angle) * 1.4, 0.0, sin(angle) * 1.4), payload)
-		if card == null:
-			continue
-		draft_offers[int(card.get_meta("serial"))] = payload["offers"]
-		_broadcast_prop(card, "chest", payload)
-
-
-func _take_ability(peer_id: int, serial: int, prop: Node3D, ability_id: String) -> Dictionary:
-	var run = players[peer_id]
-	if not run.gain_ability(ability_id, Props.payload_of(prop).tier):
-		return _refresh_refused_choice(peer_id, serial, "That ability cannot be upgraded.")
-	_claim_use(serial, peer_id)
-	var rank := int(run.ability_level(ability_id))
-	var line := "%s  ·  Lv %d" % [str(AbilityRules.by_id(ability_id).name).capitalize(), rank]
-	_publish_inventory(run)
-	_notice_peer(peer_id, "THE ABILITY CHEST PAYS  ·  " + line, 5.0)
-	_release_if_spent(serial, Props.prop_kind(prop), prop)
-	return {"ok": true, "id": ability_id, "level": rank, "message": line}
-
-
 ## Only gear transactions can use the other counter's stock. Range checks
 ## and reroll quotes always refer to the physical stall the player used.
 func _stock_serial(serial: int) -> int:
@@ -4277,21 +4982,13 @@ func shop_wares_for(serial: int, peer: int) -> Array:
 	var run = players.get(peer)
 	if not is_instance_valid(run):
 		return []
-	if Props.prop_kind(prop_for_serial(serial)) == Props.GEAR_STALL:
+	var prop := prop_for_serial(serial)
+	if Props.prop_kind(prop) == Props.GEAR_STALL:
 		return gear_wares_for(serial, peer)
-	var stock: Dictionary = shop_wares.get(serial, {})
-	var tags: Array = run.carrier_tags()
+	var stock: Dictionary = shop_wares.get(_stock_serial(serial), {})
 	var wares: Array = []
-	var deliveries := roundi(run.engine.stat("shop_offers"))
 	for ware: Dictionary in stock.get(peer, []):
-		if ware.has("piece"): continue
-		# Keep the actual roll when a perk leaves and returns. Dropping and
-		# picking up Special Delivery cannot fish for a different sale.
-		if int(ware.get("delivery", 0)) > deliveries and not ware.get("sold", false):
-			continue
-		var id := str(ware.id)
-		if Mods.ready_of(id) and Mods.row_fits_carrier(id, tags) and (ware.get("sold", false) or not run.mod_at_cap(id)):
-			wares.append(ware)
+		wares.append(ware)
 	return wares
 
 
@@ -4302,26 +4999,34 @@ func gear_wares_for(serial: int, peer: int) -> Array[Dictionary]:
 	return gear
 
 
-## Each shelf has its own escalating fee. A second press on a guest's old
-## quote cannot buy another roll before the first receipt reaches the guest.
-func reroll_quote(serial: int, peer: int, gear: bool) -> Dictionary:
+## Uncapped reroll cost scaling with floor level and every consecutive reroll
+## on the current floor so late-run shop fishing never becomes trivial.
+static func reroll_price(floor_level: int, roll_count: int, discount: float = 0.0) -> int:
+	var lv := maxi(1, floor_level)
+	var base := float(REROLL_BASE + REROLL_PER_LEVEL * (lv - 1))
+	var rolls := maxi(0, roll_count)
+	var raw := (base * pow(REROLL_GROWTH, float(rolls)) + float(rolls * (8 + 4 * lv))) * clampf(1.0 - discount, 0.25, 1.0)
+	return maxi(5, int(roundi(raw / 5.0)) * 5)
+
+
+func reroll_quote(serial: int, peer: int, _gear: bool = true) -> Dictionary:
 	var run = players.get(peer)
-	var stock_serial := _stock_serial(serial) if gear else serial
-	if not shop_level or not is_instance_valid(run) or not shop_wares.get(stock_serial, {}).has(peer):
+	var stock_serial := _stock_serial(serial)
+	if not run_active or not is_instance_valid(run) or not shop_wares.get(stock_serial, {}).has(peer):
 		return {}
 	var rolls: Vector2i = _shop_rolls.get(run.player_id, Vector2i.ZERO)
-	var count := rolls.y if gear else rolls.x
-	if count >= 59: return {} # The next fee would exceed a signed 64-bit purse.
-	return {"kind":"gear" if gear else "market", "price":REROLL_BASE << count,
-		"player_id":run.player_id, "serial":serial, "field":_floor_serial, "seed":run_seed}
+	var free_rolls := maxi(0, int(round(float(run.engine.stat("free_rerolls")))))
+	var discount := clampf(float(run.engine.stat("reroll_discount")), 0.0, 0.70)
+	var price := 0 if rolls.y < free_rolls else reroll_price(level, rolls.y - free_rolls, discount)
+	return {"kind": "gear", "price": price,
+		"player_id": run.player_id, "serial": serial, "field": _floor_serial, "seed": run_seed}
 
 
 func reroll(serial: int, peer: int, quote: Dictionary) -> Dictionary:
 	if _client:
 		send_request({"t":"reroll", "serial":serial, "quote":quote})
 		return {"ok":true, "message":"Sent to the host."}
-	var gear: bool = quote.get("kind") == "gear"
-	if not run_active or quote.is_empty() or quote != reroll_quote(serial, peer, gear):
+	if not run_active or quote.is_empty() or quote != reroll_quote(serial, peer, true):
 		return {"ok":false, "message":"That reroll price has changed. Read the stall again."}
 	var run = players[peer]
 	var refusal := _stall_refusal(prop_for_serial(serial), run, peer)
@@ -4330,41 +5035,25 @@ func reroll(serial: int, peer: int, quote: Dictionary) -> Dictionary:
 	if world.warband.lent or world.warband.gold() < cost:
 		return {"ok":false, "message":"Rerolling costs %d gold." % cost}
 	var rolls: Vector2i = _shop_rolls.get(run.player_id, Vector2i.ZERO)
-	var fresh: Array[Dictionary]
-	if gear:
-		rolls.y += 1
-		fresh = ShopStock.gear(run, level, _floor_serial, rolls.y)
-	else:
-		rolls.x += 1
-		fresh = ShopStock.deal(run, level, stage_index + 1,
-			MARKET_WARES if market_level else SHOP_WARES, market_level, rolls.x)
-	if fresh.is_empty():
-		return {"ok":false, "message":"No new stock is available."}
-	# Keep the other shelf and signed or unsigned compacts exactly as they were.
+	rolls.y += 1
+	var fresh: Array[Dictionary] = []
+	fresh.append_array(ShopStock.weapons(run, level, stage_index + 1, _floor_serial, rolls.y))
+	fresh.append_array(ShopStock.gear(run, level, _floor_serial, rolls.y, stage_index + 1))
+	fresh.append_array(ShopStock.supplies(run, level))
 	var stock_serial := _stock_serial(serial)
-	for ware: Dictionary in shop_wares[stock_serial][peer]:
-		if ware.get("compact", false) or ware.has("piece") != gear:
-			fresh.append(ware)
 	_shop_rolls[run.player_id] = rolls
 	shop_wares[stock_serial][peer] = fresh
 	_spend_gold(cost)
 	_publish_inventory(run, stock_serial)
-	return {"ok":true, "message":"New stock  ·  Spent %d gold." % cost}
+	return {"ok":true, "message":"New Peddler stock  ·  Spent %d gold." % cost}
 
 
-func training_left(peer: int) -> int:
-	var run = players.get(peer)
-	if not shop_level or not is_instance_valid(run):
-		return 0
-	var limit := MARKET_LESSONS if market_level else SHOP_LESSONS
-	return maxi(0, limit - int(_lessons_used.get(run.player_id, 0)))
+func training_left(_peer: int) -> int:
+	return 0
 
 
-func training_wares_for(peer: int) -> Array[Dictionary]:
-	var run = players.get(peer)
-	if not shop_level or not is_instance_valid(run):
-		return []
-	return ShopStock.training(run, level)
+func training_wares_for(_peer: int) -> Array[Dictionary]:
+	return []
 
 
 ## Bind what the player actually read, including the body inside the soul's ring.
@@ -4384,7 +5073,7 @@ func shop_quote(ware: Dictionary, peer: int) -> Dictionary:
 
 
 func _stall_refusal(prop: Node3D, run, peer_id: int) -> Dictionary:
-	if Props.prop_kind(prop) not in ["shop", Props.GEAR_STALL]:
+	if Props.prop_kind(prop) not in ["shop", Props.GEAR_STALL, Props.PEDDLER]:
 		return {"ok": false, "message": "That stall is gone."}
 	if not is_instance_valid(run) or not is_instance_valid(run.body) or world.controller.body_for_peer(peer_id) != run.body:
 		return {"ok": false, "message": "Only the soul seated in this body can buy for it."}
@@ -4400,31 +5089,29 @@ func buy(serial: int, index: int, peer_id: int, quote: Dictionary) -> Dictionary
 	var prop := prop_for_serial(serial)
 	if not run_active:
 		return {"ok": false, "message": "That stall is gone."}
-	var gear: bool = quote.get("kind") == "gear"
-	var wares: Array = gear_wares_for(serial, peer_id) if gear else shop_wares_for(serial, peer_id)
+	var wares: Array = shop_wares_for(serial, peer_id)
 	if index < 0 or index >= wares.size():
 		return {"ok": false, "message": "That is not one of the wares."}
 	var ware: Dictionary = wares[index]
 	if quote != shop_quote(ware, peer_id):
 		return {"ok": false, "message": "That offer or your seat has changed. Read the stall again."}
-	if bool(ware.get("sold", false)):
+	var repeatable := str(ware.get("kind", "")) == "supply"
+	if not repeatable and bool(ware.get("sold", false)):
 		return {"ok": false, "message": "That one is already sold."}
 	var run = players.get(peer_id)
 	var refusal := _stall_refusal(prop, run, peer_id)
 	if not refusal.is_empty():
 		return refusal
-	# Equipping armor can synchronously refresh stock and discounts. Reserve
-	# the quoted row first so that refresh cannot reprice it or sell it twice.
-	ware["sold"] = true
-	ware["buyer"] = _peer_name(peer_id)
+	if not repeatable:
+		ware["sold"] = true
+		ware["buyer"] = _peer_name(peer_id)
 	var result := _purchase(run, ware)
 	if not result.ok:
-		ware.erase("sold")
-		ware.erase("buyer")
-	elif gear:
-		_send_stock(_stock_serial(serial), peer_id) # The pickup already published the worn kit.
+		if not repeatable:
+			ware.erase("sold")
+			ware.erase("buyer")
 	else:
-		_publish_inventory(run, serial)
+		_publish_inventory(run, _stock_serial(serial))
 	return result
 
 
@@ -4460,11 +5147,26 @@ func _purchase(run, ware: Dictionary) -> Dictionary:
 	if balance < price:
 		return {"ok": false, "message": "The stall wants %d gold; the purse holds %d." % [price, balance]}
 	var result: Dictionary
-	if ware.get("kind") == "gear":
+	var wkind := str(ware.get("kind", ""))
+	if wkind == "weapon":
+		var wpiece: Dictionary = ware.piece
+		if not run.equip_weapon_piece(wpiece):
+			return {"ok": false, "message": "Could not equip that weapon."}
+		result = {"ok": true, "message": "Equipped %s!" % GearStats.display_name(wpiece)}
+	elif wkind == "gear":
 		var piece: Dictionary = ware.piece
 		result = world.loot.receive_item(run.peer_id, piece.item_id, run.body.global_position,
 			{"kind":"run_armor", "piece":piece})
-	elif ware.get("kind") == "ability":
+	elif wkind == "supply":
+		var sk := str(ware.get("supply", ""))
+		if sk == "heal_full":
+			var healed := float(run.body.max_health) * 0.6
+			run.heal(healed)
+			result = {"ok": true, "message": "Field Triage  ·  +%d HP" % roundi(healed)}
+		else:
+			world.warband.add_supply(sk, 1)
+			result = {"ok": true, "message": "Bought 1 %s." % str(ware.name)}
+	elif wkind == "ability":
 		if not run.gain_ability(ware.id):
 			return {"ok": false, "message": "That skill cannot be raised."}
 		result = {"ok": true, "message": "%s  ·  Rank %d" % [ware.name, run.ability_level(ware.id)]}
@@ -4480,11 +5182,13 @@ func _refresh_personal_stock(peer: int) -> void:
 		return
 	var hud = world.get("roguelite_hud")
 	for stall: Node3D in _props:
-		if Props.prop_kind(stall) not in ["shop", Props.GEAR_STALL]:
+		var sk := Props.prop_kind(stall)
+		if sk not in ["shop", Props.GEAR_STALL, Props.PEDDLER]:
 			continue
 		var serial := int(stall.get_meta("serial"))
 		var wares := shop_wares_for(serial, peer)
-		Props.update_stock(stall, wares)
+		if sk in ["shop", Props.GEAR_STALL]:
+			Props.update_stock(stall, wares)
 		if is_instance_valid(hud) and hud.has_method("refresh_shop"):
 			hud.refresh_shop(serial, wares)
 
@@ -4505,12 +5209,18 @@ func _take_portal(serial: int, actor) -> void:
 	if int(run.peer_id) != local_peer():
 		_status("The host takes the gate.", 2.0)
 		return
-	if not _opened.has("chest"):
+	if wave_active and not level_cleared and not shop_level:
+		_status("Defeat the Risk Shrine ambush first!" if _risk_shrine_active else "Clear the floor first.", 2.5)
+		return
+	if not _opened.has("chest") or not _owed_chests.is_empty():
 		_status("Claim the party's chests first.", 2.5)
 		return
 	if not level_cleared and not shop_level:
 		return
 	var payload := Props.payload_of(prop)
+	if bool(payload.get("market", false)):
+		_request_market_door()
+		return
 	_advance(str(payload.get("biome", biome_id)), payload.get("contract", {}), true)
 
 
@@ -4522,6 +5232,13 @@ func _peer_label(peer_id: int) -> String:
 	return "P%d" % peer_id
 
 
+
+
+## The small shopping portal opens the uncounted market on the current biome.
+func _request_market_door() -> void:
+	var market_biome := run_biome_id
+	_request_door(market_biome, run_seed, stage_index, level,
+		_next_variation(market_biome, level), {}, true)
 
 
 ## Tools may select a biome only when a matching trusted gate actually stands.
@@ -4541,18 +5258,30 @@ func _advance(chosen_biome: String, contract: Dictionary, live: bool) -> void:
 		if Props.prop_kind(prop) != "portal":
 			continue
 		var offered: Dictionary = Props.payload_of(prop).get("contract", {})
-		if int(offered.get("next_level", 0)) != level + 1:
+		var is_arena_opt := bool(offered.get("blood_arena", false))
+		var expected_lvl := maxi(1, level) if is_arena_opt else level + 1
+		if int(offered.get("next_level", 0)) != expected_lvl:
 			continue
 		if not chosen_biome.is_empty() and str(offered.get("biome", "")) != chosen_biome:
 			continue
 		if not contract.is_empty() and contract != offered:
 			continue
+		# Default unspecified advance_level() prefers the main forward gate over optional Blood Arena.
+		if chosen_biome.is_empty() and contract.is_empty() and is_arena_opt:
+			continue
 		selected = offered
 		break
 	if selected.is_empty():
 		return
-	var next := level + 1
-	var next_island := int((next - 1) / LEVELS_PER_ISLAND)
+	selected = selected.duplicate(true)
+	if _pending_risk_mult >= 2:
+		var tp: Dictionary = (selected.get("trial_params", {}) as Dictionary).duplicate(true)
+		tp["risk_mult"] = _pending_risk_mult
+		tp["risk_tier"] = _pending_risk_tier
+		selected["trial_params"] = tp
+	var is_blood_arena := bool(selected.get("blood_arena", false))
+	var next := maxi(1, level) if is_blood_arena else level + 1
+	var next_island := stage_index if is_blood_arena else int((next - 1) / LEVELS_PER_ISLAND)
 	var target := str(selected.biome)
 	if live:
 		_request_door(target, run_seed, next_island, next, _next_variation(target, next), selected)
@@ -4563,6 +5292,7 @@ func _advance(chosen_biome: String, contract: Dictionary, live: bool) -> void:
 func _enter_level(next: int, next_island: int, target: String, contract: Dictionary,
 		prepared: RogueliteStage) -> void:
 	active_contract = contract
+	_board_contracts.clear()
 	wave = int((next - 1) % LEVELS_PER_ISLAND) + 1
 	stage_index = next_island
 	run_biome_id = RUN_BIOMES[next_island]
@@ -4625,7 +5355,19 @@ func _close_run() -> void:
 	boss_level = false
 	level = 0
 	wave = 0
+	_pending_risk_mult = 0
+	_pending_risk_tier = ""
+	_risk_shrine_active = false
+	_risk_chest_stood = false
+	_floor_clear_paid = false
+	_risk_curse = ""
+	_risk_mult = 0
+	_risk_reward_tier = ""
+	_risk_shrine_serial = 0
+	_floors_since_pivot = 0
+	_floors_without_gear_chest = 0
 	active_contract.clear()
+	_board_contracts.clear()
 	_chest_paid.clear()
 	_trial = {}
 	_pending_floor_clock.clear()
@@ -4683,6 +5425,10 @@ func _close_run() -> void:
 	players.clear()
 	_saved.clear()
 	_restore_town_seats()
+	if not _client and world != null and world.get("warband") != null:
+		world.warband.reset_supplies()
+		world.warband.reset_gold()
+		gold_mirror = gold()
 	_pending_inventory.clear()
 	_chest_progress = 0
 	_gold_remainder.clear()
@@ -4800,6 +5546,37 @@ func spend_skill(run, secondary: bool) -> bool:
 	return true
 
 
+## Active hotkey slot spend (rmb, f, g, 1..4) with per-slot cooldowns scaled by haste.
+func spend_skill_slot(run, slot_key: String, id: String, combat_paid := false) -> bool:
+	if not is_instance_valid(run) or run.is_downed() or id.is_empty():
+		return false
+	if run_active and not combat_paid and not run.is_skill_unlocked(id):
+		return false
+	var secondary := slot_key == "g"
+	var body_combat = run.body.combat if is_instance_valid(run.body) else null
+	if combat_paid and slot_key in ["f", "g"]:
+		if is_instance_valid(body_combat):
+			run.slot_cooldowns[slot_key] = float(body_combat.skill_cooldown(secondary))
+		return true
+	var left := float(run.slot_cooldowns.get(slot_key, 0.0))
+	if slot_key in ["f", "g"] and is_instance_valid(body_combat):
+		left = maxf(left, float(body_combat.skill_cooldown(secondary)))
+	if left > 0.0001:
+		if slot_key != "rmb":
+			_notice_peer(int(run.peer_id), "Skill recharging.", 1.0)
+		return false
+	var rank := maxi(SkillRules.level(run.body), int(run.effective_skill_level(id)))
+	var cdr := clampf(float(run.engine.stat("throw_cooldown_reduction")), -0.5, 0.7)
+	var cd := SkillRules.cooldown(id, rank) * (1.0 - cdr)
+	if slot_key == "rmb" or id in ["fireball", "bone_spear", "fire_ray"]:
+		cd /= maxf(0.35, float(run.spell_cast_scale()))
+	cd = maxf(0.18, cd)
+	run.slot_cooldowns[slot_key] = cd
+	if slot_key in ["f", "g"] and is_instance_valid(body_combat):
+		body_combat.set_skill_cooldown(secondary, cd)
+	return true
+
+
 ## Price one release, including its crit, before making any extra copies.
 ## Throwing never nocks spare arrows or emits a swing's crescent.
 func throw_weapon(actor, origin: Vector3, direction: Vector3, speed: float,
@@ -4820,13 +5597,112 @@ func throw_weapon(actor, origin: Vector3, direction: Vector3, speed: float,
 		plan = run.melee_swing(direction, "right", true)
 		damage = CombatScript.throw_damage(actor.rig) * float(plan.damage_scale)
 	damage *= 1.0 + run.engine.stat("throw_damage_mult")
-	damage *= 1.0 + 0.10 * (SkillRules.level(actor) - 1)
+	var throw_rank := maxi(SkillRules.level(actor), int(run.effective_skill_level("throw")))
+	damage *= 1.0 + 0.10 * float(maxi(0, throw_rank - 1))
 	var count: int = run.engine.throw_count()
 	for index in count:
 		# Keep the primary on the reticle and give only it the guest's prediction.
 		var heading := direction if index == 0 else direction.rotated(Vector3.UP, deg_to_rad(-5.0 if index == 1 else 5.0))
 		_launch_throw(run, origin, heading, speed, damage, weapon, weapon_index, plan, profile)
 	return true
+
+
+## Melee Cleave Splash: shockwave ring around the struck foe that damages all
+## surrounding enemies for `splash_damage` (scales with ability radius).
+func melee_cleave_splash(run, struck: Node3D, at: Vector3, splash_damage: float) -> int:
+	if _client or run == null or not is_instance_valid(run) or not is_instance_valid(run.body):
+		return 0
+	if splash_damage <= 0.0 or not is_instance_valid(stage):
+		return 0
+	var radius: float = 3.0 * (1.0 + maxf(0.0, float(run.engine.stat("ability_radius"))))
+	ProcFx.ring(stage, at, Color(1.0, 0.56, 0.18), radius)
+	SkillFeedback.emit(stage, "bladestorm", "ring", at + Vector3.UP * 0.25, Vector3.UP, radius, 0.28)
+	var hits := 0
+	var source_slot := int(run.body.get("slot"))
+	for mob in _mobs:
+		if mob == struck or not is_instance_valid(mob) or not (mob is Node3D):
+			continue
+		if not _flag(mob, "alive", true) or _flag(mob, "replica", false):
+			continue
+		if (mob as Node3D).global_position.distance_to(at) > radius:
+			continue
+		if mob.has_method("take_damage"):
+			var paid := splash_damage * Elements.multiplier(mob, Elements.PHYSICAL, run.body)
+			mob.take_damage(paid, source_slot, false)
+			hits += 1
+			if mob.get("alive") == false:
+				run.proc_hit(mob, true, paid)
+	return hits
+
+
+## Axe implicit proc: hurl the equipped axe at a random nearby opponent using the
+## Throw skill's damage, rank scaling, copies, and coatings without consuming F cooldown.
+func proc_axe_throw(run, struck: Node3D) -> bool:
+	if run == null or not is_instance_valid(run) or run.is_downed() or _client:
+		return false
+	var actor = run.body
+	if not is_instance_valid(actor) or not is_instance_valid(actor.rig) or not is_instance_valid(world):
+		return false
+	var enemy: Node3D = random_nearby_enemy(actor.global_position, struck, run.engine.rng)
+	if enemy == null:
+		return false
+	var aim: Vector3 = enemy.get_aim_position() if enemy.has_method("get_aim_position") \
+		else enemy.global_position + Vector3.UP
+	return launch_throw_aimed(run, aim)
+
+
+## Launch the Throw skill projectile aimed at `aim` (shared by hotkey slots 1..4/RMB and axe procs).
+func launch_throw_aimed(run, aim: Vector3) -> bool:
+	if run == null or not is_instance_valid(run) or run.is_downed() or _client:
+		return false
+	var actor = run.body
+	if not is_instance_valid(actor) or not is_instance_valid(actor.rig) or not is_instance_valid(world):
+		return false
+	var origin: Vector3 = actor.rig.get_throw_origin()
+	var direction := origin.direction_to(aim)
+	if direction.is_zero_approx():
+		return false
+	var profile: Dictionary = run.active_profile()
+	var plan: Dictionary = run.melee_swing(direction, "right", true)
+	var damage: float = CombatScript.throw_damage(actor.rig) * float(plan.damage_scale)
+	damage *= 1.0 + run.engine.stat("throw_damage_mult")
+	var throw_rank := maxi(SkillRules.level(actor), int(run.effective_skill_level("throw")))
+	damage *= 1.0 + 0.10 * float(maxi(0, throw_rank - 1))
+	var speed: float = actor.rig.throw_speed()
+	var weapon: String = actor.rig.throw_weapon_name()
+	var weapon_index: int = actor.rig.throw_weapon_index()
+	var count: int = run.engine.throw_count()
+	for index in count:
+		var heading := direction if index == 0 else direction.rotated(Vector3.UP, deg_to_rad(-5.0 if index == 1 else 5.0))
+		_launch_throw(run, origin, heading, speed, damage, weapon, weapon_index, plan, profile)
+	return true
+
+
+## Pick a random living nearby enemy within `max_range` metres. Prefers other
+## nearby foes over the melee victim so thrown axes fan across packs, falling
+## back to the victim when fighting solo.
+func random_nearby_enemy(at: Vector3, struck: Node3D, rng: RandomNumberGenerator = null,
+		max_range: float = 14.0) -> Node3D:
+	var others: Array[Node3D] = []
+	var fallback: Node3D = null
+	var min_sq := 0.2 * 0.2
+	var max_sq := max_range * max_range
+	for mob in _mobs:
+		if not is_instance_valid(mob) or not (mob is Node3D):
+			continue
+		if not _flag(mob, "alive", true) or _flag(mob, "replica", false):
+			continue
+		var dist_sq := (mob as Node3D).global_position.distance_squared_to(at)
+		if dist_sq <= min_sq or dist_sq > max_sq:
+			continue
+		if mob == struck:
+			fallback = mob as Node3D
+		else:
+			others.append(mob as Node3D)
+	if not others.is_empty():
+		var idx := rng.randi_range(0, others.size() - 1) if rng != null else randi_range(0, others.size() - 1)
+		return others[idx]
+	return fallback
 
 
 func _launch_throw(run, origin: Vector3, direction: Vector3, speed: float, damage: float,
@@ -5173,29 +6049,9 @@ func _tick_zones(delta: float) -> void:
 	_zones = keep
 
 
-## Rare Treasure deals separately: one player's bow cannot set the other
-## player's rewards. Maxed rows are excluded before the draw, not discarded.
+## Legacy proc-drop hook redirected to a pure gold/supply/gear cache (never cards).
 func _drop_card(_run, effect: Dictionary) -> void:
-	var at: Vector3 = effect.get("position", Vector3.ZERO)
-	var table: Dictionary = {}
-	for peer in players:
-		var held = players[peer]
-		if held == null or not is_instance_valid(held):
-			continue
-		var offer := Mods.roll_shelf(_rng, Mods.SOURCE_STALL, stage_index + 1, 1,
-			held.luck(), held.maxed_mods(), held.carrier_tags())
-		if not offer.is_empty():
-			table[int(peer)] = offer
-	if table.is_empty():
-		return
-	var card_payload := {"payout": Mods.PAYOUT_CARDS, "style": "mini",
-		"offers": table, "label": "A CARD, DROPPED"}
-	var card = _spawn_prop("chest", Vector3(at.x, stage.global_position.y, at.z),
-		card_payload)
-	if card == null:
-		return
-	draft_offers[int(card.get_meta("serial"))] = table
-	_broadcast_prop(card, "chest", card_payload)
+	_spawn_wild_chest(effect.get("position", Vector3.ZERO))
 
 
 ## A free rank can never silently increase an obligation or level itself.
@@ -5246,11 +6102,24 @@ func _spawn_wild_chest(at: Vector3) -> void:
 			var angle := TAU * float(placed) / float(count)
 			spot = Vector3(ground.x + cos(angle) * 1.3, ground.y, ground.z + sin(angle) * 1.3)
 		placed += 1
-		var payload := {"payout": Mods.PAYOUT_ROLL, "style": "mini",
+		var wild_gear := _rng.randf() < 0.55
+		var payload := {
+			"payout": Mods.PAYOUT_GEAR if wild_gear else Mods.PAYOUT_HOARD,
+			"tier": Mods.RARITY_UNCOMMON if stage_index >= 1 else Mods.RARITY_COMMON,
+			"style": "mini", "level": level,
 			"owner": int(peer), "owner_name": _peer_name(int(peer)),
-			"owner_colour": _peer_colour(int(peer))}
+			"owner_colour": _peer_colour(int(peer)),
+			"label": "FALLEN CACHE" if wild_gear else "GOLD & SUPPLY CACHE",
+		}
+		if wild_gear:
+			var gear := _gear_offers(int(peer), str(payload.tier), false)
+			payload["offer_kind"] = "gear"
+			payload["gear"] = gear
+			payload["offers"] = {int(peer): gear.keys()}
 		var chest = _spawn_prop("chest", spot, payload)
 		if chest != null:
+			if payload.has("offers"):
+				draft_offers[int(chest.get_meta("serial"))] = payload["offers"]
 			_broadcast_prop(chest, "chest", payload)
 	_status("A CHEST FALLS  ·  the dead pay out", 3.0)
 
@@ -5486,7 +6355,10 @@ func _build_state_event(full_inventory: bool = false) -> Dictionary:
 		"variation": stage_variation, "run_biome": run_biome_id,
 		"gate_ticket": _stage_ticket,
 		"keys_earned": keys_earned,
-		"kind": _kind_for_level(level),
+		"risk_active": _risk_shrine_active, "risk_curse": _risk_curse,
+		"risk_mult": _risk_mult, "risk_tier": _risk_reward_tier,
+		"pending_risk_mult": _pending_risk_mult, "pending_risk_tier": _pending_risk_tier,
+		"kind": _current_kind(),
 		"gold": gold(), "living": _live_mobs(), "kills": total_kills, "gates_open": _opened.has("chest")}
 	if full_inventory:
 		var kits: Array[Dictionary] = []
@@ -5557,7 +6429,12 @@ func interact_gate_vote(peer_id: int, serial: int = 0) -> void:
 	if serial == 0 and run_active:
 		return
 	if serial > 0:
-		if not run_active or not _opened.has("chest") or (not level_cleared and not shop_level):
+		if not run_active:
+			return
+		if wave_active and not level_cleared and not shop_level:
+			_status("Defeat the Risk Shrine ambush first!" if _risk_shrine_active else "Clear the floor first.", 2.5)
+			return
+		if not _opened.has("chest") or not _owed_chests.is_empty() or (not level_cleared and not shop_level):
 			_status("Claim the party's chests first.", 2.5)
 			return
 		if not _props_by_serial.has(serial):
@@ -5769,12 +6646,52 @@ func handle_request(peer_id: int, request: Dictionary) -> void:
 			var serial := int(request.get("serial", 0))
 			var index := int(request.get("index", -1))
 			_deferring_prop_gone = true
-			var answer := choose_draft(peer_id, serial, index, str(request.get("id", "")))
+			var answer := choose_draft(peer_id, serial, index, str(request.get("id", "")), bool(request.get("offhand", false)))
 			_deferring_prop_gone = false
 			_reply_to_draft(peer_id, serial, answer)
 			for gone in _defer_prop_gone:
 				_broadcast(gone)
 			_defer_prop_gone.clear()
+		"chest_sell":
+			var s_serial := int(request.get("serial", 0))
+			var s_index := int(request.get("index", -1))
+			_deferring_prop_gone = true
+			var s_answer := sell_chest_offer(peer_id, s_serial, s_index, str(request.get("id", "")))
+			_deferring_prop_gone = false
+			_reply_to_draft(peer_id, s_serial, s_answer)
+			for gone in _defer_prop_gone:
+				_broadcast(gone)
+			_defer_prop_gone.clear()
+		"lectern_buy":
+			var l_answer := lectern_buy(peer_id, str(request.get("id", "")))
+			var l_msg := str(l_answer.get("message", ""))
+			if not l_msg.is_empty():
+				var l_session = _session()
+				if l_session != null and l_session.has_method("send_roguelite_to"):
+					l_session.send_roguelite_to(peer_id, {"t": "notice", "text": l_msg, "seconds": 3.0})
+		"lectern_refund":
+			var rf_answer := lectern_refund(peer_id, str(request.get("id", "")))
+			var rf_msg := str(rf_answer.get("message", ""))
+			if not rf_msg.is_empty():
+				var rf_session = _session()
+				if rf_session != null and rf_session.has_method("send_roguelite_to"):
+					rf_session.send_roguelite_to(peer_id, {"t": "notice", "text": rf_msg, "seconds": 3.0})
+		"forge_upgrade":
+			var fu_answer := forge_upgrade(peer_id)
+			var fu_msg := str(fu_answer.get("message", ""))
+			if not fu_msg.is_empty():
+				var fu_session = _session()
+				if fu_session != null and fu_session.has_method("send_roguelite_to"):
+					fu_session.send_roguelite_to(peer_id, {"t": "notice", "text": fu_msg, "seconds": 3.5, "shop": true})
+		"forge_reforge":
+			var fr_answer := forge_reforge(peer_id)
+			var fr_msg := str(fr_answer.get("message", ""))
+			if not fr_msg.is_empty():
+				var fr_session = _session()
+				if fr_session != null and fr_session.has_method("send_roguelite_to"):
+					fr_session.send_roguelite_to(peer_id, {"t": "notice", "text": fr_msg, "seconds": 3.5, "shop": true})
+		"lectern_bind":
+			lectern_bind(peer_id, str(request.get("slot", "")), str(request.get("skill", "")))
 		"buy", "train", "reroll":
 			var quote: Variant = request.get("quote")
 			if not quote is Dictionary:
@@ -5811,8 +6728,12 @@ func _use_serial(serial: int, actor, peer_id: int = 1) -> void:
 	match Props.prop_kind(prop):
 		"chest":
 			_open_chest(serial, actor)
-		"shop", Props.GEAR_STALL:
+		"shop", Props.GEAR_STALL, Props.PEDDLER:
 			_open_shop(serial, actor)
+		Props.LECTERN:
+			_open_lectern(actor)
+		Props.RISK_SHRINE:
+			_activate_risk_shrine(serial, actor)
 		"portal":
 			_take_portal(serial, actor)
 
@@ -5900,6 +6821,26 @@ func apply_event(event: Dictionary) -> void:
 		"relic":
 			if _client and field_relics != null and _current_field(event):
 				field_relics.apply_event(event)
+		"shrine_spent":
+			if _client and _current_field(event):
+				_pending_risk_mult = clampi(int(event.get("mult", _pending_risk_mult)), 2, 5)
+				_pending_risk_tier = str(event.get("tier", _risk_tier_for_mult(_pending_risk_mult)))
+				var sp_node := prop_for_serial(int(event.get("serial", 0)))
+				var glow := Props.gate_glow({"risk": true, "tier": _pending_risk_tier})
+				if sp_node != null:
+					var sp_p := Props.payload_of(sp_node)
+					sp_p["spent"] = true
+					sp_node.set_meta("payload", sp_p)
+					Props.set_shrine_spent(sp_node, _pending_risk_mult, _pending_risk_tier)
+					if is_instance_valid(stage):
+						ProcFx.ring(stage, sp_node.global_position, glow, 5.2)
+				if is_instance_valid(stage):
+					for other in _props:
+						if Props.prop_kind(other) == "portal":
+							ProcFx.ring(stage, other.global_position, glow, 5.8)
+				_status("PORTAL EMPOWERED  ·  Next level has %d× monsters, elites & bosses  ·  %s Chest awaits!" % [
+					_pending_risk_mult, _pending_risk_tier.to_upper()], 5.5)
+				state_changed.emit()
 		"fortune_end":
 			if not _client or not _current_field(event):
 				return
@@ -6077,12 +7018,18 @@ func _apply_state(event: Dictionary, prepared: RogueliteStage = null) -> void:
 		_opened["chest"] = true
 	else:
 		_opened.erase("chest")
-	var contract: Variant = event.get("contract", {})
-	if contract is Dictionary and not (contract as Dictionary).is_empty():
-		active_contract = contract
+	if event.has("contract"):
+		var contract: Variant = event.get("contract", {})
+		active_contract = contract if contract is Dictionary else {}
 	total_kills = int(event.get("kills", total_kills))
 	if event.has("living"):
 		_synced_living = int(event.get("living", -1))
+	_risk_shrine_active = bool(event.get("risk_active", false))
+	_risk_curse = str(event.get("risk_curse", ""))
+	_risk_mult = int(event.get("risk_mult", 0))
+	_risk_reward_tier = str(event.get("risk_tier", ""))
+	_pending_risk_mult = int(event.get("pending_risk_mult", 0))
+	_pending_risk_tier = str(event.get("pending_risk_tier", ""))
 	keys_earned = maxi(keys_earned if was_running else 0, int(event.get("keys_earned", 0)))
 	state_changed.emit()
 	if new_field and prepared == null:
@@ -6107,7 +7054,7 @@ func _apply_prop(event: Dictionary) -> void:
 	var node := _spawn_prop(kind, at, payload, serial)
 	if node == null:
 		return
-	if kind == "shop":
+	if kind in ["shop", Props.PEDDLER]:
 		shop_wares[serial] = payload.stock
 
 
@@ -6369,12 +7316,20 @@ func admin_give_weapon(peer_id: int, weapon_id: String) -> Dictionary:
 		meta.grant_weapon(weapon_id)
 	var result: Dictionary
 	if warband.is_in_town(player_id):
-		result = warband.fit_armory(player_id, "main", weapon_id, true)
+		if Weapons.armory_fits_slot(weapon_id, "main"):
+			result = warband.fit_armory(player_id, "main", weapon_id, true)
+		else:
+			result = warband.fit_admin_gear(player_id, {"main": weapon_id})
 	else:
 		if not warband.pack_of(player_id).owns(weapon_id) and warband.roster.equipped_of(player_id).get("main") != weapon_id:
 			warband.grant_gear(player_id, weapon_id)
 		result = warband.equip_player(player_id, "main", weapon_id)
 	if result.get("ok", false):
+		var run = players.get(peer_id)
+		if is_instance_valid(run):
+			run._roster_main_id = weapon_id
+			run.weapon_piece = {}
+			run.set_weapon(weapon_id)
 		world.controller.refresh_gear(player_id)
 	_status(str(result.get("message", Weapons.display_name(weapon_id))), 3.0)
 	return result
@@ -6453,10 +7408,14 @@ func admin_stand_gates(roll: bool = false) -> Dictionary:
 	_clear_props_of("portal")
 	if roll:
 		_gate_salt += 1
-	_spawn_gates(level + 1)
+		_board_contracts = _gate_contracts(level + 1)
+	elif _board_contracts.is_empty():
+		_board_contracts = _gate_contracts(level + 1)
+	_stand_gates(_board_contracts)
 	var count := 0
 	for prop in _props:
-		if Props.prop_kind(prop) == "portal":
+		if Props.prop_kind(prop) == "portal" \
+				and not bool(Props.payload_of(prop).get("market", false)):
 			count += 1
 	var line := "%s  ·  %d gates" % ["ADMIN ROLL" if roll else "ADMIN", count]
 	_status(line, 3.0)
@@ -6474,6 +7433,8 @@ func admin_stand_chests(roll: bool = false) -> Dictionary:
 		return {"ok": false, "message": "The admin console is the host's."}
 	if not run_active:
 		return {"ok": false, "message": "No run is live."}
+	if market_level:
+		return {"ok": false, "message": "The market keeps no reward chest."}
 	if not (level_cleared or shop_level):
 		return {"ok": false, "message": "Only a cleared level stands a chest."}
 	if stage == null or not is_instance_valid(stage):
@@ -6486,17 +7447,12 @@ func admin_stand_chests(roll: bool = false) -> Dictionary:
 	var spec := _active_chest_spec()
 	var copies := maxi(1, int(spec.get("mult", 1)))
 	if roll and not boss_level:
-		var skills := _ability_promise_available()
-		var promise := Mods.roll_promise(_rng, stage_index + 1, _party_luck(), _party_hands(), false, [], skills)
-		if _opens_island(level) and skills:
-			promise = _skill_promise(promise)
-		promise["mult"] = copies
-		active_contract["chest"] = promise
-		spec = promise
-	var count := _stand_chests(restock_key)
-	var surface := "" if boss_level else str(spec.surface)
-	var tier := "" if boss_level else str(spec.tier)
-	var title := "WARDEN'S HOARD" if boss_level else _chest_title(surface, tier, copies)
+		active_contract["chest"] = {"surface": "", "tier": Mods.RARITY_UNCOMMON if stage_index >= 1 else Mods.RARITY_COMMON, "mult": 1, "payout": Mods.PAYOUT_GEAR}
+		spec = active_contract["chest"]
+	var count := _stand_chests(restock_key, 0, true)
+	var surface := ""
+	var tier := str(spec.get("tier", Mods.RARITY_COMMON))
+	var title := "WARDEN'S HOARD" if boss_level else "REWARD CHEST"
 	if restock_key:
 		title += " + KEY CHEST"
 	elif _opens_island(level):
@@ -6525,15 +7481,8 @@ func admin_goto_level(target: int) -> Dictionary:
 	biome_id = run_biome_id
 	_route_rng.seed = (int(run_seed) ^ (next * 4177) ^ (_gate_salt * 104729)) \
 		& 0x7fffffff
-	var skill_available := _ability_promise_available()
-	var promise := Mods.roll_promise(_route_rng, next_island + 1, _party_luck(),
-		_party_hands(), false, [], skill_available)
-	if _opens_island(next) and skill_available:
-		# The first chest on a new island is an ABILITY chest, a jump included:
-		# the console reaches the loop's states, it does not invent others.
-		promise = _skill_promise(promise)
-	var chest := {"surface": str(promise.get("surface", "")),
-		"tier": str(promise.get("tier", "")), "mult": 1}
+	var chest := {"surface": "", "tier": Mods.RARITY_LEGENDARY if next % BOSS_EVERY == 0 else (Mods.RARITY_UNCOMMON if next_island >= 1 else Mods.RARITY_COMMON),
+		"mult": 1, "payout": Mods.PAYOUT_GEAR}
 	active_contract = {
 		"kind": _kind_for_level(next), "biome": biome_id,
 		"faction": str(StageScript.biome(biome_id).faction),
@@ -6541,12 +7490,33 @@ func admin_goto_level(target: int) -> Dictionary:
 		"chest": chest, "label": _contract_label(chest, TRIAL_OPEN),
 		"next_level": next,
 	}
+	_board_contracts.clear()
 	_begin_island(biome_id)
 	_begin_level()
 	_broadcast_state()
 	var line := "ADMIN  ·  LEVEL %d  ·  %s" % [level, floor_name(biome_id)]
 	_status(line, 4.0)
 	return {"ok": true, "level": level, "island": stage_index + 1, "message": line}
+
+
+## Admin jump into the uncounted market on the current floor's board. It rolls
+## the same next-level contracts a settled match would and enters the market.
+func admin_goto_market() -> Dictionary:
+	if _client:
+		return {"ok": false, "message": "The admin console is the host's."}
+	if not run_active:
+		return {"ok": false, "message": "No run is live. Open one at the portal first."}
+	if world == null or world.get("controller") == null:
+		return {"ok": false, "message": "There is no world to stand a party in."}
+	if level < 1 or level >= FINAL_LEVEL:
+		return {"ok": false, "message": "There is no next level to shop before."}
+	_cancel_door()
+	_board_contracts = _gate_contracts(level + 1)
+	_enter_market(run_biome_id, null)
+	_stand_camp_props()
+	var line := "ADMIN  ·  CAMP  ·  AFTER LEVEL %d" % level
+	_status(line, 4.0)
+	return {"ok": true, "level": level, "message": line}
 
 
 ## Close the run and put the party back on the square. No wipe is booked: the
@@ -6634,7 +7604,7 @@ func state() -> Dictionary:
 		"gates_open": _opened.has("chest"),
 		"contract": active_contract,
 		"trial": str(active_contract.get("trial", "")),
-		"kind": _kind_for_level(level),
+		"kind": _current_kind(),
 		"gold": gold(),
 		"keys": keys_earned,
 		"kills": total_kills,

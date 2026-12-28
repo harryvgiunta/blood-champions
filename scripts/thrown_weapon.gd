@@ -114,7 +114,7 @@ func _ready() -> void:
 	else:
 		var sword := Sword.new()
 		sword.sword_kind = weapon_index
-		if weapon_index in [0,5] and is_instance_valid(shooter):
+		if weapon_index in [0, 5, 7] and is_instance_valid(shooter):
 			var rig: Variant = shooter.get("rig")
 			if is_instance_valid(rig) and rig.has_method("throw_visual_basis"):
 				sword_skin = rig.sword_skin

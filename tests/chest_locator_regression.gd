@@ -84,21 +84,20 @@ func exercise() -> void:
 	locator.locate(Vector3.ZERO, Basis.IDENTITY, 1)
 	check(not locator.visible, "old field never paints, even before deferred frees")
 
-	# Reliable replay: the shared kill card was only dealt to two players.
+	# Reliable replay: the shared gear chest was only dealt to two players.
 	# A guest's receipt can spend its helping while the prop stays on the floor.
 	d._client = true
-	var payload := {"payout": "cards", "style": "mini", "offers": {1: ["broadhead"], 7: ["broadhead"]}}
+	var piece := {"uid": "g_shared_1", "slot": "chest", "set": 1, "item_id": "armor_leather_chest",
+		"name": "Leather Jerkin", "rarity": "common", "level": 1, "stats": {"max_hp_flat": 12}}
+	var payload := {"payout": "gear", "offer_kind": "gear", "style": "mini",
+		"offers": {1: ["g_shared_1"], 7: ["g_shared_1"]}, "gear": {"g_shared_1": piece}}
 	var event := {"t": "prop", "kind": "chest", "serial": 81, "at": Vector3(4, 0, 0), "payload": payload}
 	d.apply_event(event)
 	d.apply_event(event)
 	locator.locate(Vector3.ZERO, Basis.IDENTITY, 3)
-	check(not locator.visible, "a soul with no offer on a shared card gets no pip")
+	check(not locator.visible, "a soul with no offer on a shared gear chest gets no pip")
 	locator.locate(Vector3.ZERO, Basis.IDENTITY, 1)
 	check(locator.target_serial == 81 and locator._count == 1, "a replayed prop still makes just one eligible pip")
-	d.players[1].set_weapon("sword_short")
-	locator.locate(Vector3.ZERO, Basis.IDENTITY, 1)
-	check(not locator.visible, "a shared bow card stops advertising itself when the character carries a sword")
-	d.players[1].set_weapon("bow_long")
 	d.apply_event({"t": "draft_reply", "serial": 81, "ok": true, "claimed": true, "field": 8, "seed": 412})
 	locator.locate(Vector3.ZERO, Basis.IDENTITY, 1)
 	check(not locator.visible, "a guest's acknowledged share isn't advertised a second time")
