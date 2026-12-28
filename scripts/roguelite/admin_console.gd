@@ -20,10 +20,6 @@ const Ledger = preload("res://scripts/ui/ledger_theme.gd")
 const LedgerFrameScript = preload("res://scripts/ui/ledger_frame.gd")
 const BestiaryBoard = preload("res://scripts/roguelite/admin_bestiary_board.gd")
 const PointerGate = preload("res://scripts/pointer_gate.gd")
-const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
-const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
-const AbilityRules = preload("res://scripts/ability_rules.gd")
-const AbilityCopy = preload("res://scripts/ui/ability_copy.gd")
 const InventoryArt = preload("res://scripts/ui/inventory_art.gd")
 const State = preload("res://scripts/player_state.gd")
 const GearRules = preload("res://scripts/equipment_rules.gd")
@@ -45,24 +41,11 @@ const INK := Ledger.INK
 const MUTED := Ledger.INK_MUTED
 const BLOOD := Ledger.BLOOD
 const TEAL := Ledger.TEAL
-## Rarity is the card's metal in the world, where the plate is iron; on the
-## ledger's vellum the six tiers need inks that read on paper.
-const RARITY_INK := {
-	Mods.RARITY_COMMON: Color("4a321d"),
-	Mods.RARITY_UNCOMMON: Color("315d30"),
-	Mods.RARITY_RARE: Color("21567a"),
-	Mods.RARITY_EPIC: Color("644378"),
-	Mods.RARITY_LEGENDARY: Color("7a4f06"),
-	Mods.RARITY_GREED: Color("761819"),
-}
 
 const TABS := [
 	{"id": "arena", "label": "THE ARENA"},
-	{"id": "upgrades", "label": "UPGRADES"},
-	{"id": "weapons", "label": "WEAPONS"},
-	{"id": "gear", "label": "GEAR"},
-	{"id": "abilities", "label": "ABILITIES"},
 	{"id": "travel", "label": "TRAVEL"},
+	{"id": "gear", "label": "GEAR"},
 	{"id": "bestiary", "label": "BESTIARY"},
 ]
 
@@ -366,7 +349,7 @@ func _rebuild() -> void:
 
 
 func _is_catalog() -> bool:
-	return _tab in ["upgrades", "weapons", "gear", "abilities", "bestiary"]
+	return _tab in ["gear", "bestiary"]
 
 
 func _build_switches() -> void:
@@ -382,19 +365,40 @@ func _build_switches() -> void:
 			kill.tooltip_text = "Kills every hostile on the field and empties the inbound queue."
 			var god := _button(_left, _god_label(), "PrimaryButton", _on_god)
 			god.tooltip_text = "A body in god mode takes no blow: no downing, no bleed, no bounds price."
-			_head(_left, "GATES")
-			_button(_left, "RE-SPAWN GATES", "Button", _on_respawn_gates.bind(false))
-			_button(_left, "ROLL GATES", "Button", _on_respawn_gates.bind(true))
-			_head(_left, "CHEST")
-			_button(_left, "RE-SPAWN CHEST", "Button", _on_respawn_chests.bind(false))
-			_button(_left, "ROLL CHEST", "Button", _on_respawn_chests.bind(true))
-			_note(_left, "A cleared level stands its own gates and boxes; the loop's "
-				+ "own calls stand them again here.")
+			_head(_left, "GOLD")
+			var gold_row := HBoxContainer.new()
+			gold_row.add_theme_constant_override("separation", 6)
+			_left.add_child(gold_row)
+			var gold_box := LineEdit.new()
+			gold_box.name = "GoldAmount"
+			gold_box.text = "999999"
+			gold_box.placeholder_text = "gold amount"
+			gold_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			gold_box.custom_minimum_size = Vector2(0, 34)
+			gold_box.add_theme_font_size_override("font_size", 15)
+			gold_box.editable = not _read_only()
+			gold_box.text_submitted.connect(_on_give_gold_text.bind(gold_box))
+			gold_row.add_child(gold_box)
+			var give_gold := Button.new()
+			give_gold.name = "GiveGoldButton"
+			give_gold.text = "GIVE GOLD"
+			give_gold.theme_type_variation = "PrimaryButton"
+			give_gold.custom_minimum_size = Vector2(112, 34)
+			give_gold.disabled = _read_only()
+			give_gold.pressed.connect(_on_give_gold_input.bind(gold_box))
+			gold_row.add_child(give_gold)
+			var presets := HBoxContainer.new()
+			presets.name = "GoldPresets"
+			presets.add_theme_constant_override("separation", 6)
+			_left.add_child(presets)
+			_button(presets, "+1,000", "Button", _on_give_gold.bind(1000))
+			_button(presets, "+50,000", "Button", _on_give_gold.bind(50000))
+			_button(presets, "+999,999", "Button", _on_give_gold.bind(999999))
+			_note(_left, "Give any amount of gold to buy Lectern skills, Peddler gear, and rerolls (works in town and during runs).")
 		"travel":
 			_head(_left, "THE RUN")
 			_button(_left, "TO HEARTHSTEAD", "DangerButton", _on_town)
 			_button(_left, "NEXT LEVEL  ·  PORTAL", "PrimaryButton", _on_next_level)
-			_button(_left, "VISIT MARKET", "Button", _on_market)
 			_button(_left, "NEXT BOSS", "Button", _on_next_boss)
 			_head(_left, "FLOOR")
 			var row := HBoxContainer.new()
@@ -420,25 +424,8 @@ func _build_switches() -> void:
 			floor_box.editable = not _read_only()
 			row.add_child(go)
 			_note(_left, "Forest 1–10  ·  Cave 11–20  ·  Black Sanctuary 21–30")
-		"upgrades":
-			_head(_left, "EVERY UPGRADE")
-			var run = _local_run()
-			var carried := "No run is live: a grant waits for a body to land on."
-			if run != null:
-				carried = "%d stacks ride this body." % int(run.engine.total_stacks())
-			_note(_left, "%d rows in the pool, %d of them live. %s" % [
-				Mods.all().size(), _ready_rows(), carried])
-			_note(_left, "Click a row for one stack, Shift-click to fill it to its cap.")
-		"weapons":
-			_head(_left, "EVERY WEAPON")
-			_note(_left, "%d pieces in the armory, %d open to this player. A click opens "
-				% [Weapons.all_ids().size(), _open_weapons()] + "the piece and wears it in "
-				+ "the hand its class belongs to.")
 		"gear":
 			_build_fitting_room()
-		"abilities":
-			_head(_left, "EVERY ABILITY")
-			_note(_left, "%d abilities acquired this run. Eligible choices grant one rank." % _open_abilities())
 
 
 func _build_fitting_room() -> void:
@@ -487,24 +474,9 @@ func _build_groups() -> void:
 	match _tab:
 		"bestiary":
 			seen.assign(_bestiary.groups())
-		"upgrades":
-			for family in Mods.FAMILIES:
-				seen.append(str(Mods.FAMILY_LABEL.get(family, family)))
 		"gear":
 			for slot in GearRules.SLOTS:
 				seen.append(GearRules.slot_label(slot))
-		"weapons":
-			seen.append("RANGED")
-			seen.append("MELEE")
-			seen.append("STAFF")
-		"abilities":
-			for id in AbilityRules.catalog_ids():
-				var definition: Dictionary = AbilityRules.by_id(id)
-				if definition.is_empty():
-					continue
-				var label := AbilityRules.type_label(AbilityRules.type_of(definition))
-				if not seen.has(label):
-					seen.append(label)
 	for label in seen:
 		_group_select.add_item(label)
 	_group_select.selected = maxi(0, seen.find(_group) + 1)
@@ -515,70 +487,10 @@ func _build_list() -> void:
 	match _tab:
 		"bestiary":
 			_bestiary.fill_list(_list, _list_button, _search, _group)
-		"upgrades":
-			_build_upgrades()
-		"weapons":
-			_build_weapons()
 		"gear":
 			_build_gear()
-		"abilities":
-			_build_abilities()
 	if _list.get_child_count() == 0:
 		_note(_list, "Nothing on this board matches the filter.")
-
-
-func _build_upgrades() -> void:
-	var run = _local_run()
-	var tags: Array = run.carrier_tags() if run != null else []
-	var needle := _search.strip_edges().to_lower()
-	for raw in Mods.all():
-		var row: Dictionary = raw
-		var id := str(row.get("id", ""))
-		var name := str(row.get("name", id))
-		if not _grouped(str(Mods.FAMILY_LABEL.get(Mods.family_of(id), ""))):
-			continue
-		if not needle.is_empty() and not name.to_lower().contains(needle) \
-				and not id.contains(needle):
-			continue
-		var cap := Mods.max_stacks(id)
-		var stacks := int(run.engine.stacks_of(id)) if run != null else 0
-		var line := "%s   ·   %s   ·   %s   ·   %d/%d" % [name,
-			Mods.rarity_of(id).to_upper(), Mods.family_label_of(id), stacks, cap]
-		if not Mods.ready_of(id):
-			line += "   ·   INERT"
-		var button := _list_button(line, _rarity_ink(Mods.rarity_of(id)),
-			_grant_upgrade.bind(id))
-		_catalogue_icon(button, InventoryArt.mod_icon(id), 30)
-		button.tooltip_text = Mods.description_of(id)
-		button.disabled = button.disabled or run == null or stacks >= cap or not Mods.ready_of(id) or not Mods.row_fits_carrier(id, tags)
-
-
-func _build_weapons() -> void:
-	var warband = _warband()
-	var player_id := _player_id()
-	var run = _local_run()
-	var equipped := str(run.weapon_id) if run != null else str(warband.roster.equipped_of(player_id).get("main", "")) if warband != null and player_id > 0 else ""
-	var meta = _meta()
-	var needle := _search.strip_edges().to_lower()
-	for id in Weapons.all_ids():
-		var def: Dictionary = Weapons.get_weapon(id)
-		var weapon_class := str(def.get("weapon_class", "")).to_upper()
-		if not _grouped(weapon_class):
-			continue
-		var name := Weapons.display_name(id)
-		if not needle.is_empty() and not name.to_lower().contains(needle) \
-				and not id.contains(needle):
-			continue
-		var open := meta != null and bool(meta.is_unlocked(id))
-		var state := "OPEN"
-		if not open:
-			state = "%d KEYS" % int(def.get("unlock_cost", 3))
-		var line := "%s   ·   %s   ·   %s   ·   %s" % [name, weapon_class,
-			str(def.get("rarity", "common")).to_upper(), state]
-		if equipped == id:
-			line += "   ·   EQUIPPED"
-		_list_button(line, _rarity_ink(str(def.get("rarity", "common"))),
-			_give_weapon.bind(id))
 
 
 func _build_gear() -> void:
@@ -601,38 +513,6 @@ func _build_gear() -> void:
 		var button := _list_button(line, TEAL if equipped else INK, _equip_gear.bind(id, slot))
 		_catalogue_icon(button, InventoryArt.item_icon(id), 36)
 		button.tooltip_text = "%s\n%s" % [line, item.summary]
-
-
-func _build_abilities() -> void:
-	var run = _local_run()
-	var cast := AbilityRules.staff_cast(run.body.rig) if run != null and is_instance_valid(run.body) else ""
-	var needle := _search.strip_edges().to_lower()
-	for id in AbilityRules.catalog_ids():
-		var definition: Dictionary = AbilityRules.by_id(id)
-		if definition.is_empty():
-			continue
-		if not _grouped(AbilityRules.type_label(AbilityRules.type_of(definition))):
-			continue
-		var name := str(definition.get("name", id)).capitalize()
-		if not needle.is_empty() and not name.to_lower().contains(needle) \
-				and not id.contains(needle):
-			continue
-		var rank := int(run.ability_level(id)) if run != null else 0
-		var line := "%s   ·   %s   ·   Rank %d/%d" % [name,
-			AbilityRules.family_label(definition), rank, AbilityRules.MAX_PROC_LEVEL]
-		var eligible := run != null and bool(run.can_gain_ability(id))
-		var copy := AbilityCopy.new(definition, maxi(1, rank), cast == id or (rank == 0 and AbilityRules.is_starter(id)))
-		line += "\n" + ("Rank 1: " if rank == 0 else "") + copy.description()
-		# Use a darker version of the elemental ink on the ledger's pale page.
-		var ink := TEAL if rank > 0 else INK
-		if not copy.element.is_empty(): ink = copy.tint.darkened(0.63)
-		var button := _list_button(line, ink, _give_ability.bind(id))
-		_catalogue_icon(button, AbilityRules.icon_texture(id), 48)
-		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		button.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-		button.tooltip_text = ""
-		button.disabled = button.disabled or not eligible
-		button.add_theme_color_override("font_disabled_color", ink.lerp(MUTED, 0.4))
 
 
 func _on_search_changed(text: String) -> void:
@@ -667,12 +547,22 @@ func _on_god() -> void:
 	_rebuild()
 
 
-func _on_respawn_gates(roll: bool) -> void:
-	_say(_call("admin_stand_gates", [roll]))
+func _on_give_gold(amount: int) -> void:
+	_say(_call("admin_give_gold", [amount]))
 
 
-func _on_respawn_chests(roll: bool) -> void:
-	_say(_call("admin_stand_chests", [roll]))
+func _on_give_gold_input(box: LineEdit) -> void:
+	if box == null or not is_instance_valid(box):
+		return
+	var cleaned := box.text.strip_edges().replace(",", "").replace("_", "").replace(" ", "")
+	if not cleaned.is_valid_int():
+		_say({"ok": false, "message": "Enter a whole number for gold (e.g. 999999)."})
+		return
+	_on_give_gold(int(cleaned))
+
+
+func _on_give_gold_text(_text: String, box: LineEdit) -> void:
+	_on_give_gold_input(box)
 
 
 func _on_town() -> void:
@@ -683,10 +573,6 @@ func _on_next_level() -> void:
 	_say(_call("admin_goto_level", [_level() + 1]))
 
 
-func _on_market() -> void:
-	_say(_call("admin_goto_market"))
-
-
 func _on_next_boss() -> void:
 	var next_boss := (int(floor(float(_level()) / 10.0)) + 1) * 10
 	_say(_call("admin_goto_level", [maxi(10, next_boss)]))
@@ -694,17 +580,6 @@ func _on_next_boss() -> void:
 
 func _on_go_floor(box: SpinBox) -> void:
 	_say(_call("admin_goto_level", [int(box.value)]))
-
-
-func _grant_upgrade(mod_id: String) -> void:
-	var want := Mods.max_stacks(mod_id) if Input.is_key_pressed(KEY_SHIFT) else 1
-	_say(_call("admin_grant_mod", [_peer(), mod_id, want]))
-	_build_list()
-
-
-func _give_weapon(weapon_id: String) -> void:
-	_say(_call("admin_give_weapon", [_peer(), weapon_id]))
-	_build_list()
 
 
 func _equip_gear(item_id: String, slot: String) -> void:
@@ -720,11 +595,6 @@ func _after_fitting(answer: Dictionary) -> void:
 	if answer.ok:
 		_show_gear()
 		_build_list()
-
-
-func _give_ability(ability_id: String) -> void:
-	_say(_call("admin_give_ability", [_peer(), ability_id]))
-	_build_list()
 
 
 ## One console press, whatever the director answers. A missing method is a build
@@ -757,18 +627,14 @@ func _readout_text() -> String:
 	if bool(director.is_client()):
 		return "A GUEST  ·  the arena is the host's; this window reads only."
 	if not bool(director.is_running()):
-		return "NO RUN  ·  the wood is quiet.\nThe portal in Hearthstead opens one; " \
-			+ "try on gear or select a weapon here in town."
+		return "HEARTHSTEAD  ·  NO RUN LIVE\nGOLD        %d\nGOD MODE    %s\n\nEnter a gold amount on the left to fund Lectern skills or Peddler gear, or step through the portal to start a run." % [
+			int(director.gold()), "ON" if BodyScript.god_mode else "off"]
 	var state: Dictionary = director.state()
 	var lines: PackedStringArray = []
 	lines.append("LEVEL %d  ·  ISLAND %d  ·  %s" % [int(state.get("level", 0)),
 		int(state.get("island", 0)), str(state.get("biome_name", "")).to_upper()])
 	var kind := str(state.get("kind", "combat")).to_upper()
-	if bool(state.get("market_level", false)):
-		kind = "MARKET"
-	elif bool(state.get("shop_level", false)):
-		kind = "SHOP"
-	elif bool(state.get("boss_level", false)):
+	if bool(state.get("boss_level", false)):
 		kind = "BOSS"
 	lines.append("KIND        %s%s" % [kind, "   ·   CLEAR" if bool(
 		state.get("cleared", false)) else "   ·   WAVE LIVE" if bool(
@@ -776,21 +642,7 @@ func _readout_text() -> String:
 	lines.append("BODIES      %d alive   ·   %d in the level   ·   %d inbound" % [
 		int(state.get("living", 0)), int(state.get("roster", 0)),
 		int(state.get("queue", 0))])
-	var contract: Variant = state.get("contract", {})
-	if contract is Dictionary and not (contract as Dictionary).is_empty():
-		var params: Dictionary = contract.get("trial_params", {})
-		var trial := "2X · " + str(params.label).to_upper() if params.has("label") else str(contract.get("trial", "open")).to_upper()
-		var chest: Variant = (contract as Dictionary).get("chest", {})
-		var promise := "—"
-		if chest is Dictionary and not (chest as Dictionary).is_empty():
-			var surface := str((chest as Dictionary).get("surface", ""))
-			var tier := str((chest as Dictionary).get("tier", ""))
-			promise = str((chest as Dictionary).get("payout", "")).to_upper()
-			if not surface.is_empty():
-				promise = "%s  ·  %s" % [Mods.surface_label(surface), tier.to_upper()]
-		lines.append("CONTRACT    %s   ·   %s" % [trial, promise])
-	lines.append("PURSE       %d gold   ·   %d keys" % [int(state.get("gold", 0)),
-		_banked_keys()])
+	lines.append("GOLD        %d" % int(state.get("gold", 0)))
 	lines.append("PLAYERS     %d" % director.players.size())
 	lines.append("GOD MODE    %s" % ("ON" if BodyScript.god_mode else "off"))
 	lines.append("")
@@ -907,39 +759,6 @@ func _read_only() -> bool:
 
 func _god_label() -> String:
 	return "GOD MODE  ·  ON" if BodyScript.god_mode else "GOD MODE  ·  OFF"
-
-
-func _rarity_ink(rarity: String) -> Color:
-	return RARITY_INK.get(rarity, INK)
-
-
-func _ready_rows() -> int:
-	var live := 0
-	for row in Mods.all():
-		if bool((row as Dictionary).get("ready", true)):
-			live += 1
-	return live
-
-
-func _open_weapons() -> int:
-	var meta = _meta()
-	if meta == null:
-		return 0
-	var open := 0
-	for id in Weapons.all_ids():
-		if bool(meta.is_unlocked(id)):
-			open += 1
-	return open
-
-
-func _open_abilities() -> int:
-	var run = _local_run()
-	return run.ability_levels.size() if run != null else 0
-
-
-func _banked_keys() -> int:
-	var meta = _meta()
-	return int(meta.keys) if meta != null else 0
 
 
 func _level() -> int:

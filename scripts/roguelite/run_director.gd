@@ -1152,11 +1152,24 @@ func _roll_single_wave(at_level: int, biome: String, budget: float, params: Dict
 	var faction := str(StageScript.biome(biome).faction)
 	var sanctuary := biome == "sanctuary"
 	var escort: Array = FACTIONS[faction]
-	if step == BOSS_EVERY and not bool(params.get("blood_arena", false)):
+	var is_blood_arena := bool(params.get("blood_arena", false))
+	if step == BOSS_EVERY and not is_blood_arena:
 		var pool: Array = BOSSES[faction]
 		var boss: Dictionary = pool[dice.randi_range(0, pool.size() - 1)].duplicate(true)
 		rolled.append(_draw_rite(boss, at_level, rites))
 		budget -= BOSS_COST
+	elif biome == "arena" or is_blood_arena:
+		# Blood Arena fields full-kit red clones (cost 14 each). Early floors (1-4)
+		# keep the pit to regular clones so early builds aren't flattened by elite/tagged
+		# clones; champions ramp in cleanly from mid-game onward!
+		if at_level >= 24:
+			extra += 3
+		elif at_level >= 16:
+			extra += 2
+		elif at_level >= 5:
+			extra += 1
+		elif int(params.get("risk_mult", 1)) >= 2 and at_level >= 4:
+			extra += 1
 	elif step >= 2 or int(params.get("risk_mult", 1)) >= 2:
 		extra += 1
 		if at_level >= 3 and step != BOSS_EVERY:
@@ -2139,7 +2152,7 @@ func _draw_spec(force_elite: bool, at_level: int, biome: String,
 		chosen["elite"] = true
 		chosen["cost"] = float(chosen.get("cost", 2.0)) * 1.6
 		if not chosen.has("archetype"):
-			var arch := MobArchetypes.roll_for_elite(dice)
+			var arch := MobArchetypes.roll_for_elite(dice, at_level, biome == "arena")
 			if not arch.is_empty():
 				chosen["archetype"] = arch
 	return _draw_rite(chosen, at_level, rites)
@@ -4811,10 +4824,20 @@ func lectern_bind(peer_id: int, slot_key: String, skill_id: String) -> Dictionar
 		return {"ok": false, "message": "Invalid hotkey slot."}
 	if not skill_id.is_empty() and not run.is_skill_unlocked(skill_id):
 		return {"ok": false, "message": "Unlock that skill first."}
-	run.body.bind_skill_slot(slot_key, skill_id)
+	var swapped_from: String = run.body.swap_or_bind_skill_slot(slot_key, skill_id) \
+		if run.body.has_method("swap_or_bind_skill_slot") else ""
+	if swapped_from.is_empty() and not run.body.has_method("swap_or_bind_skill_slot"):
+		run.body.bind_skill_slot(slot_key, skill_id)
 	_publish_inventory(run)
+	var label := str(LecternTree.HOTKEY_LABELS[slot_key])
+	if skill_id.is_empty():
+		return {"ok": true, "slot": slot_key, "skill": "", "message": "Cleared [%s]." % label}
+	var title := skill_id.replace("_", " ").capitalize()
+	if not swapped_from.is_empty():
+		return {"ok": true, "slot": slot_key, "skill": skill_id, "swapped_from": swapped_from,
+			"message": "Swapped %s between [%s] and [%s]." % [title, str(LecternTree.HOTKEY_LABELS[swapped_from]), label]}
 	return {"ok": true, "slot": slot_key, "skill": skill_id,
-		"message": "Bound %s to %s." % [skill_id.replace("_", " ").capitalize(), LecternTree.HOTKEY_LABELS[slot_key]]}
+		"message": "Bound %s to [%s]." % [title, label]}
 
 
 func lectern_refund(peer_id: int, node_id: String) -> Dictionary:
@@ -5450,13 +5473,23 @@ func _shot_damage(rig, charge: float, plan: Dictionary, profile: Dictionary) -> 
 
 ## A run body released a bow or a staff. Answers true when the run owned the
 ## shot; false leaves the campaign's own firing path to spend it.
-func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: float) -> bool:
+func _bonus_run_for(actor) -> Variant:
 	var run = player_for(actor)
+	if run != null and is_instance_valid(run):
+		return run
+	if is_instance_valid(actor) and actor.has_method("bonus_run"):
+		return actor.bonus_run()
+	return null
+
+
+func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: float) -> bool:
+	var run = _bonus_run_for(actor)
 	if run == null or not is_instance_valid(run):
 		return false
-	if run.is_downed():
+	var is_copy := bool(actor.get("is_boy"))
+	if not is_copy and run.is_downed():
 		return true
-	var plan: Dictionary = run.fire_plan(origin, direction)
+	var plan: Dictionary = run.fire_plan(origin, direction, false, is_copy)
 	if plan.is_empty():
 		return false
 	# The arena has no quiver: a run is fought with the weapon, not the campaign's
@@ -5516,9 +5549,9 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 			* float(profile.get("gore", 1.0)))
 		arrow.homing_provider = Callable(self, "nearest_enemy")
 		arrow.bounce_provider = Callable(self, "bounce_target")
-		arrow.on_hit = run.hit_hook(profile)
+		arrow.on_hit = run.hit_hook(profile, Elements.PHYSICAL, 0.0, Elements.LIFE, 0.0, "ranged", actor)
 		# A shaft that burns out without a body is the miss Hot Streak counts.
-		if not arrow.impacted.is_connected(run.note_shot_impact):
+		if not is_copy and not arrow.impacted.is_connected(run.note_shot_impact):
 			arrow.impacted.connect(run.note_shot_impact)
 		world._arm_projectile(arrow, actor)
 		world.add_child(arrow)
@@ -5581,20 +5614,21 @@ func spend_skill_slot(run, slot_key: String, id: String, combat_paid := false) -
 ## Throwing never nocks spare arrows or emits a swing's crescent.
 func throw_weapon(actor, origin: Vector3, direction: Vector3, speed: float,
 		_charge: float, weapon: String, weapon_index: int, secondary := false) -> bool:
-	var run = player_for(actor)
+	var run = _bonus_run_for(actor)
 	if run == null or not is_instance_valid(run):
 		return false
-	if run.is_downed():
+	var is_copy := bool(actor.get("is_boy"))
+	if not is_copy and run.is_downed():
 		return true
 	var profile: Dictionary = run.active_profile()
-	if not spend_skill(run, secondary): return true
+	if not is_copy and not spend_skill(run, secondary): return true
 	var damage: float
 	var plan: Dictionary
 	if weapon == "bow":
-		plan = run.fire_plan(origin, direction, true)
+		plan = run.fire_plan(origin, direction, true, is_copy)
 		damage = _shot_damage(actor.rig, 1.0, plan, profile) * CombatScript.THROW_DAMAGE
 	else:
-		plan = run.melee_swing(direction, "right", true)
+		plan = run.melee_swing(direction, "right", true, is_copy)
 		damage = CombatScript.throw_damage(actor.rig) * float(plan.damage_scale)
 	damage *= 1.0 + run.engine.stat("throw_damage_mult")
 	var throw_rank := maxi(SkillRules.level(actor), int(run.effective_skill_level("throw")))
@@ -5603,20 +5637,19 @@ func throw_weapon(actor, origin: Vector3, direction: Vector3, speed: float,
 	for index in count:
 		# Keep the primary on the reticle and give only it the guest's prediction.
 		var heading := direction if index == 0 else direction.rotated(Vector3.UP, deg_to_rad(-5.0 if index == 1 else 5.0))
-		_launch_throw(run, origin, heading, speed, damage, weapon, weapon_index, plan, profile)
+		_launch_throw(run, origin, heading, speed, damage, weapon, weapon_index, plan, profile, actor)
 	return true
 
 
-## Melee Cleave Splash: shockwave ring around the struck foe that damages all
-## surrounding enemies for `splash_damage` (scales with ability radius).
+## Melee Cleave Splash: damages all surrounding enemies within radius for
+## `splash_damage` (scales with ability radius). The melee swing itself carries
+## the visual feedback — no extra AoE ring/dome overlay.
 func melee_cleave_splash(run, struck: Node3D, at: Vector3, splash_damage: float) -> int:
 	if _client or run == null or not is_instance_valid(run) or not is_instance_valid(run.body):
 		return 0
 	if splash_damage <= 0.0 or not is_instance_valid(stage):
 		return 0
 	var radius: float = 3.0 * (1.0 + maxf(0.0, float(run.engine.stat("ability_radius"))))
-	ProcFx.ring(stage, at, Color(1.0, 0.56, 0.18), radius)
-	SkillFeedback.emit(stage, "bladestorm", "ring", at + Vector3.UP * 0.25, Vector3.UP, radius, 0.28)
 	var hits := 0
 	var source_slot := int(run.body.get("slot"))
 	for mob in _mobs:
@@ -5637,10 +5670,10 @@ func melee_cleave_splash(run, struck: Node3D, at: Vector3, splash_damage: float)
 
 ## Axe implicit proc: hurl the equipped axe at a random nearby opponent using the
 ## Throw skill's damage, rank scaling, copies, and coatings without consuming F cooldown.
-func proc_axe_throw(run, struck: Node3D) -> bool:
+func proc_axe_throw(run, struck: Node3D, actor_override = null) -> bool:
 	if run == null or not is_instance_valid(run) or run.is_downed() or _client:
 		return false
-	var actor = run.body
+	var actor = actor_override if is_instance_valid(actor_override) else run.body
 	if not is_instance_valid(actor) or not is_instance_valid(actor.rig) or not is_instance_valid(world):
 		return false
 	var enemy: Node3D = random_nearby_enemy(actor.global_position, struck, run.engine.rng)
@@ -5648,22 +5681,23 @@ func proc_axe_throw(run, struck: Node3D) -> bool:
 		return false
 	var aim: Vector3 = enemy.get_aim_position() if enemy.has_method("get_aim_position") \
 		else enemy.global_position + Vector3.UP
-	return launch_throw_aimed(run, aim)
+	return launch_throw_aimed(run, aim, actor)
 
 
 ## Launch the Throw skill projectile aimed at `aim` (shared by hotkey slots 1..4/RMB and axe procs).
-func launch_throw_aimed(run, aim: Vector3) -> bool:
+func launch_throw_aimed(run, aim: Vector3, actor_override = null) -> bool:
 	if run == null or not is_instance_valid(run) or run.is_downed() or _client:
 		return false
-	var actor = run.body
+	var actor = actor_override if is_instance_valid(actor_override) else run.body
 	if not is_instance_valid(actor) or not is_instance_valid(actor.rig) or not is_instance_valid(world):
 		return false
+	var is_copy := bool(actor.get("is_boy"))
 	var origin: Vector3 = actor.rig.get_throw_origin()
 	var direction := origin.direction_to(aim)
 	if direction.is_zero_approx():
 		return false
 	var profile: Dictionary = run.active_profile()
-	var plan: Dictionary = run.melee_swing(direction, "right", true)
+	var plan: Dictionary = run.melee_swing(direction, "right", true, is_copy)
 	var damage: float = CombatScript.throw_damage(actor.rig) * float(plan.damage_scale)
 	damage *= 1.0 + run.engine.stat("throw_damage_mult")
 	var throw_rank := maxi(SkillRules.level(actor), int(run.effective_skill_level("throw")))
@@ -5674,7 +5708,7 @@ func launch_throw_aimed(run, aim: Vector3) -> bool:
 	var count: int = run.engine.throw_count()
 	for index in count:
 		var heading := direction if index == 0 else direction.rotated(Vector3.UP, deg_to_rad(-5.0 if index == 1 else 5.0))
-		_launch_throw(run, origin, heading, speed, damage, weapon, weapon_index, plan, profile)
+		_launch_throw(run, origin, heading, speed, damage, weapon, weapon_index, plan, profile, actor)
 	return true
 
 
@@ -5706,11 +5740,12 @@ func random_nearby_enemy(at: Vector3, struck: Node3D, rng: RandomNumberGenerator
 
 
 func _launch_throw(run, origin: Vector3, direction: Vector3, speed: float, damage: float,
-		weapon: String, weapon_index: int, plan: Dictionary, profile: Dictionary) -> void:
-	var actor = run.body
+		weapon: String, weapon_index: int, plan: Dictionary, profile: Dictionary, actor_override = null) -> void:
+	var actor = actor_override if is_instance_valid(actor_override) else run.body
+	var is_copy := bool(actor.get("is_boy"))
 	var thrown := ThrownScript.new()
 	thrown.equip(actor, weapon, weapon_index)
-	if "pending_shot_seq" in actor and int(actor.pending_shot_seq) > 0:
+	if not is_copy and "pending_shot_seq" in actor and int(actor.pending_shot_seq) > 0:
 		thrown.shot_seq = int(actor.pending_shot_seq)
 		thrown.shooter_peer = int(actor.peer_id) if "peer_id" in actor else 1
 		actor.pending_shot_seq = 0
@@ -5723,10 +5758,10 @@ func _launch_throw(run, origin: Vector3, direction: Vector3, speed: float, damag
 		* run.engine.knockback_multiplier())
 	thrown.gravity_scale = 1.35 if str(profile.get("archetype", "")) in [
 		"throwing_axe", "javelin"] else 1.0
-	thrown.on_hit = run.hit_hook(profile, Elements.PHYSICAL, 0.0, Elements.LIFE, float(plan.get("wound_share", 0.0)), "throw")
+	thrown.on_hit = run.hit_hook(profile, Elements.PHYSICAL, 0.0, Elements.LIFE, float(plan.get("wound_share", 0.0)), "throw", actor)
 	thrown.on_splash = run.throw_splash.bind(_floor_serial)
 	thrown.damage_filter = run.damage_filter()
-	if weapon == "bow": thrown.impacted.connect(run.note_shot_impact)
+	if not is_copy and weapon == "bow": thrown.impacted.connect(run.note_shot_impact)
 	world._arm_projectile(thrown, actor)
 	world.add_child(thrown)
 	thrown.piece_id = ""
@@ -5987,7 +6022,8 @@ func _blast(run, effect: Dictionary, visual: String) -> void:
 		"splash":
 			ProcFx.splash_gout(world, floor_at, radius, colour)
 		"whirlwind":
-			ProcFx.whirl_vortex(world, floor_at, radius, colour)
+			# Melee swing carries the feedback; skip clunky AoE vortex overlay on hit.
+			return
 		_:
 			ProcFx.blast_front(world, floor_at, radius, colour)
 	_broadcast_fx(visual, floor_at, [], effect, {"radius": radius})
@@ -7156,8 +7192,7 @@ func _apply_fx(event: Dictionary) -> void:
 			ProcFx.spike_ring(world, at, radius, _proc_colour(effect,
 				ProcFx.SPARK))
 		"whirlwind":
-			ProcFx.whirl_vortex(world, at, radius, _proc_colour(effect,
-				ProcFx.SPARK))
+			pass
 		"crit":
 			ProcFx.crit_star(world, at + Vector3.UP * 1.0,
 				_proc_colour(effect, ProcFx.SPARK))
@@ -7266,6 +7301,23 @@ func admin_kill_all() -> Dictionary:
 	_status(line, 3.0)
 	_broadcast_state()
 	return {"ok": true, "killed": killed, "queued": queued, "message": line}
+
+
+## Grant `amount` gold to the shared warband purse (works in town and in runs).
+func admin_give_gold(amount: int) -> Dictionary:
+	if _client:
+		return {"ok": false, "message": "The admin console is the host's."}
+	if world == null or world.get("warband") == null:
+		return {"ok": false, "message": "There is no warband purse to fund."}
+	var clamped := clampi(int(amount), 0, 999999999)
+	if clamped <= 0:
+		return {"ok": false, "message": "Enter a gold amount greater than 0."}
+	_award_gold(clamped, false)
+	var total := gold()
+	var line := "+%d gold  ·  total %d" % [clamped, total]
+	_status("ADMIN  ·  " + line, 3.0)
+	_broadcast_state()
+	return {"ok": true, "amount": clamped, "total": total, "message": line}
 
 
 ## Administrative grants use the same compatibility and cap checks as rewards.

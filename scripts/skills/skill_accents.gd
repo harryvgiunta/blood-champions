@@ -10,6 +10,7 @@ const Forms = preload("res://scripts/skills/skill_tableaux.gd")
 const EnergyShader = preload("res://scripts/skills/skill_energy.gdshader")
 const NOISE_TEX = preload("res://assets/vfx/seamless_noise.png")
 const RUNE_TEX = preload("res://assets/vfx/rune_ring.png")
+const FLAME_TEX = preload("res://assets/vfx/flame_8x1.png")
 const SMOKE_TEX = preload("res://assets/vfx/smoke_8x1.png")
 const SPARK_TEX = preload("res://assets/vfx/spark_4x4.png")
 const MAX_ACCENTS := 28
@@ -20,6 +21,8 @@ class Budget:
 	static var lights := 0
 static var _dome_mesh: ArrayMesh
 static var _dome_mist_mesh: ArrayMesh
+static var _flame_mat: StandardMaterial3D
+static var _grave_flame_mat: StandardMaterial3D
 static var _smoke_mat: StandardMaterial3D
 static var _grave_smoke_mat: StandardMaterial3D
 static var _dust_smoke_mat: StandardMaterial3D
@@ -57,10 +60,11 @@ class PulseDome extends Node3D:
 		var t := clampf(age / life, 0.0, 1.0)
 		var ease_out := 1.0 - pow(1.0 - t, 3.0)
 		if dome != null:
-			var ease_s := lerpf(0.28, 1.18, ease_out)
-			dome.scale = Vector3(radius * 0.78 * ease_s, radius * 0.62 * ease_s, radius * 0.78 * ease_s)
-			dome.rotation.y += delta * 1.45
-			(dome.material_override as ShaderMaterial).set_shader_parameter(&"fade_mul", 1.0 - smoothstep(0.18, 1.0, t))
+			var ease_s := lerpf(0.32, 1.16, ease_out)
+			dome.scale = Vector3(radius * 0.84 * ease_s, radius * 0.78 * ease_s, radius * 0.84 * ease_s)
+			dome.position.y = radius * 0.12 * ease_out
+			dome.rotation.y += delta * 0.85
+			(dome.material_override as ShaderMaterial).set_shader_parameter(&"fade_mul", 1.0 - smoothstep(0.22, 1.0, t))
 		if wave != null:
 			var r := lerpf(0.18, radius * 1.12, ease_out)
 			wave.scale = Vector3(r, 0.24 + 0.16 * (1.0 - t), r)
@@ -149,34 +153,58 @@ class EmitterHolder extends Node3D:
 
 
 static func _build_smooth_dome(style_g: float) -> ArrayMesh:
+	# Multi-lobe organic billowing fireball cloud cluster (BLOB mode = 28) — zero smooth sphere outline!
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lobes := [
+		[Vector3(0.0, 0.36, 0.0), Vector3(0.56, 0.54, 0.56), 0.7],
+		[Vector3(0.46, 0.25, 0.14), Vector3(0.42, 0.36, 0.40), 1.9],
+		[Vector3(-0.44, 0.28, 0.22), Vector3(0.40, 0.38, 0.42), 3.1],
+		[Vector3(0.14, 0.26, -0.46), Vector3(0.44, 0.35, 0.39), 4.4],
+		[Vector3(-0.34, 0.24, -0.36), Vector3(0.38, 0.34, 0.38), 5.8],
+		[Vector3(0.28, 0.22, 0.42), Vector3(0.37, 0.32, 0.39), 7.2],
+		[Vector3(-0.10, 0.20, 0.46), Vector3(0.34, 0.30, 0.35), 8.5],
+		[Vector3(0.20, 0.66, -0.14), Vector3(0.38, 0.40, 0.36), 9.9],
+		[Vector3(-0.22, 0.62, 0.16), Vector3(0.35, 0.38, 0.34), 11.3],
+		[Vector3(0.02, 0.84, 0.04), Vector3(0.32, 0.35, 0.32), 12.7],
+		[Vector3(-0.42, 0.48, -0.06), Vector3(0.31, 0.33, 0.30), 14.1],
+	]
 	var rings := 10
-	var segs := 28
-	var grid: Array = []
-	for r_i in rings + 1:
-		var v := float(r_i) / float(rings) # 0=base equator, 1=crown
-		var phi := v * PI * 0.5
-		var rad := cos(phi)
-		var y := sin(phi)
-		var row: Array = []
-		for s_i in segs + 1:
-			var uf := float(s_i) / float(segs)
-			var ang := uf * TAU
-			row.append([Vector3(sin(ang) * rad, y, -cos(ang) * rad), Vector2(v, uf * 2.0 - 1.0)])
-		grid.append(row)
-	for r_i in rings:
-		for s_i in segs:
-			var a: Array = grid[r_i][s_i]
-			var b: Array = grid[r_i][s_i + 1]
-			var c: Array = grid[r_i + 1][s_i + 1]
-			var d: Array = grid[r_i + 1][s_i]
-			for vert: Array in [a, b, c, a, c, d]:
-				st.set_normal(vert[0])
-				st.set_uv(vert[1])
-				st.set_uv2(Vector2(0.0, 0.0))
-				st.set_color(Color(0.92, style_g, 0.0, 0.88))
-				st.add_vertex(vert[0])
+	var segs := 16
+	for lobe_def: Array in lobes:
+		var c: Vector3 = lobe_def[0]
+		var r: Vector3 = lobe_def[1]
+		var sd: float = lobe_def[2]
+		var grid: Array = []
+		for ri in rings + 1:
+			var v := float(ri) / float(rings)
+			var lat := (v - 0.5) * PI
+			var cl := cos(lat)
+			var sl := sin(lat)
+			var row: Array = []
+			for si in segs + 1:
+				var u := float(si) / float(segs)
+				var lon := u * TAU
+				var d := Vector3(cl * cos(lon), sl, cl * sin(lon))
+				var lump := 1.0 + 0.15 * sin(d.x * 3.8 + sd) * cos(d.y * 3.4 - sd * 0.7) \
+					+ 0.10 * sin(d.z * 4.5 + d.y * 2.9 + sd * 1.3)
+				var pos := c + Vector3(d.x * r.x, d.y * r.y, d.z * r.z) * lump
+				pos.y = maxf(-0.04, pos.y)
+				var n := Vector3(d.x / maxf(0.1, r.x), d.y / maxf(0.1, r.y), d.z / maxf(0.1, r.z)).normalized()
+				row.append([pos, n, Vector2(v, u * 2.0 - 1.0)])
+			grid.append(row)
+		for ri in rings:
+			for si in segs:
+				var a: Array = grid[ri][si]
+				var b: Array = grid[ri][si + 1]
+				var cc: Array = grid[ri + 1][si + 1]
+				var dd: Array = grid[ri + 1][si]
+				for vert: Array in [a, b, cc, a, cc, dd]:
+					st.set_normal(vert[1])
+					st.set_uv(vert[2])
+					st.set_uv2(Vector2(28.0, sd))
+					st.set_color(Color(0.95, style_g, 0.0, 0.92))
+					st.add_vertex(vert[0])
 	return st.commit()
 
 
@@ -201,6 +229,8 @@ static func _ensure_assets() -> void:
 	_rock_mesh.size = Vector3(0.18, 0.13, 0.15)
 	_shard_mesh = Stock.mesh("sharp_splinter")
 
+	_flame_mat = _make_flame_mat(Color(1.0, 0.56, 0.12, 0.68))
+	_grave_flame_mat = _make_flame_mat(Color(0.58, 0.20, 0.92, 0.42))
 	_smoke_mat = _make_smoke_mat(Color(0.24, 0.19, 0.17, 0.72))
 	_grave_smoke_mat = _make_smoke_mat(Color(0.32, 0.16, 0.52, 0.62))
 	_dust_smoke_mat = _make_smoke_mat(Color(0.54, 0.44, 0.34, 0.58))
@@ -224,6 +254,25 @@ static func _ensure_assets() -> void:
 	_bone_mat.emission = Color(0.45, 0.28, 0.72)
 	_bone_mat.emission_energy_multiplier = 0.65
 	_bone_mat.roughness = 0.58
+
+
+static func _make_flame_mat(tint: Color) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.billboard_keep_scale = true
+	m.particles_anim_h_frames = 8
+	m.particles_anim_v_frames = 1
+	m.particles_anim_loop = false
+	m.vertex_color_use_as_albedo = true
+	# Soft cloud atlas tinted additive eliminates hard flat quad edges while glowing organically!
+	m.albedo_texture = SMOKE_TEX
+	m.albedo_color = tint
+	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	m.disable_receive_shadows = true
+	return m
 
 
 static func _make_smoke_mat(tint: Color) -> StandardMaterial3D:
@@ -286,6 +335,48 @@ static func _billow_curve(start_s: float, end_s: float) -> Curve:
 	c.add_point(Vector2(0.45, lerpf(start_s, end_s, 0.65)))
 	c.add_point(Vector2(1.0, end_s))
 	return c
+
+
+static func _flame_ramp() -> Gradient:
+	var g := Gradient.new()
+	g.set_color(0, Color(1.0, 0.98, 0.85, 0.0))
+	g.set_color(1, Color(0.28, 0.06, 0.03, 0.0))
+	g.add_point(0.08, Color(1.0, 0.96, 0.82, 0.98))
+	g.add_point(0.45, Color(1.0, 0.72, 0.34, 0.88))
+	g.add_point(0.78, Color(0.75, 0.20, 0.06, 0.44))
+	return g
+
+
+static func _spawn_flame(parent: Node3D, mat: Material, amount: int, life: float, radius: float,
+		rise_min: float, rise_max: float, s0: float, s1: float, spread := 66.0) -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.mesh = _smoke_quad
+	p.material_override = mat
+	p.amount = amount
+	p.lifetime = life
+	p.lifetime_randomness = 0.28
+	p.one_shot = true
+	p.explosiveness = 0.94
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = radius
+	p.direction = Vector3.UP
+	p.spread = spread
+	p.initial_velocity_min = rise_min
+	p.initial_velocity_max = rise_max
+	p.gravity = Vector3(0.0, 1.35, 0.0)
+	p.damping_min = 1.4
+	p.damping_max = 2.4
+	p.scale_amount_curve = _billow_curve(s0, s1)
+	p.color_ramp = _flame_ramp()
+	p.anim_speed_min = 0.9
+	p.anim_speed_max = 1.25
+	p.angle_min = -180.0
+	p.angle_max = 180.0
+	p.position = Vector3.UP * (radius * 0.68)
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(p)
+	p.emitting = true
+	return p
 
 
 static func _spawn_smoke(parent: Node3D, mat: Material, amount: int, life: float, radius: float,
@@ -452,7 +543,7 @@ static func _impact(parent: Node3D, id: String, at: Vector3, _normal: Vector3, s
 	wmat.set_shader_parameter(&"hot_color", Color("ffd07a") if flame else col.lerp(Color.WHITE, 0.45))
 	wmat.set_shader_parameter(&"hot_hdr", 1.35)
 	wmat.set_shader_parameter(&"mid_hdr", 0.88)
-	root.wave = Stock.node(root, "radial_shell", wmat, "Wave")
+	root.wave = Stock.ring_node(root, wmat, "Wave")
 	root.wave.position.y = 0.05
 	var fmat := Stock.material(Color("ff9d2e") if flame else col)
 	fmat.set_shader_parameter(&"hot_color", Color("ffe8a6") if flame else col.lerp(Color.WHITE, 0.50))
@@ -466,10 +557,12 @@ static func _impact(parent: Node3D, id: String, at: Vector3, _normal: Vector3, s
 	root.light_peak = 2.8 if flame else 2.0
 
 	if flame:
+		_spawn_flame(root, _flame_mat, 22, 0.72, root.radius * 0.44, 1.8, 5.2, root.radius * 0.56, root.radius * 1.48, 72.0)
 		_spawn_smoke(root, _smoke_mat, 22, 1.25, root.radius * 0.48, 2.0, 4.8, root.radius * 0.65, root.radius * 1.65, true, 56.0)
 		_spawn_mesh_burst(root, Stock.mesh("diamond_ember"), _ember_mat, 22, 0.90, 3.2, 8.8, 0.14, 0.30, Vector3.DOWN * 5.0, true, root.radius * 0.25, 72.0)
 		_spawn_mesh_burst(root, _shard_mesh, _rock_mat, 14, 0.95, 3.8, 7.6, 0.32, 0.64, Vector3.DOWN * 13.0, true, root.radius * 0.22, 62.0)
 	elif grave:
+		_spawn_flame(root, _grave_flame_mat, 16, 0.64, root.radius * 0.40, 1.4, 4.2, root.radius * 0.48, root.radius * 1.28, 70.0)
 		_spawn_smoke(root, _grave_smoke_mat, 20, 1.05, root.radius * 0.44, 1.6, 3.8, root.radius * 0.55, root.radius * 1.45, true, 60.0)
 		_spawn_mesh_burst(root, _shard_mesh, _bone_mat, 16, 0.82, 3.5, 8.2, 0.24, 0.48, Vector3.DOWN * 10.0, true, root.radius * 0.20, 74.0)
 		_spawn_mesh_burst(root, Stock.mesh("diamond_ember"), _violet_mat, 18, 0.80, 2.2, 6.2, 0.12, 0.24, Vector3.UP * 1.2, true, root.radius * 0.25, 70.0)
@@ -650,6 +743,7 @@ static func _nova_sparks(parent: Node3D, at: Vector3, radius: float, seconds: fl
 	parent.add_child(h)
 	h.position = at + Vector3.UP * 0.35
 	Budget.accents += 1
+	_spawn_flame(h, _flame_mat, 18, 0.62, radius * 0.42, 1.5, 4.2, 0.72, 1.85, 82.0)
 	_spawn_smoke(h, _smoke_mat, 12, 0.78, radius * 0.35, 1.0, 2.5, 0.7, 1.8, true, 78.0)
 	_spawn_mesh_burst(h, Stock.mesh("diamond_ember"), _ember_mat, 22, 0.58, radius * 1.2, radius * 2.2, 0.12, 0.24, Vector3.DOWN * 2.5, true, 0.4, 82.0)
 	h.light = _add_light(h, Color("ff7f2c"), 2.8, radius * 2.0 + 3.0, Vector3.UP * 0.9)

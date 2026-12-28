@@ -147,7 +147,7 @@ static func bomb_charge(parent: Node3D, at: Vector3, radius: float,
 
 static func blast_front(parent: Node3D, at: Vector3, radius: float, colour: Color) -> void:
 	var root := _impact(parent, at, colour, radius, "ProcBlastFront", true)
-	if root != null: root.core.scale.y *= 0.55
+	if root != null: root.core.scale.y *= 0.92
 
 
 ## Tendrils reach the contacts the host paid, not a second local target search.
@@ -157,8 +157,9 @@ static func element_burst(parent: Node3D, at: Vector3, radius: float, element: S
 	if root == null: return
 	match element:
 		Elements.FIRE:
-			Fx.particles(root, "fractured_orb", Color("ff6428"), {"amount": 14, "size": 0.48,
-				"speed": 4.6, "spread": 65.0, "gravity": Vector3.UP * 1.4})
+			Fx.spawn_fire_puffs(root, Color("ff6418"), radius * 1.12, 16, 10)
+			Fx.particles(root, "diamond_ember", Color("ff8c28"), {"amount": 22, "size": 0.16,
+				"life": 0.92, "speed": 5.2, "spread": 72.0, "gravity": Vector3.UP * 1.4})
 		Elements.ICE:
 			root.core.scale.y *= 0.24
 			Fx.particles(root, "crystal_shard", colour, {"amount": 24, "size": 0.54,
@@ -319,10 +320,9 @@ static func crit_star(parent: Node3D, at: Vector3, colour: Color) -> void:
 
 
 static func kill_pop(parent: Node3D, at: Vector3, colour: Color, power: float) -> void:
-	var root := _impact(parent, at + Vector3.UP * 0.65, colour, 0.7 + clampf(power, 0, 3) * 0.3,
+	var root := _impact(parent, at + Vector3.UP * 0.45, colour, 0.7 + clampf(power, 0, 3) * 0.3,
 		"ProcKillPop", true)
 	if root == null: return
-	root.core.mesh = Stock.mesh("fractured_orb")
 	(root.core.material_override as ShaderMaterial).set_shader_parameter(&"edge_color", Color("240916"))
 
 

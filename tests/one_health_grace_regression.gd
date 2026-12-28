@@ -71,16 +71,16 @@ func burst_and_boundaries() -> void:
 	advance(body, 0.001)
 	hurt(body, 1.0)
 	check(body.health == 9.0, "damage resumes at 0.5 seconds; blocked hits did not extend grace")
-	advance(body, 59.499)
+	advance(body, 119.499)
 	body.health = 2.0
 	hurt(body, 1.0)
 	hurt(body, 0.25)
-	check(body.health == 0.75, "reaching one HP again at 59.999 seconds grants no second window")
+	check(body.health == 0.75, "reaching one HP again at 119.999 seconds grants no second window")
 	advance(body, 0.001)
 	body.health = 2.0
 	hurt(body, 1.0)
 	hurt(body, 100.0)
-	check(body.health == 1.0 and not body.downed, "a fresh crossing at exactly 60 seconds can trigger again")
+	check(body.health == 1.0 and not body.downed, "a fresh crossing at exactly 120 seconds can trigger again")
 	body.free()
 
 func threshold_and_mitigation() -> void:
@@ -107,10 +107,25 @@ func threshold_and_mitigation() -> void:
 	check(body.health == 0.75 and not body.downed, "fractional damage crossing below one HP also protects the survivor")
 	body.free()
 	body = actor()
+	body.health = 25.0
 	hurt(body, 1000.0)
-	check(body.downed and body.health == 0.0, "a directly lethal blow retains the existing downed rule")
+	check(not body.downed and body.alive and is_equal_approx(body.health, 1.0),
+		"a directly lethal burst clamps the standing player to 1 HP and triggers temporary grace")
+	hurt(body, 1000.0)
+	check(not body.downed and is_equal_approx(body.health, 1.0),
+		"follow-up lethal hits during the 0.5s immunity window cannot kill the saved player")
+	advance(body, 0.5)
+	hurt(body, 1000.0)
+	check(body.downed and body.health == 0.0,
+		"once grace expires, a lethal blow downs the player while on cooldown")
 	hurt(body, 1.0)
 	check(not body.alive, "a downed body gains no grace against its finisher")
+	body.free()
+	# Summoned clones (The Bois) never receive the player death-gate save.
+	body = actor()
+	body.is_boy = true
+	hurt(body, 1000.0)
+	check(body.downed and body.health == 0.0, "summoned clones do not trigger player death-gate grace")
 	body.free()
 
 func player_and_authority_isolation() -> void:
@@ -149,24 +164,24 @@ func lifecycle_keeps_cooldown() -> void:
 	hurt(body, 1.0)
 	check(body.downed, "revival clears active grace but cannot refresh its cooldown")
 	body.roguelite_hold_downed = true
-	advance(body, 30.0)
+	advance(body, 60.0)
 	body.revive_from_downed()
 	hurt(body, body.health - 1.0)
 	hurt(body, 1.0)
-	check(body.downed, "a clear-floor revive during the minute gives no new grace")
+	check(body.downed, "a clear-floor revive during the cooldown gives no new grace")
 	body.roguelite_hold_downed = false
 	hurt(body, 1.0)
 	check(not body.alive, "a finisher still ends the downed body")
-	advance(body, 29.999)
+	advance(body, 59.999)
 	body.revive()
 	hurt(body, body.health - 1.0)
 	hurt(body, 0.25)
-	check(body.health == 0.75, "a full respawn does not reset the minute either")
+	check(body.health == 0.75, "a full respawn does not reset the cooldown either")
 	advance(body, 0.001)
 	body.health = 2.0
-	hurt(body, 1.0)
-	hurt(body, 100.0)
-	check(body.health == 1.0 and not body.downed, "the cooldown advances while downed and dead")
+	hurt(body, 1000.0)
+	hurt(body, 1000.0)
+	check(body.health == 1.0 and not body.downed, "the cooldown advances while downed and dead and rearms lethal protection")
 	body.free()
 
 func configured_duration() -> void:

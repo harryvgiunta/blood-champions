@@ -24,7 +24,7 @@ static func launch_slot(world: Node3D, actor, slot_key: String, point: Vector3, 
 	var id: String = actor.skill_for_slot(slot_key) if actor.has_method("skill_for_slot") else actor.skill_for(slot_key == "g")
 	if id.is_empty(): return false
 	if actor.is_boy and id in ["the_boys", "summon_demon", "raise_dead"]: return false
-	var run = actor.roguelite
+	var run = actor.bonus_run() if actor.has_method("bonus_run") else actor.roguelite
 	var stage: Node3D = world
 	if actor.is_boy and is_instance_valid(actor.get_parent()) and actor.get_parent().get_parent() is Node3D:
 		stage = actor.get_parent().get_parent() as Node3D
@@ -37,12 +37,22 @@ static func launch_slot(world: Node3D, actor, slot_key: String, point: Vector3, 
 	if is_instance_valid(run):
 		var director = run.director
 		if not is_instance_valid(director) or director.is_client() or not director.is_running() \
-				or not is_instance_valid(director.stage) or not director.spend_skill_slot(run, slot_key, id, combat_paid):
+				or not is_instance_valid(director.stage):
+			return false
+		if not actor.is_boy and not director.spend_skill_slot(run, slot_key, id, combat_paid):
 			return false
 		stage = director.stage
 		copies = run.engine.throw_count()
 		if run.has_method("effective_skill_level"):
 			rank = maxi(rank, int(run.effective_skill_level(id)))
+		if actor.is_boy and slot_key == "rmb":
+			var now_s := Time.get_ticks_msec() * 0.001
+			if now_s < float(actor.get_meta(&"boy_rmb_until", 0.0)):
+				return false
+			var cdr := clampf(float(run.engine.stat("throw_cooldown_reduction")), -0.5, 0.7)
+			var cast_scale := maxf(0.35, float(run.spell_cast_scale()))
+			var cd := maxf(0.18, Rules.cooldown(id, rank) * (1.0 - cdr) / cast_scale)
+			actor.set_meta(&"boy_rmb_until", now_s + cd)
 	elif slot_key == "rmb":
 		var now_s := Time.get_ticks_msec() * 0.001
 		if now_s < float(actor.get_meta(&"town_rmb_until", 0.0)):
@@ -50,8 +60,6 @@ static func launch_slot(world: Node3D, actor, slot_key: String, point: Vector3, 
 		if not actor.is_boy and not Stamina.spend(actor, 16.0, true):
 			return false
 		var rmb_cd := maxf(0.25, Rules.cooldown(id, rank))
-		if actor.is_boy:
-			rmb_cd = maxf(0.18, rmb_cd * 0.5)
 		actor.set_meta(&"town_rmb_until", now_s + rmb_cd)
 	# The horizontal fan must also reach Blood Spawn (0.76 m tall).
 	var at: Vector3 = actor.global_position + Vector3.UP * (0.7 if id == "fan_of_knives" else 1.05)
@@ -60,7 +68,7 @@ static func launch_slot(world: Node3D, actor, slot_key: String, point: Vector3, 
 	match id:
 		"throw":
 			if is_instance_valid(run) and is_instance_valid(run.director) and run.director.has_method("launch_throw_aimed"):
-				return run.director.launch_throw_aimed(run, point)
+				return run.director.launch_throw_aimed(run, point, actor)
 			return false
 		"ember_edge":
 			actor.ember_edge.activate(actor, rank, copies)
@@ -108,15 +116,22 @@ static func launch_slot(world: Node3D, actor, slot_key: String, point: Vector3, 
 ## Free triggered skill cast from gear or Lectern proc modifiers (no stamina or
 ## hotkey cooldown cost). Automatically scales with the player's Lectern rank and
 ## `+N to [Skill]` / `+N to all skills` gear bonuses, starting at `min_rank`.
-static func trigger_skill(world: Node3D, actor, id: String, point: Vector3, min_rank: int = 1) -> bool:
+## Pass a finite `origin_override` (e.g. an arrow's impact point) to originate
+## the triggered skill where the hit landed rather than at the caster's body.
+static func trigger_skill(world: Node3D, actor, id: String, point: Vector3, min_rank: int = 1,
+		origin_override: Vector3 = Vector3.INF) -> bool:
 	if not is_instance_valid(world) or not is_instance_valid(actor):
 		return false
 	if not actor.authoritative or not actor.alive or actor.downed or actor.floor_pending:
 		return false
 	if id.is_empty():
 		return false
-	var run = actor.roguelite
+	if bool(actor.get("is_boy")) and id in ["the_boys", "summon_demon", "raise_dead"]:
+		return false
+	var run = actor.bonus_run() if actor.has_method("bonus_run") else actor.roguelite
 	var stage: Node3D = world
+	if bool(actor.get("is_boy")) and is_instance_valid(actor.get_parent()) and actor.get_parent().get_parent() is Node3D:
+		stage = actor.get_parent().get_parent() as Node3D
 	var rank := maxi(1, min_rank)
 	if is_instance_valid(run):
 		var director = run.director
@@ -133,13 +148,15 @@ static func trigger_skill(world: Node3D, actor, id: String, point: Vector3, min_
 			if run.engine != null:
 				all_sk = maxi(all_sk, int(round(float(run.engine.stat("all_skills")))))
 			rank = maxi(rank, min_rank + int(bonuses.get(id, 0)) + all_sk)
-	var at: Vector3 = actor.global_position + Vector3.UP * (0.7 if id == "fan_of_knives" else 1.05)
-	Feedback.emit(stage, id, "release", at, Vector3.UP, 0.0, 0.0)
+	var has_origin := origin_override.is_finite()
+	var at: Vector3 = origin_override if has_origin else actor.global_position + Vector3.UP * (0.7 if id == "fan_of_knives" else 1.05)
+	if id != "bladestorm":
+		Feedback.emit(stage, id, "release", at, Vector3.UP, 0.0, 0.0)
 	var handler: Script
 	match id:
 		"throw":
 			if is_instance_valid(run) and is_instance_valid(run.director) and run.director.has_method("launch_throw_aimed"):
-				return run.director.launch_throw_aimed(run, point)
+				return run.director.launch_throw_aimed(run, point, actor)
 			return false
 		"ember_edge":
 			actor.ember_edge.activate(actor, rank, 1)
@@ -163,5 +180,5 @@ static func trigger_skill(world: Node3D, actor, id: String, point: Vector3, min_
 	var strike := Effects.commit(actor)
 	var cast := Cast.new()
 	stage.add_child(cast)
-	cast.setup(world, actor, id, handler.new(), at, point, rank, 0, 1, false, strike)
+	cast.setup(world, actor, id, handler.new(), at, point, rank, 0, 1, false, strike, true, has_origin)
 	return true

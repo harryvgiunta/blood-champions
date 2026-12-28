@@ -1228,6 +1228,20 @@ func apply_trinkets(kit: Dictionary) -> void:
 ## A blow this body's own hand just landed, named by `Combat` at the one moment
 ## the attacker exists in the same call as the victim. The necklace's attack-side
 ## procs (`Trigger.HIT`) roll from here and nowhere else.
+## Authoritative RunPlayer whose gear, Lectern passives, and bonuses apply to
+## this body: the body's own `roguelite` for players, or the summoner's
+## `roguelite` for "The Boys" exact copies (without transferring ownership or
+## player hotbar cooldowns).
+func bonus_run():
+	if is_instance_valid(roguelite):
+		return roguelite
+	if is_boy and is_instance_valid(get_parent()):
+		var owner_actor = get_parent().get("caster")
+		if is_instance_valid(owner_actor) and is_instance_valid(owner_actor.get("roguelite")):
+			return owner_actor.roguelite
+	return null
+
+
 func note_attack_landed(target: Node3D, hand: String,
 		landed: float, crit: bool, event: int, at: Vector3 = Vector3.INF,
 		contact_bonus: float = 0.0, element := Elements.PHYSICAL, fire_share := 0.0) -> void:
@@ -1243,8 +1257,9 @@ func note_attack_landed(target: Node3D, hand: String,
 	if target.has_method("receive_training_hit"):
 		return
 	# The arena's on-melee-hit chain: the same landed blow, a second consumer.
-	if roguelite != null:
-		roguelite.melee_hit(target, hand, landed, crit, event, element, fire_share)
+	var run = bonus_run()
+	if run != null:
+		run.melee_hit(target, hand, landed, crit, event, element, fire_share, self)
 	elif practice_elements != null and target.has_meta(&"admin_practice"):
 		practice_elements.apply(target, element, landed * (1.0 - fire_share), slot)
 		if fire_share > 0.0: practice_elements.apply(target, Elements.FIRE, landed * fire_share, slot)
@@ -1277,11 +1292,12 @@ func cast_staff_primary(world_node: Node3D, aim: Vector3) -> bool:
 		return false
 	var rmb_skill := skill_for_slot("rmb")
 	var native_cast := AbilityRules.staff_cast(rig)
-	var legacy_run: bool = roguelite != null and not roguelite.ability_levels.is_empty()
+	var run = bonus_run()
+	var legacy_run: bool = run != null and not run.ability_levels.is_empty()
 	if not legacy_run and not rmb_skill.is_empty() and rmb_skill != native_cast:
 		var sw: Node3D = world_node
-		if sw == null and roguelite != null and is_instance_valid(roguelite.director) and is_instance_valid(roguelite.director.world):
-			sw = roguelite.director.world
+		if sw == null and run != null and is_instance_valid(run.director) and is_instance_valid(run.director.world):
+			sw = run.director.world
 		if is_instance_valid(sw):
 			return SkillRunner.launch_slot(sw, self, "rmb", aim)
 	if not is_boy and not legacy_run and is_instance_valid(roguelite) and is_instance_valid(roguelite.director) \
@@ -1298,11 +1314,12 @@ func cast_staff_primary(world_node: Node3D, aim: Vector3) -> bool:
 			return false
 		if not combat.begin_staff():
 			return false
-		var boy_ranks: Dictionary = get_meta(&"boy_skill_ranks", {})
-		var b_rank := maxi(1, int(boy_ranks.get(native_cast, int(get_meta(&"boy_level", 1)))))
-		var base_cd := Skills.cooldown(native_cast, b_rank)
-		if base_cd > 1.2:
-			set_meta(&"boy_rmb_until", now_s + maxf(0.35, base_cd * 0.5))
+		var b_rank := maxi(1, int(run.effective_skill_level(native_cast))) if (is_instance_valid(run) and run.has_method("effective_skill_level")) \
+			else maxi(1, int((get_meta(&"boy_skill_ranks", {}) as Dictionary).get(native_cast, int(get_meta(&"boy_level", 1)))))
+		var cdr := clampf(float(run.engine.stat("throw_cooldown_reduction")), -0.5, 0.7) if is_instance_valid(run) else 0.0
+		var cast_scale := maxf(0.35, float(run.spell_cast_scale())) if is_instance_valid(run) else 1.0
+		var cd := maxf(0.18, Skills.cooldown(native_cast, b_rank) * (1.0 - cdr) / cast_scale)
+		set_meta(&"boy_rmb_until", now_s + cd)
 		return true
 	return combat.begin_staff()
 
@@ -1319,6 +1336,36 @@ func bind_skill_slot(slot_key: String, id: String) -> void:
 			extra_skills[slot_key] = clean
 			if not prev.is_empty() and prev != clean:
 				_unbind_skill(prev)
+
+
+## Assign `id` to `slot_key` while keeping hotbar slots unique:
+## - Empty `id` clears `slot_key`.
+## - If `id` is already bound in another hotbar slot, swaps the two slots
+##   without dropping active buffs or minions (e.g. Raise Dead / Ember Edge).
+func swap_or_bind_skill_slot(slot_key: String, id: String) -> String:
+	var clean := id if (id.is_empty() or Skills.valid(id)) else ""
+	var prev := skill_for_slot(slot_key)
+	var swapped_from := ""
+	if not clean.is_empty():
+		for other_key: String in ["rmb", "f", "g", "1", "2", "3", "4"]:
+			if other_key == slot_key:
+				continue
+			if skill_for_slot(other_key) == clean:
+				swapped_from = other_key
+				break
+	# Assign destination first so active skills/minions stay bound during a swap.
+	match slot_key:
+		"f": skill_id = clean
+		"g": skill_f_id = clean
+		"rmb", "1", "2", "3", "4": extra_skills[slot_key] = clean
+	if not swapped_from.is_empty():
+		match swapped_from:
+			"f": skill_id = prev
+			"g": skill_f_id = prev
+			"rmb", "1", "2", "3", "4": extra_skills[swapped_from] = prev
+	elif not prev.is_empty() and prev != clean:
+		_unbind_skill(prev)
+	return swapped_from
 
 func ambushing() -> bool:
 	return skill_effects.hidden
@@ -1365,14 +1412,15 @@ func melee_contact_bonus(hand: String, event: int) -> float:
 ## run answers the plain number, which is every body in the campaign.
 func roguelite_melee_swing(damage: float, hand: String = "right",
 		_variant: String = "") -> Dictionary:
-	if roguelite == null or not authoritative or not alive or downed:
+	var run = bonus_run()
+	if run == null or not authoritative or not alive or downed:
 		return {"damage": damage, "crit": false, "knockback": 1.0}
 	var forward: Vector3 = -rig.global_basis.z
 	if combat != null and (combat.aim_point - global_position).length_squared() > 0.0001:
 		forward = combat.aim_point - global_position
 		forward.y = 0.0
 		forward = forward.normalized()
-	var answer: Dictionary = roguelite.melee_swing(forward, hand)
+	var answer: Dictionary = run.melee_swing(forward, hand, false, is_boy)
 	return {
 		"damage": (damage + float(answer.get("damage_add", 0.0))) * float(answer.get("damage_scale", 1.0)),
 		"crit": bool(answer.get("crit", false)),
@@ -1385,26 +1433,29 @@ func roguelite_melee_swing(damage: float, hand: String = "right",
 ## The run's own movement multiplier, for the walk that carries a body across the
 ## island. A campaign body answers one.
 func roguelite_move_scale() -> float:
-	if roguelite == null:
+	var run = bonus_run()
+	if run == null:
 		return 1.0
-	return float(roguelite.move_scale())
+	return float(run.move_scale())
 
 
 ## The Speed chest's kit: the roll and the slide ask this once a
 ## frame, and a body with no run behind it gets an empty answer and its own
 ## constants.
 func roguelite_movement() -> Dictionary:
-	if roguelite == null:
+	var run = bonus_run()
+	if run == null:
 		return {}
-	return roguelite.movement()
+	return run.movement()
 
 
 ## Danger Close and Eagle Eye ask this at the body a blow is landing on, from the
 ## shared melee resolver.
 func roguelite_proximity(at: Vector3) -> float:
-	if roguelite == null:
+	var run = bonus_run()
+	if run == null:
 		return 1.0
-	return float(roguelite.proximity_multiplier(at))
+	return float(run.proximity_multiplier(at))
 
 
 
@@ -1538,13 +1589,15 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, react: b
 		_die(source_id, flight, amount)
 		return
 	_cancel_consumable()
-	if is_boy: amount *= 4.0
 	if skill_effects.avatar_left > 0.0: amount *= 0.5
 	# The arena's dodge and incoming-damage layer: rolled before the armour, so a
 	# dodged blow costs nothing at all and Glass Cannon's price is paid where the
-	# number is still the blow's own.
-	if roguelite != null:
-		var answer: Dictionary = roguelite.filter_incoming(amount, source_id)
+	# number is still the blow's own. Exact copies ("The Boys") inherit the
+	# summoner's defensive stats without mutating the player's max-HP debt or gold.
+	var def_run = bonus_run()
+	if def_run != null:
+		var answer: Dictionary = def_run.filter_incoming_for_copy(amount, source_id, self) if is_boy \
+			else def_run.filter_incoming(amount, source_id)
 		if bool(answer.get("blocked", false)):
 			if amount > 0.0:
 				_confirm_defense(false)
@@ -1570,13 +1623,30 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, react: b
 	var outcome: Dictionary = DownedRules.resolve(health, max_health, applied)
 	var before := health
 	health = maxf(0.0, float(outcome.health))
-	if before > 1.0 and health > 0.0 and health <= 1.0 \
+	var saved_by_grace := false
+	# Second-chance death gate: the first hit from > 1 HP that would drop a
+	# standing player to <= 1 HP (including a lethal blow to 0 HP) clamps them
+	# to 1 HP and grants temporary damage immunity on a cooldown.
+	if not is_boy and before > 1.0 and health <= 1.0 \
 			and _one_health_grace_cooldown_left <= 0.0 and one_health_grace_seconds > 0.0:
+		saved_by_grace = health <= 0.0 or bool(outcome.died) or bool(outcome.downed)
+		if saved_by_grace:
+			health = 1.0
+			outcome["health"] = 1.0
+			outcome["downed"] = false
+			outcome["died"] = false
 		_one_health_grace_left = one_health_grace_seconds
 		_one_health_grace_cooldown_left = one_health_grace_cooldown_seconds
 		CombatReceipts.record_fx("grace", get_aim_position(), slot)
+		if DisplayServer.get_name() != "headless" and is_inside_tree():
+			AbilityFx.burst(self, get_aim_position(), Color("ffd966"), 1.35)
+		if is_local and get_parent() != null:
+			var hud = get_parent().get("hud")
+			if is_instance_valid(hud) and hud.has_method("set_status"):
+				hud.call("set_status", "SECOND CHANCE  ·  1 HP GRACE!", 1.6)
 	HitFeedback.paid(self, before, health, rig)
-	DamageNumbers.spawn(self, get_aim_position(), applied, is_local, headshot, "DOWN" if health <= 0.0 else "")
+	var tag := "DOWN" if health <= 0.0 else ("SAVED!" if saved_by_grace else "")
+	DamageNumbers.spawn(self, get_aim_position(), applied, is_local, headshot, tag)
 	BloodFx.wound(self,rig,get_aim_position(),applied,headshot,health <= 0,1.0)
 	CombatReceipts.record_damage(self, get_aim_position(), applied, source_id, headshot,
 		health <= 0.0, true, health)
@@ -2556,10 +2626,11 @@ func _sweep_ability_path(start: Vector3) -> void:
 		return
 	var damage: float = AbilityRules.damage_for(ability.active_definition, rig) * ability.power
 	var cleave := 0
-	if roguelite != null:
+	var run = bonus_run()
+	if run != null:
 		var family := AbilityRules.type_of(ability.active_definition)
-		damage *= roguelite.ability_damage_multiplier(family) * roguelite.engine.melee_damage_multiplier()
-		cleave = roguelite.ability_cleave(family)
+		damage *= run.ability_damage_multiplier(family) * run.engine.melee_damage_multiplier()
+		cleave = run.ability_cleave(family)
 	combat.sweep_ability_lane(start, global_position, ability.direction, float(effect.get("path_radius", 1.0)),
 		float(effect.get("path_arc_degrees", 180.0)), damage, float(effect.get("stagger", 0.0)), ability.active_victims, cleave,
 		ability.active_definition.element, ability.strike)

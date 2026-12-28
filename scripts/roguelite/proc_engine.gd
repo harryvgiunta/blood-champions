@@ -645,10 +645,12 @@ func note_miss() -> void:
 ## plan: how many projectiles, how far off-axis, how big, how fast, and what each
 ## one carries.
 func on_weapon_fire(profile: Dictionary, origin: Vector3, direction: Vector3,
-		arrow_power: float = 0.0, damage_only := false, crit_bonus: float = 0.0) -> Dictionary:
-	_shot_times.append(clock)
-	while _shot_times.size() > maxi(1, int(round(stat("windup_cap")))):
-		_shot_times.pop_front()
+		arrow_power: float = 0.0, damage_only := false, crit_bonus: float = 0.0,
+		record_shot := true) -> Dictionary:
+	if record_shot:
+		_shot_times.append(clock)
+		while _shot_times.size() > maxi(1, int(round(stat("windup_cap")))):
+			_shot_times.pop_front()
 	var rolled := roll_crit(crit_bonus)
 	var crit := bool(rolled.crit)
 	var raw_scale := stat("damage_mult") + arrow_power \

@@ -71,8 +71,8 @@ static func exercise(t) -> void:
 	crew = hero.get_meta(Boys.KEY)
 	crew._physics_process(DT)
 	var boy = crew.members[0]
-	t.near(boy.rig.swing_interval("right", "overhead"), hero.rig.swing_interval("right", "overhead") * 0.5,
-		"a copied melee swing takes half the owner’s time")
+	t.near(boy.rig.swing_interval("right", "overhead"), hero.rig.swing_interval("right", "overhead"),
+		"a copied melee swing matches the owner's exact attack speed")
 	t.check(boy.rig.shield_equipped and boy.rig.held_main_id == "sword_short" and boy.velocity.length() > 0.0,
 		"a melee copy carries both hands and closes on a real practice foe")
 	t.check(not boy.has_meta(Boys.KEY) and boy.combat.skill_cooldown() == 0.0 and boy.combat.skill_cooldown(true) == 0.0,
@@ -100,8 +100,8 @@ static func exercise(t) -> void:
 		var draw: float = hero.rig.charge_seconds()
 		Boys.summon(t.world, t.world, hero, 1)
 		var archer = hero.get_meta(Boys.KEY).members[0]
-		t.near(archer.rig.bow_cycle_rate(), cycle * 2.0, "double recovery speed exactly once: " + weapon)
-		if not archer.rig.is_crossbow(): t.near(archer.rig.charge_seconds(), draw * 0.5, "half-length bow draw")
+		t.near(archer.rig.bow_cycle_rate(), cycle, "exact copy bow recovery speed: " + weapon)
+		if not archer.rig.is_crossbow(): t.near(archer.rig.charge_seconds(), draw, "exact copy bow draw speed")
 		t.near(hero.rig.bow_cycle_rate(), cycle, "summoning leaves the owner's recovery alone")
 		Boys.clear(hero)
 	t.equip("sword_short", "shield_buckler")
@@ -123,8 +123,8 @@ static func _exercise_cast(t, crew) -> void:
 			"summoned hero wears the casting rig and staff")
 		t.check(boy.ability.active_id == "fireball" and boy.combat.skill_cooldown() > 0.0,
 			"each boy aims and starts a weapon ability and the other skill on its own")
-		t.near(boy.ability.playback_rate, hero.rig.spell_attack_rate() * hero.roguelite.spell_cast_scale() * 2.0,
-			"a copied staff casts at twice the owner’s speed")
+		t.near(boy.ability.playback_rate, hero.rig.spell_attack_rate() * hero.roguelite.spell_cast_scale(),
+			"a copied staff casts at the owner's exact spell speed")
 		boy.ability.advance(0.51 / boy.ability.playback_rate)
 	var spells := 0
 	for spell in t.world.abilities.missiles():
@@ -133,24 +133,29 @@ static func _exercise_cast(t, crew) -> void:
 		t.check(spell.performance_id == "fireball" and spell.source_id == hero.slot and spell.authoritative_damage,
 			"the copied weapon ability releases a real spell with owner credit")
 		var foe = crew._targets[crew.members.find(spell.shooter)]
-		t.check(spell.strike != null and is_equal_approx(spell.strike.factor(foe), 0.25),
-			"the copied fireball carries quarter power to contact")
+		t.check(spell.strike != null and is_equal_approx(spell.strike.factor(foe), 1.0),
+			"the copied fireball carries full exact-copy power to contact")
 		spell.free()
 	t.check(spells == 2, "two independently launched staff spells")
 	var strikes := 0
+	var primary_hits := 0
 	for cast in t.world.get_children():
 		if not cast is Cast or cast.actor not in crew.members: continue
 		var target = crew._targets[crew.members.find(cast.actor)]
 		var before: float = target.health
-		for frame in 6:
+		for frame in 12:
 			if not cast.is_queued_for_deletion(): cast._physics_process(DT)
-		t.check(cast.id == "impale" and cast.level == 2 and target.last_hitter == hero.slot,
-			"the other skill hits a live enemy and credits the owner")
-		var base := Combat.throw_damage(hero.rig) / Combat.THROW_DAMAGE
-		t.near(before - target.health, base * 1.98 * 0.25, "rank-two Impale deals quarter damage")
+		t.check(cast.id == "impale" and cast.level == 2 and cast.run == t.player and target.last_hitter == hero.slot,
+			"the other skill inherits the owner's RunPlayer bonuses, hits a live enemy and credits the owner")
+		if cast.copy_index == 0:
+			var base := Combat.throw_damage(hero.rig) / Combat.THROW_DAMAGE
+			t.check(before - target.health >= base * 1.90,
+				"rank-two Impale deals full exact-copy damage with owner bonuses (got %.2f)" % (before - target.health))
+			primary_hits += 1
 		strikes += 1
 		cast.free()
-	t.check(strikes == 2, "one other skill per boy")
+	t.check(primary_hits == 2 and strikes == 2 * t.player.engine.throw_count(),
+		"each boy inherits owner's double_throw echo copies (%d casts for %d copies/boy)" % [strikes, t.player.engine.throw_count()])
 	t.near(hero.stamina, stamina, "boy attacks never spend the hero's stamina")
 	var guest = hero.get_script().new()
 	t.world.add_child(guest)
@@ -164,7 +169,7 @@ static func _exercise_cast(t, crew) -> void:
 	var first = crew.members[0]
 	var hp: float = first.health
 	first.take_damage(5.0, -1, false, false)
-	t.near(hp - first.health, 20.0, "boys receive quadruple damage")
+	t.near(hp - first.health, 5.0 * (1.0 - first.rig.damage_reduction(false)), "boys take exact 1.0x copy damage with hero armor")
 	first.take_damage(1000.0, -1)
 	Boys.receive(guest, Boys.pack(hero), 2)
 	t.check(mirrors.members[0] == null and mirrors.members[1] == mirror and not first.is_in_group(Boys.GROUP),

@@ -1508,10 +1508,13 @@ func _apply_combat_receipt(tick: int, entry: Array) -> void:
 						if not sfx.is_empty():
 							Sounds.play(sfx, at)
 				"grace":
+					if at.is_finite():
+						ProcFx.ring(_fx_stage(), at, Color("ffd966"), 2.2)
+						Sounds.play("block", at)
 					if int(extra) == local_slot and is_instance_valid(world):
 						var hud = world.get("hud")
 						if is_instance_valid(hud) and hud.has_method("set_status"):
-							hud.call("set_status", "1 HP Grace!", 1.2)
+							hud.call("set_status", "SECOND CHANCE  ·  1 HP GRACE!", 1.6)
 				"world_ping":
 					if extra is Array and (extra as Array).size() >= 3 and at.is_finite() and is_instance_valid(world):
 						if world.has_method("show_world_ping"):

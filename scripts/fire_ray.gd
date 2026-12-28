@@ -32,6 +32,8 @@ var tick_seconds := 0.2
 var reach := 16.0
 var radius := BASE_RADIUS
 var stagger := 0.0
+## Maximum targets pierced per beam tick (0 = uncapped default).
+var max_victims := 0
 
 ## The line as it stands this frame, exposed for the scene and its regression.
 var beam_origin := Vector3.ZERO
@@ -93,7 +95,7 @@ func _process(delta: float) -> void:
 ## `_ready` has already built the art.
 func launch(owner_actor, owner_combat, owner_rig, dps: float, life: float,
 		tick: float, beam_reach: float, beam_radius: float,
-		beam_stagger: float = 0.0) -> void:
+		beam_stagger: float = 0.0, beam_max_victims: int = 0) -> void:
 	caster = owner_actor
 	combat = owner_combat
 	rig = owner_rig
@@ -103,6 +105,7 @@ func launch(owner_actor, owner_combat, owner_rig, dps: float, life: float,
 	reach = maxf(beam_reach, 0.5)
 	radius = maxf(beam_radius, 0.05)
 	stagger = maxf(beam_stagger, 0.0)
+	max_victims = maxi(0, beam_max_victims)
 	# The first tick is paid on the first frame: a beam that waits a fifth of a
 	# second to hurt reads as a wind-up it does not have.
 	_tick_clock = tick_seconds
@@ -195,7 +198,7 @@ func _physics_process(delta: float) -> void:
 		elif combat != null and is_instance_valid(combat) \
 				and combat.has_method("ability_beam"):
 			combat.ability_beam(beam_origin, beam_direction, beam_length,
-				radius, damage_per_second * step, stagger, strike)
+				radius, damage_per_second * step, stagger, strike, max_victims)
 	if is_zero_approx(_left):
 		_stop(false)
 

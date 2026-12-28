@@ -140,10 +140,11 @@ func _chain(c, tip: Vector3) -> void:
 
 
 func _release(c, index: int, travel: float) -> void:
-	var at: Vector3 = c.origin if index == 0 else c.actor.global_position + _offset
+	var at: Vector3 = c.origin if (index == 0 or c.pinned_origin) else c.actor.global_position + _offset
 	match c.id:
 		"fan_of_knives":
-			c.fx("ring", at - Vector3.UP * 0.35, c.forward, 5.8, 0.45)
+			if not c.triggered:
+				c.fx("ring", at - Vector3.UP * 0.35, c.forward, 5.8, 0.45)
 			var count: int = 10 + 2 * c.bonus
 			var gap := TAU / count
 			# The second burst splits each gap. Storm divides it in thirds.

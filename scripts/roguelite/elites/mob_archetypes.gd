@@ -101,14 +101,30 @@ static func bar_color_of(id: String) -> Color:
 
 
 ## Roll either classic ELITE ("") or one of the four specialist champion archetypes.
-static func roll_for_elite(dice: RandomNumberGenerator) -> String:
-	var total := CLASSIC_ELITE_WEIGHT
+## Early floors ease players in before introducing specialist tags — especially in
+## Blood Arena, where full-kit red clones are already lethal on Floors 2-5:
+##   - Blood Arena:    Floors 1-5 -> classic ELITE only; Floors 6-8 -> 30% tagged; Floor 9+ -> full 68%.
+##   - Regular biomes: Floors 1-2 -> classic ELITE only; Floor 3 -> 30%; Floor 4 -> 50%; Floor 5+ -> full 68%.
+static func roll_for_elite(dice: RandomNumberGenerator, at_level: int = 10, is_blood_arena: bool = false) -> String:
+	var specialist_chance := 0.68
+	if is_blood_arena:
+		if at_level <= 5:
+			return ""
+		elif at_level <= 8:
+			specialist_chance = 0.30
+	else:
+		if at_level <= 2:
+			return ""
+		elif at_level == 3:
+			specialist_chance = 0.30
+		elif at_level == 4:
+			specialist_chance = 0.50
+	if dice.randf() >= specialist_chance:
+		return ""
+	var total := 0
 	for id: String in IDS:
 		total += int(CATALOG[id].weight)
 	var pick := dice.randi_range(0, maxi(0, total - 1))
-	if pick < CLASSIC_ELITE_WEIGHT:
-		return ""
-	pick -= CLASSIC_ELITE_WEIGHT
 	for id: String in IDS:
 		pick -= int(CATALOG[id].weight)
 		if pick < 0:

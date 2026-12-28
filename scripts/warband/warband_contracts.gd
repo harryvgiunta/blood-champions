@@ -75,10 +75,12 @@ const DOWNED_CRAWL_SPEED := 0.9
 ## is eight minutes of walking - so it buys a long retreat, never a fight.
 const HEALTH_REGEN_AMOUNT := 1.0
 const HEALTH_REGEN_SECONDS := 5.0
-## Follow-up damage immunity after a hit leaves a standing player at one HP.
+## Second-chance death gate: the first hit from > 1 HP that would drop a standing
+## player to <= 1 HP (including a lethal burst to 0 HP) clamps them to 1 HP and
+## grants temporary follow-up damage immunity on a cooldown.
 ## Zero duration disables it; the cooldown starts when the protection triggers.
 const ONE_HEALTH_GRACE_SECONDS := 0.5
-const ONE_HEALTH_GRACE_COOLDOWN_SECONDS := 60.0
+const ONE_HEALTH_GRACE_COOLDOWN_SECONDS := 120.0
 
 # --- slot helpers ----------------------------------------------------------
 

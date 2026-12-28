@@ -385,43 +385,48 @@ func _check_travel() -> void:
 		"the dagger is worn by the host in town")
 
 
-## The catalogues, read off the console's own boards: every row the run can
-## be built from is listed, and the filter narrows the list rather than lying
-## about it.
+## The streamlined admin console boards: legacy Upgrades / Weapons / Abilities
+## tabs are gone, replaced by direct Give [x] Gold (including 999999 gold) plus
+## Travel, Gear fitting room, and Bestiary.
 func _check_boards() -> void:
 	var console = game.admin_console
 	console.open()
-	console._on_tab("upgrades")
-	check(console._list.get_child_count() == Mods.all().size(),
-		"the upgrade board lists the whole pool (%d of %d)"
-		% [console._list.get_child_count(), Mods.all().size()])
-	console._on_search_changed("broadhead")
-	check(console._list.get_child_count() >= 1 and console._list.get_child_count()
-		< Mods.all().size(), "the filter narrows the board (%d)"
-		% console._list.get_child_count())
-	console._on_search_changed("")
-	check(console._list.get_child_count() == Mods.all().size(), "and clearing it restores it")
-	console._on_tab("weapons")
-	check(console._list.get_child_count() == Weapons.all_ids().size(),
-		"the weapon board lists the whole armory (%d of %d)"
-		% [console._list.get_child_count(), Weapons.all_ids().size()])
-	console._on_group_selected(2)
-	check(console._list.get_child_count() < Weapons.all_ids().size(),
-		"and its hand filter narrows it (%d)" % console._list.get_child_count())
-	console._on_tab("abilities")
-	check(console._list.get_child_count() == AbilityRules.catalog_ids().size(),
-		"the ability board lists the whole catalog (%d of %d)"
-		% [console._list.get_child_count(), AbilityRules.catalog_ids().size()])
-	check(bool(console._filter.visible), "the catalogues show their filter row")
+	check(console._tab_buttons.keys().size() == 4
+		and console._tab_buttons.has("arena") and console._tab_buttons.has("travel")
+		and console._tab_buttons.has("gear") and console._tab_buttons.has("bestiary")
+		and not console._tab_buttons.has("upgrades")
+		and not console._tab_buttons.has("weapons")
+		and not console._tab_buttons.has("abilities"),
+		"streamlined admin console drops legacy Upgrades/Weapons/Abilities tabs")
+	check(_find_button(console._left, "RE-SPAWN GATES") == null
+		and _find_button(console._left, "RE-SPAWN CHEST") == null,
+		"arena tab removes obsolete gate/chest re-spawn buttons")
+	# Give [x] Gold works directly from the Arena tab in town and in runs.
+	var gold_box: LineEdit = console._left.find_child("GoldAmount", true, false) as LineEdit
+	var give_btn := _find_button(console._left, "GIVE GOLD")
+	check(gold_box != null and give_btn != null, "arena tab exposes custom gold input and GIVE GOLD button")
+	if gold_box != null and give_btn != null:
+		var gold_before: int = int(run.gold())
+		gold_box.text = "999999"
+		give_btn.pressed.emit()
+		check(int(run.gold()) == gold_before + 999999 and int(game.warband.gold()) == gold_before + 999999,
+			"Give [x] gold grants 999999 gold to the shared purse (%d -> %d)" % [gold_before, int(run.gold())])
+		var quick_1k := _find_button(console._left, "+1,000")
+		check(quick_1k != null, "quick +1,000 gold preset button exists")
+		if quick_1k != null:
+			quick_1k.pressed.emit()
+			check(int(run.gold()) == gold_before + 1000999, "quick preset adds 1,000 gold")
+		check(not bool(run.admin_give_gold(0).get("ok", true)) and not bool(run.admin_give_gold(-50).get("ok", true)),
+			"non-positive gold amounts are cleanly refused")
+	console._on_tab("travel")
+	check(_find_button(console._left, "VISIT MARKET") == null, "travel tab drops legacy VISIT MARKET button")
+	check(_find_button(console._left, "NEXT BOSS") != null and _find_button(console._left, "TO HEARTHSTEAD") != null,
+		"travel tab retains floor/boss/town navigation")
 	await _check_gear_board(console)
 	console._on_tab("arena")
-	check(not bool(console._filter.visible), "the arena board hides it again")
+	check(not bool(console._filter.visible), "the arena board hides the catalogue filter")
 	console.close()
 	check(not console.is_open(), "the console shuts")
-	var inks := {}
-	for tier in ["common", "uncommon", "rare", "epic", "legendary", "greed"]:
-		inks[console._rarity_ink(tier)] = tier
-	check(inks.size() == 6, "six catalogue rarities have six distinct inks")
 	await _check_bestiary(console)
 
 
@@ -721,7 +726,8 @@ func _count_gates() -> int:
 	var count := 0
 	for prop in run._props:
 		if is_instance_valid(prop) and Props.prop_kind(prop) == "portal" \
-				and not bool(Props.payload_of(prop).get("market", false)):
+				and not bool(Props.payload_of(prop).get("market", false)) \
+				and not bool(Props.payload_of(prop).get("blood_arena", false)):
 			count += 1
 	return count
 

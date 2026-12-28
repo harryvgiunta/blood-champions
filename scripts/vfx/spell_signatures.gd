@@ -189,11 +189,28 @@ static func contact(parent: Node3D, id: String, at: Vector3, outward: Vector3,
 	var reach := 0.28 if continues else (radius if radius > 0.0 else 0.55)
 	match id:
 		"fireball":
-			for i in (3 if continues else 7):
-				var a := i * TAU / (3.0 if continues else 7.0)
-				var radial := Vector3(cos(a), 0.18 + 0.16 * (i % 2), sin(a))
-				_piece(root, "fractured_orb", radial * 0.06, Vector3.ONE * (0.16 if continues else minf(0.46, reach * 0.4)),
-					Vector3(a, 0, a), radial * reach * 0.78, Vector3(0.8, -0.6, 0.3), Vector3.ONE * 0.6)
+			# Billowing multi-lobe organic fire core + rolling fiery cloud puffs (no faceted polygon orbs!).
+			var core_blob := _piece(root, "fractured_orb", Vector3.ZERO,
+				Vector3.ONE * (0.28 if continues else minf(0.82, reach * 0.62)),
+				Vector3(0.0, 0.4, 0.0), Vector3.UP * (reach * 0.24),
+				Vector3(0.15, 0.85, -0.10), Vector3.ONE * 1.48)
+			core_blob.node.mesh = Stock.fire_blob_mesh()
+			(core_blob.node.material_override as ShaderMaterial).set_shader_parameter(&"displacement", 0.0)
+			(core_blob.node.material_override as ShaderMaterial).set_shader_parameter(&"blob_boil", 0.26)
+			for i in (2 if continues else 4):
+				var a := i * TAU / (2.0 if continues else 4.0) + 0.35
+				var radial := Vector3(cos(a), 0.24 + 0.16 * (i % 2), sin(a))
+				var lobe := _piece(root, "fractured_orb", radial * 0.08,
+					Vector3.ONE * (0.20 if continues else minf(0.54, reach * 0.42)),
+					Vector3(0.0, a, 0.0), radial * reach * 0.56 + Vector3.UP * (0.18 * (i % 2)),
+					Vector3(0.2, -0.5, 0.15), Vector3.ONE * 1.32, i * 0.03)
+				lobe.node.mesh = Stock.fire_blob_mesh()
+				(lobe.node.material_override as ShaderMaterial).set_shader_parameter(&"displacement", 0.0)
+				(lobe.node.material_override as ShaderMaterial).set_shader_parameter(&"blob_boil", 0.26)
+			if not continues:
+				Fx.spawn_fire_puffs(root, Color("ff6c1e"), maxf(0.85, reach * 0.85), 16, 10)
+			else:
+				Fx.spawn_fire_puffs(root, Color("ff7828"), 0.55, 6, 0)
 		"cinder_lance", "fire_ray":
 			var ray := id == "fire_ray"
 			for i in (3 if continues or ray else 6):

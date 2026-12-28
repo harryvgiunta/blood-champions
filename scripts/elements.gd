@@ -90,7 +90,7 @@ static func exposure(target: Node, element: String) -> float:
 static func multiplier(target: Node, element: String, attacker: Node) -> float:
 	var scale := exposure(target, element)
 	if is_instance_valid(attacker):
-		var run = attacker.get("roguelite")
+		var run = attacker.bonus_run() if attacker.has_method("bonus_run") else attacker.get("roguelite")
 		if run != null:
 			scale *= run.engine.element_power(element, int(target.get_meta(MARKS, 0)))
 	return scale

@@ -14,8 +14,9 @@ void vertex() { ground_point = VERTEX; }
 void fragment() {
 	float radius = length(ground_point.xz) / radius_scale;
 	float angle = atan(ground_point.x, -ground_point.z);
-	vec2 ring_uv = vec2(angle / TAU + 0.5, radius);
-	vec3 field = texture(noise_texture, ring_uv * noise_scale + TIME * uv_speed).rgb;
+	float ang_tile = max(1.0, round(noise_scale));
+	vec2 ring_uv = vec2((angle / TAU + 0.5) * ang_tile, radius * noise_scale);
+	vec3 field = texture(noise_texture, ring_uv + TIME * uv_speed).rgb;
 	float ripple = (field.g - 0.5) * distortion;
 	float radial = min(radius - inner_radius + ripple, outer_radius - radius - abs(ripple));
 	float aa = max(fwidth(radial), 0.002);

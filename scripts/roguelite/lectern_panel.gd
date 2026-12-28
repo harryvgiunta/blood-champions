@@ -40,6 +40,7 @@ var _title_label: Label
 var _status_label: Label
 var _tab_buttons: Dictionary = {}
 var _slot_buttons: Dictionary = {}
+var _clear_slot_button: Button
 var _inspector_box: VBoxContainer
 var _node_count_label: Label
 
@@ -482,9 +483,18 @@ func _build() -> void:
 		sbtn.name = "Hotkey_" + slot_key
 		sbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		sbtn.custom_minimum_size.y = 40
+		sbtn.tooltip_text = "Left-click to select [%s] · Right-click to clear" % str(LecternTree.HOTKEY_LABELS[slot_key])
 		sbtn.pressed.connect(_select_slot.bind(slot_key))
+		sbtn.gui_input.connect(_on_slot_gui_input.bind(slot_key))
 		hk_row.add_child(sbtn)
 		_slot_buttons[slot_key] = sbtn
+	_clear_slot_button = Button.new()
+	_clear_slot_button.name = "Hotkey_clear"
+	_clear_slot_button.text = "CLEAR"
+	_clear_slot_button.custom_minimum_size = Vector2(88, 40)
+	_clear_slot_button.tooltip_text = "Clear the selected hotbar slot (press U anytime to organize your Spellbook)."
+	_clear_slot_button.pressed.connect(func() -> void: _on_clear_slot(_selected_slot))
+	hk_row.add_child(_clear_slot_button)
 
 	_status_label = Label.new()
 	_status_label.add_theme_font_size_override("font_size", 14)
@@ -590,12 +600,20 @@ func refresh() -> void:
 	_rebuild_inspector(ranks, granted, bonuses, purse)
 
 	var body = run.body if is_instance_valid(run) else null
+	var selected_bound := ""
 	for slot_key: String in LecternTree.HOTKEYS:
 		var sbtn: Button = _slot_buttons[slot_key]
 		var bound := str(body.skill_for_slot(slot_key)) if (is_instance_valid(body) and body.has_method("skill_for_slot")) else ""
+		if slot_key == _selected_slot:
+			selected_bound = bound
 		var lbl := str(LecternTree.HOTKEY_LABELS[slot_key])
 		sbtn.text = "[%s]\n%s" % [lbl, bound.replace("_", " ").capitalize() if not bound.is_empty() else "— Empty —"]
 		sbtn.modulate = Color(1.0, 0.92, 0.60) if slot_key == _selected_slot else Color(0.84, 0.84, 0.88)
+	if _clear_slot_button != null:
+		_clear_slot_button.text = "CLEAR\n[%s]" % str(LecternTree.HOTKEY_LABELS[_selected_slot])
+		_clear_slot_button.disabled = selected_bound.is_empty()
+	if _status_label != null and _status_label.text.is_empty():
+		_status_label.text = "Click a hotbar box to bind · Right-click a box to clear · Press U anytime for your Spellbook."
 
 	if _canvas != null:
 		_canvas.queue_redraw()
@@ -760,3 +778,19 @@ func _on_bind(skill_id: String) -> void:
 	var res: Dictionary = director.lectern_bind(int(director.local_peer()), _selected_slot, skill_id)
 	_status_label.text = str(res.get("message", ""))
 	refresh()
+
+
+func _on_clear_slot(slot_key: String) -> void:
+	if not is_instance_valid(director):
+		return
+	var res: Dictionary = director.lectern_bind(int(director.local_peer()), slot_key, "")
+	_status_label.text = str(res.get("message", ""))
+	refresh()
+
+
+func _on_slot_gui_input(event: InputEvent, slot_key: String) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
+			_on_clear_slot(slot_key)
+			(_slot_buttons[slot_key] as Control).accept_event()

@@ -68,7 +68,8 @@ func resolve_attack(seconds: float, draw: float = 1.0) -> bool:
 
 
 func resolve_shield_block() -> bool:
-	if actor.roguelite == null or not rig.shield_equipped or combat.stagger_time > 0.0 \
+	var run = actor.bonus_run() if actor.has_method("bonus_run") else actor.roguelite
+	if run == null or not rig.shield_equipped or combat.stagger_time > 0.0 \
 			or not rig.hands_ready_for_action() or rig.is_melee() or rig._roll_progress >= 0.0 \
 			or rig._step_progress >= 0.0 or rig.slide_progress >= 0.0:
 		return false
@@ -83,7 +84,7 @@ func _resolve_proc(seconds: float, draw: float, shield_block: bool) -> bool:
 	var staff_cast: bool = staff and not combat.staff_melee
 	var primary_cast := AbilityRules.staff_cast(rig) if staff_cast else ""
 	var cast_rate := 1.0
-	var run = actor.roguelite
+	var run = actor.bonus_run() if actor.has_method("bonus_run") else actor.roguelite
 	if staff:
 		cast_rate = rig.spell_attack_rate() * (run.spell_cast_scale() if run != null else 1.0)
 	var owned: Dictionary = run.ability_levels if run != null else actor.get_meta(&"boy_abilities", {})
@@ -179,7 +180,7 @@ func _begin(definition: Dictionary, level: int, rate: float, draw: float, mobile
 	charge = draw
 	playback_rate = maxf(rate, 0.01)
 	if AbilityRules.Traits.supports(definition, "ability_recast_chance") \
-			and run != null and run.ability_recast_roll(family):
+			and run != null and not bool(actor.get("is_boy")) and run.ability_recast_roll(family):
 		run.queue_extra_attacks(1)
 	activation_serial += 1
 	active = true

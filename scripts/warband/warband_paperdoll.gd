@@ -8,6 +8,7 @@ signal changed
 const Ink = preload("res://scripts/ui/inventory_style.gd")
 const Shelves = preload("res://scripts/ui/inventory_shelves.gd")
 const Details = preload("res://scripts/ui/inventory_detail.gd")
+const Spellbook = preload("res://scripts/ui/spellbook_board.gd")
 const Art = preload("res://scripts/ui/inventory_art.gd")
 const Field = preload("res://assets/ui/inventory/field.png")
 const Rules = preload("res://scripts/equipment_rules.gd")
@@ -35,6 +36,8 @@ var mod_rows := {}
 var ability_rows := {}
 var upgrade_rows := {}
 var action_buttons := {}
+var skill_bind_buttons := {}
+var spellbook_board: Spellbook
 var corpse_rows: Array[Dictionary] = []
 var corpse_id := 0
 var corpse_request: Callable
@@ -48,6 +51,11 @@ var _shell: Control
 var _column: VBoxContainer
 var _shelves: Shelves
 var _detail: Details
+var _view_tabs: HBoxContainer
+var _tab_inventory: Button
+var _tab_spellbook: Button
+var _view := "inventory"
+var _unlocked_skill_count := 0
 var _identity: Label
 var _status: Label
 var _hint: Label
@@ -84,9 +92,13 @@ func _peer() -> int:
 func is_open() -> bool:
 	return visible and _shell != null
 
+func is_spellbook_open() -> bool:
+	return is_open() and not showing_corpse() and _view == "spellbook"
+
 func open(player_id: int = -1) -> void:
 	_build()
 	clear_corpse(false)
+	_view = "inventory"
 	if is_instance_valid(_controller): player_id = _controller.player_for_peer(_peer())
 	elif player_id < 0 and is_instance_valid(_warband): player_id = _warband.host_player_id
 	selected_player = player_id
@@ -96,6 +108,30 @@ func open(player_id: int = -1) -> void:
 	set_status("")
 	refresh()
 	_shelves.focus_selection()
+
+func open_spellbook(player_id: int = -1) -> void:
+	_build()
+	clear_corpse(false)
+	_view = "spellbook"
+	if is_instance_valid(_controller): player_id = _controller.player_for_peer(_peer())
+	elif player_id < 0 and is_instance_valid(_warband): player_id = _warband.host_player_id
+	selected_player = player_id
+	_snapshot.clear()
+	show()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	set_status("")
+	refresh()
+
+func set_view(view: String) -> void:
+	var next := "spellbook" if (view == "spellbook" and not showing_corpse()) else "inventory"
+	if _view == next:
+		_sync_view_tabs(_unlocked_skill_count)
+		return
+	_view = next
+	_snapshot.clear()
+	refresh()
+	if _view == "inventory" and _shelves != null:
+		_shelves.focus_selection()
 
 func follow_controlled(player_id: int) -> void:
 	if selected_player == player_id: return
@@ -135,7 +171,10 @@ func refresh() -> void:
 	var name_of_owner := str(_warband.roster.name_of(selected_player))
 	var in_town: bool = _warband.is_in_town(selected_player)
 	var extra_skills: Dictionary = body.extra_skills.duplicate() if (is_instance_valid(body) and body.get("extra_skills") is Dictionary) else {}
-	var key := [selected_player, name_of_owner, in_town, gear, pack, armor, spares, weapon_piece, off_weapon_piece, extra_skills, _warband.worn_copies]
+	var unlocked_skills: Array[String] = []
+	if is_instance_valid(run) and run.has_method("unlocked_active_skills"):
+		unlocked_skills = run.unlocked_active_skills()
+	var key := [_view, selected_player, name_of_owner, in_town, gear, pack, armor, spares, weapon_piece, off_weapon_piece, extra_skills, unlocked_skills, _warband.worn_copies]
 	var skill_id: String = body.skill_id if is_instance_valid(body) else _warband.skill_for(selected_player)
 	var skill_f_id: String = body.skill_f_id if is_instance_valid(body) else _warband.skill_for(selected_player, true)
 	var skill_level := Skills.level(body)
@@ -147,6 +186,8 @@ func refresh() -> void:
 	key.append_array([skill_id, skill_f_id, skill_level, interval, interval_f, price])
 	if is_instance_valid(body) and is_instance_valid(body.rig):
 		key.append(Ability.primary_starter(body.rig))
+		key.append(bool(body.rig.staff_active))
+		key.append(str(body.rig.held_main_id))
 	if is_instance_valid(run):
 		key.append(run.ability_levels)
 		key.append(run.ability_tiers)
@@ -155,24 +196,47 @@ func refresh() -> void:
 		key.append(run.engine.stacks)
 	if key == _snapshot: return
 	_snapshot = key.duplicate(true)
-	title_label.text = "Inventory"
+	_unlocked_skill_count = unlocked_skills.size()
+	_sync_view_tabs(_unlocked_skill_count)
+	_row.visible = _view == "inventory"
+	spellbook_board.visible = _view == "spellbook"
 	_identity.text = "%s  ·  %s" % [name_of_owner, "Town" if in_town else "Field"]
+	if _view == "spellbook":
+		title_label.text = "Spellbook"
+		spellbook_board.populate(body, run)
+		_hint.text = "Press U to toggle Spellbook anytime. Drag spells onto hotbar boxes, click a slot pill, or right-click a box to clear."
+		return
+	title_label.text = "Inventory"
 	var groups := {"damage":[], "ability":[], "upgrade":[], "worn":[], "pack":[]}
+	var bound_seen := {}
 	var rmb_sk := str(extra_skills.get("rmb", ""))
+	if rmb_sk.is_empty() and is_instance_valid(run) and is_instance_valid(body) and body.has_method("skill_for_slot"):
+		rmb_sk = str(body.skill_for_slot("rmb"))
 	if not rmb_sk.is_empty():
 		var rmb_lv := int(run.effective_skill_level(rmb_sk)) if is_instance_valid(run) else skill_level
-		groups.ability.append(_skill_entry("RMB", rmb_sk, maxi(1, rmb_lv), Skills.cooldown(rmb_sk), price))
+		groups.ability.append(_skill_entry("RMB", "rmb", rmb_sk, maxi(1, rmb_lv), Skills.cooldown(rmb_sk, maxi(1, rmb_lv)), price))
+		bound_seen[rmb_sk] = true
 	if not skill_id.is_empty():
 		var f_lv := int(run.effective_skill_level(skill_id)) if is_instance_valid(run) else skill_level
-		groups.ability.append(_skill_entry("F", skill_id, maxi(1, f_lv), interval, price))
+		groups.ability.append(_skill_entry("F", "f", skill_id, maxi(1, f_lv), interval, price))
+		bound_seen[skill_id] = true
 	if not skill_f_id.is_empty():
 		var g_lv := int(run.effective_skill_level(skill_f_id)) if is_instance_valid(run) else skill_level
-		groups.ability.append(_skill_entry("G", skill_f_id, maxi(1, g_lv), interval_f, price))
+		groups.ability.append(_skill_entry("G", "g", skill_f_id, maxi(1, g_lv), interval_f, price))
+		bound_seen[skill_f_id] = true
 	for extra_slot: String in ["1", "2", "3", "4"]:
 		var esk := str(extra_skills.get(extra_slot, ""))
 		if not esk.is_empty():
 			var elv := int(run.effective_skill_level(esk)) if is_instance_valid(run) else skill_level
-			groups.ability.append(_skill_entry(extra_slot, esk, maxi(1, elv), Skills.cooldown(esk), price))
+			groups.ability.append(_skill_entry(extra_slot, extra_slot, esk, maxi(1, elv), Skills.cooldown(esk, maxi(1, elv)), price))
+			bound_seen[esk] = true
+	if is_instance_valid(run):
+		for sk: String in unlocked_skills:
+			if bound_seen.has(sk):
+				continue
+			var slv := maxi(1, int(run.effective_skill_level(sk)))
+			var src_lbl: String = run.skill_source_label(sk) if run.has_method("skill_source_label") else "Spellbook"
+			groups.ability.append(_spellbook_entry(sk, slv, Skills.cooldown(sk, slv), price, src_lbl))
 	for data: Dictionary in Passive.carried(body):
 		var source := str(data.source)
 		data.key = data.id
@@ -223,12 +287,19 @@ func refresh() -> void:
 	_shelves.display(groups, false, prefer)
 	_index_tiles()
 
-func _skill_entry(binding: String, id: String, level: int, interval: float, price: String) -> Dictionary:
-	return {"source":"skill", "token":"skill:" + binding, "id":id,
+func _skill_entry(binding: String, slot_key: String, id: String, level: int, interval: float, price: String) -> Dictionary:
+	return {"source":"skill", "token":"skill:" + binding, "id":id, "bound_slot":slot_key,
 		"name":Skills.title(id), "icon":SkillIcons.icon(id), "badge":binding, "rarity":"legendary",
 		"kind":"[%s] Equipped skill" % binding, "level":level, "detail":Skills.description(id),
 		"stats":"Cooldown: %ss%s\n%s" % [String.num(interval, 2), price, Skills.growth(id)],
-		"restriction":"Unlock and bind skills with gold at any floor's Arcane Lectern."}
+		"restriction":"Reorganize hotbar boxes anytime in your Spellbook (U) or below."}
+
+func _spellbook_entry(id: String, level: int, interval: float, price: String, source_tag: String) -> Dictionary:
+	return {"source":"skill", "token":"spellbook:" + id, "id":id, "bound_slot":"",
+		"name":Skills.title(id), "icon":SkillIcons.icon(id), "badge":"BOOK", "rarity":"ability",
+		"kind":"Spellbook · %s" % source_tag, "level":level, "detail":Skills.description(id),
+		"stats":"Cooldown: %ss%s\n%s" % [String.num(interval, 2), price, Skills.growth(id)],
+		"restriction":"Not on your hotbar yet. Assign a slot below or open Spellbook (U)."}
 
 func _offer_equip(data: Dictionary, gear: Dictionary, armor: Dictionary, weapon_piece: Dictionary = {}, run = null) -> void:
 	data.can_drop = true
@@ -333,15 +404,67 @@ func _inspect(data: Dictionary) -> void:
 	action_buttons.equip.visible = data.get("can_equip", false)
 	action_buttons.unequip.visible = data.get("can_unequip", false)
 	action_buttons.drop.visible = data.get("can_drop", false)
+	var can_rebind_skill: bool = data.get("source") == "skill" and is_instance_valid(_director) and _director.is_running()
+	var bound_slot := str(data.get("bound_slot", ""))
+	for slot_key: String in LecternTree.HOTKEYS:
+		var sbtn: Button = skill_bind_buttons[slot_key]
+		sbtn.visible = can_rebind_skill
+		sbtn.button_pressed = can_rebind_skill and bound_slot == slot_key
+	(skill_bind_buttons["clear"] as Button).visible = can_rebind_skill and not bound_slot.is_empty()
+	(skill_bind_buttons["spellbook"] as Button).visible = can_rebind_skill
 	_hint.text = DROP_HINT
 	if data.get("source") == "skill":
-		_hint.text = "Press %s to use %s." % [data.badge, data.name]
+		if bound_slot.is_empty():
+			_hint.text = "%s is stored in your Spellbook. Click a hotbar slot below or open Spellbook (U)." % data.name
+		else:
+			_hint.text = "Press %s to use %s." % [data.badge, data.name]
 	if action_buttons.drop.visible and is_instance_valid(_director):
 		_hint.text = "Right-click to drop. Hold X near the drop to sell for %d gold (%s)." % [
 			_director.sale_price(data.sale_tier), str(data.sale_tier).capitalize()]
 	action_buttons.take.visible = data.get("source") == "corpse"
 	action_buttons.take_all.visible = action_buttons.take.visible
-	_detail.actions.visible = action_buttons.equip.visible or action_buttons.equip_off.visible or action_buttons.unequip.visible or action_buttons.drop.visible or action_buttons.take.visible
+	_detail.actions.visible = action_buttons.equip.visible or action_buttons.equip_off.visible or action_buttons.unequip.visible or action_buttons.drop.visible or action_buttons.take.visible or can_rebind_skill
+
+func _bind_skill(slot_key: String, skill_id: String) -> void:
+	if is_instance_valid(_director) and _director.is_running():
+		var res: Dictionary = _director.lectern_bind(_peer(), slot_key, skill_id)
+		set_status(str(res.get("message", "")))
+		if bool(res.get("ok", false)):
+			if _view == "inventory":
+				_prefer = ("skill:" + str(LecternTree.HOTKEY_LABELS[slot_key])) if not skill_id.is_empty() else ""
+			_snapshot.clear()
+			changed.emit()
+			refresh()
+		return
+	var body = _controller.body_for_peer(_peer()) if is_instance_valid(_controller) else null
+	if is_instance_valid(body) and body.has_method("swap_or_bind_skill_slot"):
+		body.swap_or_bind_skill_slot(slot_key, skill_id)
+		_snapshot.clear()
+		changed.emit()
+		refresh()
+
+func _bind_selected_skill(slot_key: String) -> void:
+	if _selected.get("source") != "skill": return
+	var sk := str(_selected.get("id", ""))
+	if sk.is_empty(): return
+	if str(_selected.get("bound_slot", "")) == slot_key:
+		_bind_skill(slot_key, "")
+	else:
+		_bind_skill(slot_key, sk)
+
+func _clear_selected_skill() -> void:
+	if _selected.get("source") != "skill": return
+	var bound_slot := str(_selected.get("bound_slot", ""))
+	if not bound_slot.is_empty():
+		_bind_skill(bound_slot, "")
+
+func _sync_view_tabs(unlocked_count: int) -> void:
+	if _view_tabs == null: return
+	_view_tabs.visible = not showing_corpse()
+	if not _view_tabs.visible: return
+	_tab_inventory.set_pressed_no_signal(_view == "inventory")
+	_tab_spellbook.set_pressed_no_signal(_view == "spellbook")
+	_tab_spellbook.text = "SPELLBOOK (%d)" % unlocked_count if unlocked_count > 0 else "SPELLBOOK"
 
 func _drop_tile(data: Dictionary) -> void:
 	if not data.get("can_drop", false): return
@@ -372,6 +495,7 @@ func _perform(verb: String) -> void:
 
 func show_corpse(id: int, ids: Array[String]) -> void:
 	_build()
+	_view = "inventory"
 	corpse_id = id
 	_corpse_ids = ids.duplicate()
 	_snapshot.clear()
@@ -394,6 +518,9 @@ func showing_corpse() -> bool:
 
 func refresh_corpse() -> void:
 	if not showing_corpse(): return
+	if _view_tabs != null: _view_tabs.hide()
+	if _row != null: _row.show()
+	if spellbook_board != null: spellbook_board.hide()
 	if is_instance_valid(corpse_loot): _corpse_ids = corpse_loot.corpse_items(corpse_id)
 	var label := str(corpse_loot.corpse_label(corpse_id)) if is_instance_valid(corpse_loot) else ""
 	title_label.text = "Corpse loot"
@@ -473,6 +600,29 @@ func _build() -> void:
 	_identity.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_identity.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	header.add_child(_identity)
+	_view_tabs = HBoxContainer.new()
+	_view_tabs.name = "ViewTabs"
+	_view_tabs.add_theme_constant_override("separation", 6)
+	_view_tabs.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	header.add_child(_view_tabs)
+	_tab_inventory = Button.new()
+	_tab_inventory.name = "TabInventory"
+	_tab_inventory.text = "INVENTORY"
+	_tab_inventory.toggle_mode = true
+	_tab_inventory.button_pressed = true
+	_tab_inventory.custom_minimum_size = Vector2(118, 34)
+	_tab_inventory.add_theme_font_size_override("font_size", 15)
+	_tab_inventory.pressed.connect(set_view.bind("inventory"))
+	_view_tabs.add_child(_tab_inventory)
+	_tab_spellbook = Button.new()
+	_tab_spellbook.name = "TabSpellbook"
+	_tab_spellbook.text = "SPELLBOOK"
+	_tab_spellbook.toggle_mode = true
+	_tab_spellbook.custom_minimum_size = Vector2(154, 34)
+	_tab_spellbook.add_theme_font_size_override("font_size", 15)
+	_tab_spellbook.tooltip_text = "Organize your hotbar and equip skills from your Spellbook (shortcut: U)."
+	_tab_spellbook.pressed.connect(set_view.bind("spellbook"))
+	_view_tabs.add_child(_tab_spellbook)
 	_status = Label.new()
 	_status.add_theme_color_override("font_color", Ink.SELECT)
 	_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -504,6 +654,38 @@ func _build() -> void:
 		_detail.actions.add_child(button)
 		button.pressed.connect(_perform.bind(verb))
 		action_buttons[verb] = button
+	for slot_key: String in LecternTree.HOTKEYS:
+		var sbtn := Button.new()
+		sbtn.name = "BindSlot_" + slot_key
+		sbtn.text = str(LecternTree.HOTKEY_LABELS[slot_key])
+		sbtn.toggle_mode = true
+		sbtn.custom_minimum_size = Vector2(46 if slot_key == "rmb" else 34, 30)
+		sbtn.add_theme_font_size_override("font_size", 13)
+		sbtn.tooltip_text = "Bind or unbind this skill on [%s]" % str(LecternTree.HOTKEY_LABELS[slot_key])
+		sbtn.hide()
+		_detail.actions.add_child(sbtn)
+		sbtn.pressed.connect(_bind_selected_skill.bind(slot_key))
+		skill_bind_buttons[slot_key] = sbtn
+	var clear_btn := Button.new()
+	clear_btn.name = "BindSlotClear"
+	clear_btn.text = "Clear"
+	clear_btn.add_theme_font_size_override("font_size", 13)
+	clear_btn.hide()
+	_detail.actions.add_child(clear_btn)
+	clear_btn.pressed.connect(_clear_selected_skill)
+	skill_bind_buttons["clear"] = clear_btn
+	var book_btn := Button.new()
+	book_btn.name = "OpenSpellbook"
+	book_btn.text = "Spellbook (U)"
+	book_btn.add_theme_font_size_override("font_size", 13)
+	book_btn.hide()
+	_detail.actions.add_child(book_btn)
+	book_btn.pressed.connect(set_view.bind("spellbook"))
+	skill_bind_buttons["spellbook"] = book_btn
+	spellbook_board = Spellbook.new()
+	spellbook_board.hide()
+	spellbook_board.bind_requested.connect(_bind_skill)
+	_column.add_child(spellbook_board)
 	_hint = Label.new()
 	_hint.text = DROP_HINT
 	_hint.add_theme_font_size_override("font_size", 13)
@@ -526,6 +708,14 @@ func _fit_contents() -> void:
 	var compact := screen.y < 620.0
 	var detail_px := clampi(roundi(width * (0.55 if compact else 0.40)), 244, 510)
 	_detail.set_compact(compact)
+	if spellbook_board != null:
+		spellbook_board.set_compact(compact)
+	if _tab_inventory != null:
+		_tab_inventory.add_theme_font_size_override("font_size", 13 if compact else 15)
+		_tab_inventory.custom_minimum_size = Vector2(96 if compact else 118, 28 if compact else 34)
+	if _tab_spellbook != null:
+		_tab_spellbook.add_theme_font_size_override("font_size", 13 if compact else 15)
+		_tab_spellbook.custom_minimum_size = Vector2(126 if compact else 154, 28 if compact else 34)
 	title_label.add_theme_font_size_override("font_size", 29 if compact else 39)
 	_column.add_theme_constant_override("separation", 7 if compact else 12)
 	var room := maxi(1, floori(width - detail_px - gap - 12))

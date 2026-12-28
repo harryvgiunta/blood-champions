@@ -168,6 +168,8 @@ var _risk_label: Label
 var _hotkey_bar: HBoxContainer
 var _hotkey_widgets: Dictionary = {}
 var _hotkey_icons: Dictionary = {}
+var _spellbook_badge: PanelContainer
+var _spellbook_count_lbl: Label
 var _forge_button: Button
 var _trial_label: Label
 var _downed_label: Label
@@ -293,12 +295,13 @@ func _build() -> void:
 	_risk_label = _ledger_label(ledger, 14, Color(1.0, 0.74, 0.42))
 	_risk_label.hide()
 
-	# Full 7-slot Active Hotkey Bar (RMB, F, G, 1, 2, 3, 4) with live cooldown sweeps.
+	# Full 7-slot Active Hotkey Bar (RMB, F, G, 1, 2, 3, 4) with live cooldown sweeps
+	# plus a compact [U] Spellbook indicator lighting up whenever >7 skills are owned.
 	_hotkey_bar = HBoxContainer.new()
 	_hotkey_bar.name = "ActiveHotkeyBar"
 	_hotkey_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	_hotkey_bar.offset_left = -280
-	_hotkey_bar.offset_right = 280
+	_hotkey_bar.offset_left = -316
+	_hotkey_bar.offset_right = 316
 	_hotkey_bar.offset_top = -88
 	_hotkey_bar.offset_bottom = -14
 	_hotkey_bar.add_theme_constant_override("separation", 8)
@@ -402,6 +405,60 @@ func _build() -> void:
 		holder.add_child(rank_lbl)
 		_hotkey_bar.add_child(slot_panel)
 		_hotkey_widgets[slot_key] = {"panel": slot_panel, "icon": icon, "cd_mask": cd_mask, "cd_lbl": cd_lbl, "cap": cap, "rank": rank_lbl}
+
+	_spellbook_badge = PanelContainer.new()
+	_spellbook_badge.name = "SpellbookBadge"
+	_spellbook_badge.custom_minimum_size = Vector2(62, 68)
+	_spellbook_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var book_box := StyleBoxFlat.new()
+	book_box.bg_color = Color(0.08, 0.09, 0.12, 0.90)
+	book_box.border_color = Color(0.42, 0.38, 0.30, 0.88)
+	book_box.set_border_width_all(2)
+	book_box.set_corner_radius_all(5)
+	book_box.content_margin_left = 4
+	book_box.content_margin_right = 4
+	book_box.content_margin_top = 4
+	book_box.content_margin_bottom = 4
+	_spellbook_badge.add_theme_stylebox_override("panel", book_box)
+	var bhold := Control.new()
+	bhold.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_spellbook_badge.add_child(bhold)
+	var u_cap := Label.new()
+	u_cap.text = "U"
+	u_cap.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	u_cap.offset_left = -2
+	u_cap.offset_top = -2
+	u_cap.custom_minimum_size = Vector2(20, 18)
+	u_cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	u_cap.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	u_cap.add_theme_font_override("font", Ledger.FONT_DISPLAY)
+	u_cap.add_theme_font_size_override("font_size", 13)
+	u_cap.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84))
+	var ucap_box := StyleBoxFlat.new()
+	ucap_box.bg_color = Color(0.05, 0.06, 0.09, 0.96)
+	ucap_box.border_color = Color(0.92, 0.78, 0.44, 0.96)
+	ucap_box.set_border_width_all(1)
+	ucap_box.set_corner_radius_all(3)
+	ucap_box.content_margin_left = 4
+	ucap_box.content_margin_right = 4
+	u_cap.add_theme_stylebox_override("normal", ucap_box)
+	u_cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bhold.add_child(u_cap)
+	_spellbook_count_lbl = Label.new()
+	_spellbook_count_lbl.name = "SpellbookCount"
+	_spellbook_count_lbl.text = "BOOK"
+	_spellbook_count_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_spellbook_count_lbl.offset_top = 14
+	_spellbook_count_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_spellbook_count_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_spellbook_count_lbl.add_theme_font_override("font", Ledger.FONT_DISPLAY)
+	_spellbook_count_lbl.add_theme_font_size_override("font_size", 14)
+	_spellbook_count_lbl.add_theme_color_override("font_color", INK)
+	_spellbook_count_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
+	_spellbook_count_lbl.add_theme_constant_override("outline_size", 2)
+	_spellbook_count_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bhold.add_child(_spellbook_count_lbl)
+	_hotkey_bar.add_child(_spellbook_badge)
 
 	_downed_label = Label.new()
 	_downed_label.name = "Downed"
@@ -1524,9 +1581,12 @@ func _refresh_weapon_and_hotkeys(local) -> void:
 	if hide_bar:
 		return
 	var body = local.body
+	var bound_unique := {}
 	for slot_key: String in LecternTree.HOTKEYS:
 		var w: Dictionary = _hotkey_widgets[slot_key]
 		var sk := str(body.skill_for_slot(slot_key)) if (is_instance_valid(body) and body.has_method("skill_for_slot")) else ""
+		if not sk.is_empty():
+			bound_unique[sk] = true
 		var icon: TextureRect = w.icon
 		var cd_mask: ColorRect = w.cd_mask
 		var cd_lbl: Label = w.cd_lbl
@@ -1557,6 +1617,18 @@ func _refresh_weapon_and_hotkeys(local) -> void:
 			var rk := int(local.effective_skill_level(sk))
 			rank_lbl.text = "L%d" % rk if rk > 0 else ""
 			rank_lbl.visible = not rank_lbl.text.is_empty()
+	if _spellbook_badge != null and _spellbook_count_lbl != null:
+		var unlocked_n: int = int(local.unlocked_active_skills().size()) if local.has_method("unlocked_active_skills") else 0
+		var overflow := maxi(0, unlocked_n - bound_unique.size())
+		_spellbook_badge.visible = unlocked_n > 0
+		if overflow > 0:
+			_spellbook_count_lbl.text = "+%d\nBOOK" % overflow
+			_spellbook_count_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.44))
+			_spellbook_badge.modulate = Color(1.12, 1.04, 0.86, 1.0)
+		else:
+			_spellbook_count_lbl.text = "BOOK"
+			_spellbook_count_lbl.add_theme_color_override("font_color", MUTED)
+			_spellbook_badge.modulate = Color(0.84, 0.84, 0.88, 0.84)
 
 
 ## Make off-screen rows reachable by D-pad as well as Tab. The scroll view

@@ -233,7 +233,8 @@ func _spin(c) -> bool:
 		_beat += 1
 		_struck.clear()
 		var facing := _heading.rotated(Vector3.UP, _beat * 0.55)
-		c.fx("slash", c.actor.global_position + WAIST, facing, reach, 0.24)
+		if not c.triggered:
+			c.fx("slash", c.actor.global_position + WAIST, facing, reach, 0.24)
 		_sweep(c, reach, c.weapon_damage * 0.32, false)
 		_next_contact = c.elapsed + 0.05
 	# Pick up new contacts as the player runs through the pack, not just

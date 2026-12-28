@@ -50,12 +50,12 @@ static func _build_gas() -> ArrayMesh:
 	cards.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var first := 0
 	for medium in 2:
-		var count := 10 if medium == 0 else 17
+		var count := 12 if medium == 0 else 21
 		for i in count:
 			var season := fposmod(0.29 + i * 0.618034 + medium * 0.19, 1.0)
 			var bearing := i * 2.39996 + sin(i * 1.7) * 0.25
-			var reach := 0.73 * sqrt(float(i) / count)
-			var at := Vector3(reach * cos(bearing), 0.06 + season * 0.09, reach * sin(bearing))
+			var reach := 0.78 * sqrt(float(i) / count)
+			var at := Vector3(reach * cos(bearing), 0.08 + season * 0.18, reach * sin(bearing))
 			for corner: Vector2 in [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN]:
 				cards.set_uv(corner)
 				cards.set_uv2(Vector2(medium, season))

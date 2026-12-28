@@ -152,14 +152,23 @@ func check_menu() -> void:
 	_press_escape()
 	await process_frame
 	await process_frame
-	check(game.menu.is_open(), "Escape opens the menu")
-	check(not paused, "an open menu does not pause the world")
+	check(game.menu.is_open(), "Escape opens the pause menu")
+	check(paused, "opening the pause menu in solo pauses the world")
 
 	_press_escape()
 	await process_frame
 	await process_frame
-	check(not game.menu.is_open(), "a second Escape closes the menu")
-	check(not paused, "closing the menu leaves the world running")
+	check(not game.menu.is_open(), "a second Escape closes the pause menu")
+	check(not paused, "closing the pause menu resumes the world")
+
+	_press_key(KEY_P)
+	await process_frame
+	await process_frame
+	check(game.menu.is_open() and paused, "P pauses the world and opens the pause menu")
+	_press_key(KEY_P)
+	await process_frame
+	await process_frame
+	check(not game.menu.is_open() and not paused, "a second P resumes the world")
 
 
 func check_player_ownership(host_id: int) -> void:

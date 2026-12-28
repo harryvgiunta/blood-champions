@@ -256,6 +256,12 @@ func _can_act(actor) -> bool:
 ## fan from a single cue), aimed down the live crosshair with the authored
 ## spread. The arrow's own `pierce` budget carries the piercing shot through
 ## three bodies.
+static func _bonus_run(actor):
+	if not is_instance_valid(actor):
+		return null
+	return actor.bonus_run() if actor.has_method("bonus_run") else actor.get("roguelite")
+
+
 func _fire_arrows(actor, runner, definition: Dictionary, cue: String, index: int, damage: float) -> void:
 	var effect: Dictionary = definition.get("effect", {})
 	var kind := str(effect.get("kind", ""))
@@ -272,7 +278,8 @@ func _fire_arrows(actor, runner, definition: Dictionary, cue: String, index: int
 	var profile: Dictionary = Archer.BOW_DATA[
 		clampi(int(rig.bow_index), 0, Archer.BOW_DATA.size() - 1)]
 	var family := AbilityRules.type_of(definition)
-	var run = actor.get("roguelite")
+	var run = _bonus_run(actor)
+	var is_copy := bool(actor.get("is_boy"))
 	var base_damage: float = damage * runner.charge
 	var speed := float(profile.speed) * lerpf(0.45, 1.0, runner.charge) * float(effect.get("arrow_speed_scale", 1.0))
 	var pierce := int(effect.get("pierce", 0))
@@ -304,7 +311,7 @@ func _fire_arrows(actor, runner, definition: Dictionary, cue: String, index: int
 		# no skill can spend the count past zero.
 		if not _take_arrow():
 			break
-		if shot == 0 and run != null:
+		if shot == 0 and run != null and not is_copy:
 			run.roll_extra_arrow(family)
 		# A barrage spreads by beat, a volley by arrow in the same beat.
 		var pattern_index := index if kind == "barrage" else shot
@@ -340,7 +347,7 @@ func _fire_arrows(actor, runner, definition: Dictionary, cue: String, index: int
 		if run != null and run.director != null:
 			arrow.bounce_provider = Callable(run.director, "bounce_target")
 			arrow.homing_provider = Callable(run.director, "nearest_enemy")
-		if run != null and not arrow.impacted.is_connected(run.note_shot_impact):
+		if run != null and not is_copy and not arrow.impacted.is_connected(run.note_shot_impact):
 			arrow.impacted.connect(run.note_shot_impact)
 		if is_instance_valid(_world) and _world.has_method("_arm_projectile"):
 			_world.call("_arm_projectile", arrow, actor)
@@ -375,7 +382,7 @@ func _launch_spell(actor, runner, definition: Dictionary, damage: float) -> void
 	StaffInk.release(_fx_parent(), rig, str(definition.id), ray.at, ray.direction)
 	_send_release_ray(actor, str(definition.id), ray.at, ray.direction, false)
 	var family := AbilityRules.type_of(definition)
-	var run = actor.get("roguelite")
+	var run = _bonus_run(actor)
 	var spell_damage := damage
 	var speed := float(effect.get("speed", 22.0))
 	var pierce := int(effect.get("pierce", 0))
@@ -442,7 +449,7 @@ func _open_beam(actor, runner, definition: Dictionary, damage: float) -> void:
 			or not is_instance_valid(body_combat):
 		return
 	var family := AbilityRules.type_of(definition)
-	var run = actor.get("roguelite")
+	var run = _bonus_run(actor)
 	var dps := damage
 	var radius := float(effect.get("radius", 0.55))
 	var plan: Dictionary = {}
@@ -488,7 +495,8 @@ func _on_beam_exit(ray, header: Dictionary) -> void:
 ## through `SkillRunner`: reuses the exact same `SpellProjectile`, `FireRay`,
 ## `ability_blast`, `run.spell_plan`, `StaffInk`, and ENet guest mirror wire as
 ## performed staff cues so blast AoE, piercing, beams, and guest visuals all stay unified.
-func launch_skill_spell(actor, id: String, rank: int, aim_point: Vector3, strike = null) -> Node3D:
+func launch_skill_spell(actor, id: String, rank: int, aim_point: Vector3, strike = null,
+		origin_override: Vector3 = Vector3.INF) -> Node3D:
 	if not _can_act(actor):
 		return null
 	var definition := AbilityRules.by_id(id)
@@ -501,16 +509,29 @@ func launch_skill_spell(actor, id: String, rank: int, aim_point: Vector3, strike
 	var effect: Dictionary = definition.get("effect", {})
 	var kind := str(effect.get("kind", ""))
 	var bonus := maxi(0, rank - 1)
-	var per_level_dmg := 0.18 if id == "bone_spear" else 0.14
+	var per_level_dmg := 0.18 if id == "bone_spear" else (0.10 if id == "fire_ray" else 0.14)
 	var base_damage: float = AbilityRules.damage_for(definition, rig) * (1.0 + per_level_dmg * float(bonus))
 	var element := str(definition.get("element", Elements.FIRE))
-	var run = actor.get("roguelite")
+	var run = _bonus_run(actor)
 	if kind == "projectile":
 		var excluded: Array[RID] = [actor.get_rid()]
-		var ray := SpellProjectile.cast_ray(actor, aim_point, excluded, TARGET_MASK, body_combat.launch_direction)
+		var launch_at: Vector3
+		var launch_dir: Vector3
+		var wake_from: Vector3
+		if origin_override.is_finite():
+			launch_at = origin_override
+			launch_dir = launch_at.direction_to(aim_point)
+			if launch_dir.is_zero_approx():
+				launch_dir = -rig.global_basis.z
+			wake_from = launch_at
+		else:
+			var ray := SpellProjectile.cast_ray(actor, aim_point, excluded, TARGET_MASK, body_combat.launch_direction)
+			launch_at = ray.at
+			launch_dir = ray.direction
+			wake_from = rig.global_position
 		ActionInk.cancel_load(rig, id)
-		StaffInk.release(_fx_parent(), rig, id, ray.at, ray.direction)
-		_send_release_ray(actor, id, ray.at, ray.direction, false)
+		StaffInk.release(_fx_parent(), rig, id, launch_at, launch_dir)
+		_send_release_ray(actor, id, launch_at, launch_dir, false)
 		var spell_damage := base_damage
 		var speed := float(effect.get("speed", 22.0))
 		var base_pierce := int(effect.get("pierce", 0))
@@ -547,8 +568,8 @@ func launch_skill_spell(actor, id: String, rank: int, aim_point: Vector3, strike
 		if is_instance_valid(_world) and _world.has_method("_arm_projectile"):
 			_world.call("_arm_projectile", spell, actor)
 		add_child(spell)
-		spell.launch(ray.at, ray.direction, speed, spell_damage,
-			excluded, spell.hit_mask, true, rig.global_position, radius, pierce)
+		spell.launch(launch_at, launch_dir, speed, spell_damage,
+			excluded, spell.hit_mask, true, wake_from, radius, pierce)
 		spell.source_rig = rig
 		spell.set_meta("stagger", float(effect.get("stagger", 0.0)))
 		if radius > 0.0:
@@ -557,16 +578,19 @@ func launch_skill_spell(actor, id: String, rank: int, aim_point: Vector3, strike
 		_wire_flight(spell, actor, false)
 		return spell
 	if kind == "beam":
-		var dps := base_damage * 1.4
-		var radius := float(effect.get("radius", 0.55)) + 0.04 * float(bonus)
+		# Focused, pierce-capped Fire Ray: tighter beam width, lower DPS, capped pierce.
+		var dps := base_damage * 0.90
+		var radius := 0.34 + 0.02 * float(bonus)
+		var max_targets := 3 + floori(float(bonus) / 3.0)
 		var plan: Dictionary = {}
 		if run != null:
 			plan = run.spell_plan(dps, "staff", element)
 			dps = float(plan.get("damage", dps))
-			radius += float(plan.get("radius", 0.0))
-		var life := 1.15 + 0.12 * float(bonus)
+			radius += float(plan.get("radius", 0.0)) * 0.5
+			max_targets += int(plan.get("pierce", 0))
+		var life := 1.05 + 0.08 * float(bonus)
 		var tick := float(effect.get("tick_seconds", 0.2))
-		var reach := float(effect.get("range", 16.0)) + 0.75 * float(bonus)
+		var reach := 13.5 + 0.50 * float(bonus)
 		var stagger := float(effect.get("stagger", 0.0))
 		var ray := FireRay.new()
 		ray.name = "FireRay"
@@ -574,7 +598,7 @@ func launch_skill_spell(actor, id: String, rank: int, aim_point: Vector3, strike
 		ray.ability_id = id
 		ray.strike = strike
 		ray.set_hold_source(func() -> bool: return _can_act(actor) and is_instance_valid(body_combat) and body_combat.stagger_time <= 0.0)
-		ray.launch(actor, body_combat, rig, dps, life, tick, reach, maxf(radius, 0.05), stagger)
+		ray.launch(actor, body_combat, rig, dps, life, tick, reach, maxf(radius, 0.05), stagger, max_targets)
 		ActionInk.cancel_load(rig, id)
 		ray.open_ink(ray.beam_origin, ray.beam_direction)
 		_track_beam(ray)
@@ -1078,7 +1102,7 @@ func _backstab(actor, runner, cue: String, index: int, damage: float) -> void:
 	if target == null:
 		target = _backstab_target(actor)
 	if target != null and target.get("alive") != false:
-		var run = actor.get("roguelite")
+		var run = _bonus_run(actor)
 		if run != null:
 			damage *= run.ability_damage_multiplier("dagger") \
 				* run.engine.melee_damage_multiplier()
@@ -1169,7 +1193,7 @@ func _melee(actor, runner, definition: Dictionary, cue: String, index: int,
 	var victims: Dictionary = {}
 	if bool(effect.get("path_damage", false)):
 		victims = runner.active_victims
-	var run = actor.get("roguelite")
+	var run = _bonus_run(actor)
 	var family := AbilityRules.type_of(definition)
 	var strike_damage := damage
 	var extra := 0
@@ -1216,7 +1240,7 @@ func _melee_wave(actor, runner, definition: Dictionary, cue: String, index: int,
 	var radius := float(effect.get("radius", 2.4))
 	var arc := float(effect.get("arc_degrees", 130.0))
 	var per_wave := int(effect.get("victims_per_wave", 3))
-	var run = actor.get("roguelite")
+	var run = _bonus_run(actor)
 	var family := AbilityRules.type_of(definition)
 	var strike_damage := damage * share
 	var extra := 0
@@ -1231,9 +1255,9 @@ func _melee_wave(actor, runner, definition: Dictionary, cue: String, index: int,
 ## Bind at release: a projectile may land during another spell or after a
 ## weapon swap. RunPlayer also binds the floor to reject old receipts.
 func projectile_hook(actor, element := Elements.PHYSICAL, poison := 0.0, seconds := Elements.LIFE) -> Callable:
-	var run = actor.get("roguelite")
+	var run = _bonus_run(actor)
 	if run != null and is_instance_valid(run.director):
-		return run.hit_hook({}, element, poison, seconds)
+		return run.hit_hook({}, element, poison, seconds, 0.0, "ranged", actor)
 	var source := int(actor.slot)
 	var bow_physical := element == Elements.PHYSICAL and is_instance_valid(actor) \
 		and is_instance_valid(actor.get("rig")) and str(actor.rig.get("weapon")) == "bow"

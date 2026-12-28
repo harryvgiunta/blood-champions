@@ -429,7 +429,7 @@ func skill_interval(secondary := false) -> float:
 	var id := _skill(secondary)
 	if id.is_empty():
 		return MIN_THROW_COOLDOWN
-	var run = actor.get("roguelite") if is_instance_valid(actor) else null
+	var run = actor.bonus_run() if (is_instance_valid(actor) and actor.has_method("bonus_run")) else (actor.get("roguelite") if is_instance_valid(actor) else null)
 	var reduction: float = run.engine.stat("throw_cooldown_reduction") if is_instance_valid(run) else 0.0
 	var rank := SkillRules.level(actor)
 	if is_instance_valid(run) and run.has_method("effective_skill_level") and id != "throw":
@@ -465,7 +465,7 @@ func _instant_skill(predicted: bool, secondary: bool) -> bool:
 ## that price, once per activation regardless of the number of echoes.
 static func skill_stamina(body) -> float:
 	var base := BOW_STAMINA if body.rig.weapon == "bow" else _melee_stamina(body.rig)
-	var run = body.roguelite
+	var run = body.bonus_run() if (is_instance_valid(body) and body.has_method("bonus_run")) else (body.roguelite if is_instance_valid(body) else null)
 	if not is_instance_valid(run): return base
 	return maxf(0.0, Stamina.cost(body, base) - run.engine.stat("skill_stamina_flat"))
 
@@ -1777,7 +1777,8 @@ func ability_blast(centre: Vector3, radius: float, damage: float,
 ## tick's share of the damage. Recorded bodies evaluate against the single
 ## historical frame rather than the union of live + rewound capsules.
 func ability_beam(origin: Vector3, direction: Vector3, length: float,
-		radius: float, damage: float, stagger_seconds: float = 0.0, strike: SkillEffects.Strike = null) -> int:
+		radius: float, damage: float, stagger_seconds: float = 0.0,
+		strike: SkillEffects.Strike = null, max_victims: int = 0) -> int:
 	if not damage_enabled or not is_instance_valid(actor) \
 			or not is_instance_valid(rig) or actor.get("alive") == false:
 		return 0
@@ -1800,9 +1801,9 @@ func ability_beam(origin: Vector3, direction: Vector3, length: float,
 	_blast_query.collision_mask = target_mask
 	_blast_query.exclude = query_excluded
 	var hits := space.intersect_shape(_blast_query, MAX_CLEAVE_CONTACTS)
-	if hits.size() > ABILITY_MAX_VICTIMS:
-		# A line that catches more than one skill beat may strike still spends
-		# its cap on the bodies nearest the caster.
+	var victim_cap: int = mini(ABILITY_MAX_VICTIMS, max_victims) if max_victims > 0 else ABILITY_MAX_VICTIMS
+	if hits.size() > victim_cap or max_victims > 0:
+		# A capped beam always hits the targets nearest the caster before stopping.
 		hits.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 			return _distance_from(a, origin) < _distance_from(b, origin))
 	var victims: Dictionary = {}
@@ -1818,7 +1819,7 @@ func ability_beam(origin: Vector3, direction: Vector3, length: float,
 	}
 	var struck := 0
 	for hit in hits:
-		if struck >= ABILITY_MAX_VICTIMS:
+		if struck >= victim_cap:
 			break
 		var unit = hit.get("collider")
 		if not _strikeable(unit) or unit == actor:
@@ -1849,7 +1850,7 @@ func ability_beam(origin: Vector3, direction: Vector3, length: float,
 			elif unit.has_method("stagger"):
 				unit.stagger(stagger_seconds)
 	# Lag-compensated beam contacts for guests whose view trails moving mobs.
-	if not frame.is_empty() and struck < ABILITY_MAX_VICTIMS:
+	if not frame.is_empty() and struck < victim_cap:
 		var nodes: Array = frame.nodes
 		var beam_end := origin + line * length
 		var beam_candidates: Array = []
@@ -1866,7 +1867,7 @@ func ability_beam(origin: Vector3, direction: Vector3, length: float,
 		if beam_candidates.size() > 1:
 			beam_candidates.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) < float(b[0]))
 		for item in beam_candidates:
-			if struck >= ABILITY_MAX_VICTIMS:
+			if struck >= victim_cap:
 				break
 			var row := int(item[1])
 			var candidate = item[2]
@@ -2300,7 +2301,7 @@ func predict_staff() -> bool:
 	stop_block()
 	staff_melee = false
 	update_aim()
-	var run = actor.get("roguelite")
+	var run = actor.bonus_run() if (is_instance_valid(actor) and actor.has_method("bonus_run")) else actor.get("roguelite")
 	var cast_rate: float = rig.spell_attack_rate() * (run.spell_cast_scale() if is_instance_valid(run) else 1.0)
 	var facing: Vector3 = aim_point - rig.global_position
 	facing.y = 0.0

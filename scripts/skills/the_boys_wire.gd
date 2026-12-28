@@ -23,8 +23,10 @@ static func encode(crew) -> PackedByteArray:
 		if offset == HEADER:
 			data.encode_u32(16, boy.rig.packed_hand_kit)
 			data.encode_u32(20, boy.rig.armor_bits())
-			data[24] = Rules.IDS.find(boy.skill_id)
-			data[25] = Rules.IDS.find(boy.skill_f_id)
+			var sk_f := Rules.IDS.find(boy.skill_id)
+			var sk_g := Rules.IDS.find(boy.skill_f_id)
+			data[24] = 255 if sk_f < 0 else sk_f
+			data[25] = 255 if sk_g < 0 else sk_g
 		var pose: Dictionary = boy.rig.get_animation_state()
 		var fx = boy.skill_effects
 		data[offset] = i | (int(fx.hidden) << 4) | (int(fx.fly_left > 0.0) << 5) \
@@ -53,7 +55,8 @@ static func encode(crew) -> PackedByteArray:
 static func valid(data: Variant) -> bool:
 	return data is PackedByteArray and data.size() >= HEADER + ROW \
 		and data.size() <= HEADER + ROW * Rules.MAX_LEVEL and (data.size() - HEADER) % ROW == 0 \
-		and data[24] < Rules.IDS.size() and data[25] < Rules.IDS.size()
+		and (data[24] == 255 or data[24] < Rules.IDS.size()) \
+		and (data[25] == 255 or data[25] < Rules.IDS.size())
 
 static func decode(crew, data: PackedByteArray, tick: int) -> void:
 	crew.left = data.decode_u16(2) * 0.01
@@ -73,8 +76,8 @@ static func decode(crew, data: PackedByteArray, tick: int) -> void:
 		var boy = crew.members[i]
 		if boy == null:
 			boy = crew._body(i, position, data.decode_u32(16), data.decode_u32(20))
-			boy.skill_id = Rules.IDS[data[24]]
-			boy.skill_f_id = Rules.IDS[data[25]]
+			boy.skill_id = "" if data[24] == 255 else Rules.IDS[data[24]]
+			boy.skill_f_id = "" if data[25] == 255 else Rules.IDS[data[25]]
 		boy.health = data.decode_half(offset + 14)
 		var speed := Vector2(velocity.x, velocity.z).length()
 		var pose := {"position": position, "velocity": velocity, "grounded": bool(data[offset + 1] & 128),

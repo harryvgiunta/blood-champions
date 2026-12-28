@@ -828,6 +828,32 @@ func is_skill_unlocked(skill_id: String) -> bool:
 	return LecternTree.is_skill_unlocked(skill_id, lectern_ranks, _granted_skills(), _gear_skill_bonuses())
 
 
+## Every active skill currently owned by this player (Lectern ranks, weapon
+## implicits, or worn item `+N to [Skill]` grants), in stable spellbook order.
+func unlocked_active_skills() -> Array[String]:
+	var granted := _granted_skills()
+	var bonuses := _gear_skill_bonuses()
+	var out: Array[String] = []
+	for sk: String in LecternTree.Skills.IDS:
+		if LecternTree.is_skill_unlocked(sk, lectern_ranks, granted, bonuses):
+			out.append(sk)
+	return out
+
+
+## Source tag describing how this player currently knows `skill_id`.
+func skill_source_label(skill_id: String) -> String:
+	var sources: PackedStringArray = []
+	if int(lectern_ranks.get(skill_id, 0)) > 0:
+		sources.append("Lectern")
+	var granted := _granted_skills()
+	if int(granted.get(skill_id, 0)) > 0:
+		sources.append("Weapon")
+	var bonuses := _gear_skill_bonuses()
+	if int(bonuses.get(skill_id, 0)) > 0:
+		sources.append("Gear +%d" % int(bonuses.get(skill_id, 0)))
+	return " · ".join(sources) if not sources.is_empty() else "Spellbook"
+
+
 func buy_lectern_node(node_id: String, available_gold: int) -> Dictionary:
 	var granted := _granted_skills()
 	var bonuses := _gear_skill_bonuses()
@@ -843,6 +869,7 @@ func buy_lectern_node(node_id: String, available_gold: int) -> Dictionary:
 	lectern_ranks[node_id] = cur + 1
 	var node: Dictionary = LecternTree.NODES[node_id]
 	# Auto-bind a newly unlocked active skill to the first empty hotkey slot.
+	var went_to_spellbook := false
 	if cur == 0 and str(node.get("kind", "")) == "skill" and is_instance_valid(body):
 		var already_bound := false
 		for slot_key in ["rmb", "f", "g", "1", "2", "3", "4"]:
@@ -850,13 +877,18 @@ func buy_lectern_node(node_id: String, available_gold: int) -> Dictionary:
 				already_bound = true
 				break
 		if not already_bound:
+			var bound := false
 			for slot_key in ["f", "g", "1", "2", "3", "4"]:
 				if str(body.skill_for_slot(slot_key)).is_empty():
 					body.bind_skill_slot(slot_key, node_id)
+					bound = true
 					break
+			went_to_spellbook = not bound
 	apply_stats()
-	return {"ok": true, "cost": cost, "rank": cur + 1, "id": node_id,
-		"message": "%s rank %d unlocked." % [str(node.name), cur + 1]}
+	var msg := "%s rank %d unlocked." % [str(node.name), cur + 1]
+	if went_to_spellbook:
+		msg = "%s unlocked -> Spellbook (press U or I to organize hotbar)." % str(node.name)
+	return {"ok": true, "cost": cost, "rank": cur + 1, "id": node_id, "message": msg}
 
 
 func sell_price_of(piece: Dictionary) -> int:
@@ -1009,6 +1041,9 @@ func _sync_gear_granted_slots() -> void:
 		if sk != "all_skills" and int(bonuses[sk]) > 0 and not gear_skills.has(sk):
 			gear_skills.append(sk)
 	for sk: String in gear_skills:
+		if _auto_bound_gear_skills.has(sk):
+			continue
+		_auto_bound_gear_skills[sk] = true
 		var already := false
 		for slot_key in ["rmb", "f", "g", "1", "2", "3", "4"]:
 			if str(body.skill_for_slot(slot_key)) == sk:
@@ -1019,7 +1054,6 @@ func _sync_gear_granted_slots() -> void:
 		for slot_key in ["f", "g", "1", "2", "3", "4"]:
 			if str(body.skill_for_slot(slot_key)).is_empty():
 				body.bind_skill_slot(slot_key, sk)
-				_auto_bound_gear_skills[sk] = true
 				break
 	for old_sk: String in _auto_bound_gear_skills.keys():
 		if not is_skill_unlocked(old_sk):
@@ -1563,12 +1597,12 @@ func passive_block_roll() -> bool:
 
 ## A bow or a staff released. Answers the shot plan(s) the firing controllers
 ## execute: count, fan, size, speed, crit, pierce, ricochet, homing, proc.
-func fire_plan(origin: Vector3, direction: Vector3, damage_only := false) -> Dictionary:
+func fire_plan(origin: Vector3, direction: Vector3, damage_only := false, is_copy := false) -> Dictionary:
 	if engine == null:
 		return {}
 	# A regular draw uses arrow bonuses, not ability-only power.
 	var arrow_power: float = engine.stat_for("bow", "arrow_damage_mult") + engine.stat("arrow_damage_mult")
-	var plan: Dictionary = engine.on_weapon_fire(active_profile(), origin, direction, arrow_power, damage_only, local_crit_chance())
+	var plan: Dictionary = engine.on_weapon_fire(active_profile(), origin, direction, arrow_power, damage_only, local_crit_chance(), not is_copy)
 	var raw_off: float = engine.stat("damage_mult") + arrow_power \
 		+ (engine.windup_multiplier() - 1.0) + (engine.streak_multiplier() - 1.0) \
 		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0)
@@ -1579,7 +1613,7 @@ func fire_plan(origin: Vector3, direction: Vector3, damage_only := false) -> Dic
 	if damage_only: return plan
 	var base_shots := maxi(1, int(plan.get("shots", 1)))
 	var arrow_split := int(engine.stat_for("bow", "arrow_split"))
-	if not extra_attacks.active and (engine.chance_for("bow", "extra_arrow_chance") or engine.chance_roll("extra_attack_chance")):
+	if not is_copy and not extra_attacks.active and (engine.chance_for("bow", "extra_arrow_chance") or engine.chance_roll("extra_attack_chance")):
 		queue_extra_attacks(1)
 	plan["split_shots"] = base_shots - 1
 	plan["arrow_split"] = arrow_split
@@ -1605,7 +1639,7 @@ func note_shot_impact(enemy_hit: bool, _at: Vector3) -> void:
 
 ## One committed melee swing. The caller scales `state.damage` by the returned
 ## `damage_scale` and carries `crit` into the contact.
-func melee_swing(forward: Vector3, hand := "right", damage_only := false) -> Dictionary:
+func melee_swing(forward: Vector3, hand := "right", damage_only := false, is_copy := false) -> Dictionary:
 	if engine == null:
 		return {"crit": false, "damage_scale": 1.0}
 	var profile := _melee_profile(hand)
@@ -1628,7 +1662,8 @@ func melee_swing(forward: Vector3, hand := "right", damage_only := false) -> Dic
 		* float(profile.get("gore", 1.0))
 	out["reach"] = melee_reach()
 	out["wound_delay"] = wound_delay()
-	_execute(out.get("requests", []))
+	if not is_copy:
+		_execute(out.get("requests", []))
 	return out
 
 
@@ -1667,27 +1702,28 @@ func spell_plan(base_damage: float, family: String = "staff", _element: String =
 ## The projectile's `on_hit` for a run body: one callable per profile, so a blow
 ## knows which piece's coefficient it carried.
 func hit_hook(profile: Dictionary = {}, element := Elements.PHYSICAL,
-		poison_total := 0.0, seconds := Elements.LIFE, wound_share := 0.0, kind := "ranged") -> Callable:
+		poison_total := 0.0, seconds := Elements.LIFE, wound_share := 0.0, kind := "ranged",
+		attacker = null) -> Callable:
 	var resolved := profile if not profile.is_empty() else active_profile()
 	# Still the same missile after a gate, but no longer this floor's attack.
 	if not is_instance_valid(director) or director.is_client():
 		return Callable()
 	var field: int = director._floor_serial
 	return func(target, at: Vector3, paid: float, crit: bool, proc: float, fire_share := 0.0):
-		projectile_hit(target, at, paid, crit, proc, resolved, field, element, poison_total, seconds, wound_share, kind, fire_share)
+		projectile_hit(target, at, paid, crit, proc, resolved, field, element, poison_total, seconds, wound_share, kind, fire_share, attacker)
 
 
 ## A ranged projectile landed. Called from the arrow's own damage frame on the
 ## authority only.
 func projectile_hit(target, at: Vector3, damage: float, crit: bool, proc: float,
 		profile: Dictionary, field: int, element: String, poison_total: float, seconds: float,
-		wound_share: float, kind: String, fire_share := 0.0) -> void:
+		wound_share: float, kind: String, fire_share := 0.0, attacker = null) -> void:
 	if not is_instance_valid(director) or field != director._floor_serial:
 		return
 	_landed({"kind": kind, "target": target, "position": at, "damage": damage,
 		"crit": crit, "proc": proc, "profile": profile, "event": Traits.Hit.PROJECTILE,
 		"element": element, "poison_total": poison_total, "seconds": seconds, "wound_share": wound_share,
-		"fire_share": fire_share})
+		"fire_share": fire_share, "attacker": attacker})
 
 
 ## A skill may have dozens of overlapping contacts. Status and kill credit
@@ -1730,7 +1766,7 @@ func apply_skill_coatings(target, damage: float) -> void:
 ## A melee blow landed. Called by `WarbandBody.note_attack_landed`, which the
 ## shared `Combat` resolver already calls for every cut, cleave and skill arc.
 func melee_hit(target, hand: String, damage: float, crit: bool, event: int,
-		element := Elements.PHYSICAL, fire_share := 0.0) -> void:
+		element := Elements.PHYSICAL, fire_share := 0.0, attacker = null) -> void:
 	if not is_instance_valid(target) or not is_instance_valid(director) or director.is_client():
 		return
 	var family := melee_family(hand)
@@ -1739,7 +1775,7 @@ func melee_hit(target, hand: String, damage: float, crit: bool, event: int,
 		"position": target.global_position if target is Node3D else Vector3.ZERO,
 		"damage": damage, "crit": crit, "hand": hand,
 		"element": element, "fire_share": fire_share,
-		"family": family,
+		"family": family, "attacker": attacker,
 		"proc": float(profile.get("proc", 1.0)) * proc_multiplier(),
 		"profile": profile, "event": event}
 	_landed(ctx)
@@ -1752,6 +1788,9 @@ func _landed(ctx: Dictionary) -> void:
 	var practice: bool = target.has_meta(&"admin_practice")
 	if not practice and director.fortune_field(self, target, true) < 0:
 		return
+	var attacker = ctx.get("attacker")
+	var is_copy := is_instance_valid(attacker) and bool(attacker.get("is_boy"))
+	var act_body = attacker if is_copy else body
 	if ctx.event != Traits.Hit.PROC and target.alive:
 		var fire: float = ctx.damage * float(ctx.get("fire_share", 0.0))
 		var poison := float(ctx.get("poison_total", 0.0))
@@ -1772,30 +1811,31 @@ func _landed(ctx: Dictionary) -> void:
 	ctx["fortune_direct"] = not died and (triggers & Traits.Trigger.FORTUNE) != 0 and not is_downed()
 	if triggers & Traits.Trigger.ON_HIT:
 		_execute(engine.on_hit(ctx))
-	if triggers & Traits.Trigger.MELEE_HIT and not extra_attacks.active and engine.chance_roll("extra_attack_chance"):
+	if not is_copy and triggers & Traits.Trigger.MELEE_HIT and not extra_attacks.active and engine.chance_roll("extra_attack_chance"):
 		queue_extra_attacks(1)
-	if triggers & Traits.Trigger.MELEE_HIT and engine.stat("melee_throw_chance") > 0.0:
+	if not is_copy and triggers & Traits.Trigger.MELEE_HIT and engine.stat("melee_throw_chance") > 0.0:
 		_try_melee_throw(target)
 	if triggers & Traits.Trigger.MELEE_HIT and not is_downed():
-		_try_axe_implicit_throw(target, str(ctx.get("hand", "right")))
+		_try_axe_implicit_throw(target, str(ctx.get("hand", "right")), act_body)
 		_try_melee_splash(target, ctx)
 	if (triggers & (Traits.Trigger.ON_HIT | Traits.Trigger.MELEE_HIT)) != 0 and not is_downed():
-		_try_skill_triggers(ctx, target, triggers)
+		_try_skill_triggers(ctx, target, triggers, act_body)
 	if died and triggers & Traits.Trigger.KILL:
 		_kill(ctx)
 
 
-func _try_axe_implicit_throw(struck: Node3D, hand := "right") -> void:
-	if not is_instance_valid(director) or not is_instance_valid(body) or not is_instance_valid(body.rig):
+func _try_axe_implicit_throw(struck: Node3D, hand := "right", act_body = null) -> void:
+	var who = act_body if is_instance_valid(act_body) else body
+	if not is_instance_valid(director) or not is_instance_valid(who) or not is_instance_valid(who.rig):
 		return
 	var chance: float = engine.stat("axe_throw_chance")
 	if chance <= 0.0:
-		chance = ItemPassives.axe_throw_chance(body.rig.swing_weapon_class(hand))
+		chance = ItemPassives.axe_throw_chance(who.rig.swing_weapon_class(hand))
 	if chance <= 0.0:
 		return
 	if engine.rng.randf() >= chance:
 		return
-	director.proc_axe_throw(self, struck)
+	director.proc_axe_throw(self, struck, who)
 
 
 func _try_melee_splash(struck: Node3D, ctx: Dictionary) -> void:
@@ -1818,42 +1858,98 @@ func _can_trigger_proc(skill_id: String, cooldown_s: float) -> bool:
 	return true
 
 
-func _try_roll_trigger(stat_key: String, skill_id: String, aim: Vector3, cooldown_s: float) -> bool:
+func _try_roll_trigger(stat_key: String, skill_id: String, aim: Vector3, cooldown_s: float,
+		origin_override: Vector3 = Vector3.INF, act_body = null) -> bool:
+	var who = act_body if is_instance_valid(act_body) else body
+	if not is_instance_valid(who):
+		return false
+	var is_copy := bool(who.get("is_boy"))
+	if is_copy and skill_id in ["the_boys", "summon_demon", "raise_dead"]:
+		return false
 	var chance: float = engine.stat(stat_key)
-	if chance <= 0.0 or float(_trigger_cd.get(skill_id, 0.0)) > 0.0:
+	if chance <= 0.0:
+		return false
+	if is_copy:
+		var now_s := Time.get_ticks_msec() * 0.001
+		var copy_cds: Dictionary = who.get_meta(&"boy_trigger_cd", {})
+		if now_s < float(copy_cds.get(skill_id, 0.0)):
+			return false
+		if engine.rng.randf() >= clampf(chance, 0.0, 1.0):
+			return false
+		if SkillRunner.trigger_skill(director.world, who, skill_id, aim, 1, origin_override):
+			copy_cds[skill_id] = now_s + cooldown_s
+			who.set_meta(&"boy_trigger_cd", copy_cds)
+			return true
+		return false
+	if float(_trigger_cd.get(skill_id, 0.0)) > 0.0:
 		return false
 	if engine.rng.randf() >= clampf(chance, 0.0, 1.0):
 		return false
-	if SkillRunner.trigger_skill(director.world, body, skill_id, aim, 1):
+	if SkillRunner.trigger_skill(director.world, who, skill_id, aim, 1, origin_override):
 		_trigger_cd[skill_id] = cooldown_s
 		return true
 	return false
 
 
-func _try_skill_triggers(ctx: Dictionary, target, triggers: int) -> void:
-	if engine == null or not is_instance_valid(director) or not is_instance_valid(body) or not is_instance_valid(director.world):
+func _try_skill_triggers(ctx: Dictionary, target, triggers: int, act_body = null) -> void:
+	var who = act_body if is_instance_valid(act_body) else body
+	if engine == null or not is_instance_valid(director) or not is_instance_valid(who) or not is_instance_valid(director.world):
 		return
+	var target_alive := is_instance_valid(target) and bool(target.get("alive") != false)
+	var hit_pos: Vector3 = ctx.get("position", Vector3.INF) as Vector3
 	var aim: Vector3 = target.get_aim_position() if is_instance_valid(target) and target.has_method("get_aim_position") \
-		else (ctx.get("position", body.global_position + Vector3.UP) as Vector3)
+		else (hit_pos if hit_pos.is_finite() else who.global_position + Vector3.UP)
+	if not hit_pos.is_finite():
+		hit_pos = aim
 	var is_crit := bool(ctx.get("crit", false))
+	var is_ranged_hit: bool = str(ctx.get("kind", "")) in ["ranged", "throw"] \
+		or int(ctx.get("event", 0)) == Traits.Hit.PROJECTILE
+	# Arrows / ranged projectiles activate triggered procs right where the arrow
+	# landed (instead of back at the archer) whenever spatially applicable.
+	var shot_dir: Vector3 = (aim - (who.global_position + Vector3.UP * 1.15))
+	shot_dir = shot_dir.normalized() if shot_dir.length_squared() > 0.0001 \
+		else (-who.rig.global_basis.z if is_instance_valid(who.rig) else Vector3.FORWARD)
+	var impact_origin := Vector3.INF
+	var impact_fireball_origin := Vector3.INF
+	var impact_fireball_aim := aim
+	var impact_spear_origin := Vector3.INF
+	var impact_spear_aim := aim
+	var impact_fan_origin := Vector3.INF
+	var impact_fan_aim := aim
+	var impact_field_origin := Vector3.INF
+	if is_ranged_hit:
+		impact_origin = hit_pos
+		impact_field_origin = hit_pos + Vector3.UP * 0.85
+		impact_fan_origin = Vector3(hit_pos.x, maxf(hit_pos.y, aim.y - 0.3), hit_pos.z)
+		impact_fan_aim = impact_fan_origin + shot_dir * 6.0
+		impact_spear_origin = aim - shot_dir * 0.35
+		impact_spear_aim = aim + shot_dir * 18.0
+		if target_alive:
+			impact_fireball_origin = aim - shot_dir * 0.35
+			impact_fireball_aim = aim + shot_dir * 8.0
+		else:
+			# Victim died to the arrow itself: detonate right into the ground at impact.
+			impact_fireball_origin = hit_pos + Vector3.UP * 0.55
+			impact_fireball_aim = hit_pos - Vector3.UP * 2.0
 	if triggers & Traits.Trigger.MELEE_HIT:
-		var is_2h: bool = (is_instance_valid(body.rig) and bool(body.rig.swings_two_handed())) \
+		var is_2h: bool = (is_instance_valid(who.rig) and bool(who.rig.swings_two_handed())) \
 			or str(_main_row().get("category", "")) == "2h"
 		if is_2h:
-			_try_roll_trigger("two_hand_ww_chance", "bladestorm", aim, 1.0)
-		_try_roll_trigger("trigger_whirlwind_on_hit", "bladestorm", aim, 1.0)
-		_try_roll_trigger("trigger_whirling_axe_on_hit", "whirling_axe", aim, 0.45)
-		_try_roll_trigger("trigger_earthquake_on_hit", "earthquake", aim, 1.0)
+			_try_roll_trigger("two_hand_ww_chance", "bladestorm", aim, 1.0, Vector3.INF, who)
+		_try_roll_trigger("trigger_whirlwind_on_hit", "bladestorm", aim, 1.0, Vector3.INF, who)
+		_try_roll_trigger("trigger_whirling_axe_on_hit", "whirling_axe", aim, 0.45, Vector3.INF, who)
+		_try_roll_trigger("trigger_earthquake_on_hit", "earthquake", aim, 1.0, Vector3.INF, who)
 	if triggers & Traits.Trigger.ON_HIT:
-		_try_roll_trigger("trigger_fireball_on_hit", "fireball", aim, 0.30)
-		_try_roll_trigger("trigger_bone_spear_on_hit", "bone_spear", aim, 0.30)
-		_try_roll_trigger("trigger_fire_nova_on_hit", "fire_nova", body.global_position, 0.55)
-		_try_roll_trigger("trigger_arrow_rain_on_hit", "arrow_rain", aim, 1.1)
-		_try_roll_trigger("trigger_fan_knives_on_hit", "fan_of_knives", aim, 0.35)
+		_try_roll_trigger("trigger_fireball_on_hit", "fireball", impact_fireball_aim, 0.30, impact_fireball_origin, who)
+		_try_roll_trigger("trigger_bone_spear_on_hit", "bone_spear", impact_spear_aim, 0.30, impact_spear_origin, who)
+		_try_roll_trigger("trigger_fire_nova_on_hit", "fire_nova",
+			hit_pos if is_ranged_hit else who.global_position, 0.55, impact_origin, who)
+		_try_roll_trigger("trigger_arrow_rain_on_hit", "arrow_rain", aim, 1.1, impact_field_origin, who)
+		_try_roll_trigger("trigger_fan_knives_on_hit", "fan_of_knives", impact_fan_aim, 0.35, impact_fan_origin, who)
 		if is_crit:
-			_try_roll_trigger("trigger_fireball_on_crit", "fireball", aim, 0.25)
-			_try_roll_trigger("trigger_meteor_on_crit", "meteor", aim, 1.1)
-			_try_roll_trigger("trigger_ember_edge_on_crit", "ember_edge", aim, 2.0)
+			_try_roll_trigger("trigger_fireball_on_crit", "fireball", impact_fireball_aim, 0.25, impact_fireball_origin, who)
+			_try_roll_trigger("trigger_meteor_on_crit", "meteor", aim, 1.1, impact_field_origin, who)
+			_try_roll_trigger("trigger_ember_edge_on_crit", "ember_edge", aim, 2.0, Vector3.INF, who)
 
 
 ## Jump hook called by WarbandBody on real jump takeoffs (Legendary Fly boots & Sky-Leap passive).
@@ -1922,6 +2018,30 @@ func _kill(ctx: Dictionary) -> void:
 	if director != null:
 		director.execute_effect(self, {"kind": "kill_credit", "target": target,
 			"position": position, "gibbed": gibbed})
+
+
+## Defensive filter for an exact copy ("The Boys"): inherits the player's
+## passive shield block, dodge chance, incoming damage modifiers, and risk-floor
+## DR without mutating the player's own max-HP debt, gold, or shockwave requests.
+func filter_incoming_for_copy(amount: float, _source_id: int, copy_body) -> Dictionary:
+	if engine == null:
+		return {"dodged": false, "damage": amount}
+	if is_instance_valid(copy_body):
+		var rig = copy_body.get("rig")
+		var combat = copy_body.get("combat")
+		var raised := combat != null and is_instance_valid(combat) and bool(combat.get("blocking"))
+		if not raised and rig != null and is_instance_valid(rig) \
+				and bool(rig.get("shield_equipped")) and passive_block_roll():
+			return {"dodged": false, "damage": 0.0, "blocked": true}
+	var dodge := maxf(0.0, float(engine.stat("dodge_chance")))
+	if dodge > 0.0 and engine.chance_roll("dodge_chance"):
+		return {"dodged": true, "damage": 0.0}
+	var out := maxf(0.0, (amount + float(engine.stat("damage_taken_flat"))) * maxf(0.0, 1.0 + float(engine.stat("damage_taken_mult"))))
+	if on_juiced_floor():
+		var risk_dr: float = clampf(engine.stat("portal_risk_dr"), 0.0, 0.40)
+		if risk_dr > 0.0:
+			out *= (1.0 - risk_dr)
+	return {"dodged": false, "damage": out}
 
 
 ## A blow landing on this body, answered before the armour does its work.

@@ -88,7 +88,7 @@ const SKILLS := {
 		"text": "Detonate up to three fallen spirits. Each deals 45% of its former maximum health within 4 m.",
 		"growth": "+5 points of damage and +0.2 m per level. One extra corpse every three levels."},
 	"the_boys": {"cd": 18.0, "color": GOLD, "sound": "grave_seed",
-		"text": "Summon one copy per skill level for 8 s. Copies attack and cast at 200% speed, deal 25% damage and take 4× damage. They cannot summon more copies.",
+		"text": "Summon one exact copy of yourself per skill level for 8 s with all of your active spells, gear, and bonuses. They cannot summon more copies.",
 		"growth": "+1 copy per level. Recasting replaces the group."},
 	"ambush": {"cd": 12.0, "color": BONE, "sound": "ember_fold",
 		"text": "Turn invisible and move 10% faster per skill level until you attack. Strike from behind for 200% damage and a violet flash.",
@@ -111,9 +111,9 @@ const SKILLS := {
 	"fireball": {"cd": 0.75, "color": FIRE, "sound": "cinder_loose",
 		"text": "Hurl an exploding fireball at your aim point. Default Right Click skill on Ember Staff.",
 		"growth": "+14% damage and +0.14 m blast radius per level."},
-	"fire_ray": {"cd": 4.5, "color": FIRE, "sound": "ray",
-		"text": "Channel a searing beam of fire down your sightline that repeatedly burns enemies.",
-		"growth": "+14% damage, +0.75 m range, and +0.12 s duration per level."},
+	"fire_ray": {"cd": 5.5, "color": FIRE, "sound": "ray",
+		"text": "Channel a focused beam of fire down your sightline, piercing up to 3 enemies.",
+		"growth": "+10% damage, +0.5 m range, +0.08 s duration per level, and +1 pierce every 3 levels."},
 	"bone_spear": {"cd": 2.70, "color": BONE, "sound": "marrow",
 		"text": "Fire a high-velocity piercing shard of bone. Default Right Click skill on Bone Staff.",
 		"growth": "+18% damage, +1 pierce, and -0.14 s cooldown per level."},
@@ -160,6 +160,6 @@ static func cooldown(id: String, rank := 1) -> float:
 	return maxf(floor_cd, float(SKILLS[id].cd) - reduction * float(maxi(0, rank - 1)))
 
 static func level(actor) -> int:
-	var run = actor.get("roguelite") if is_instance_valid(actor) else null
+	var run = actor.bonus_run() if (is_instance_valid(actor) and actor.has_method("bonus_run")) else (actor.get("roguelite") if is_instance_valid(actor) else null)
 	if is_instance_valid(run): return 1 + int(run.engine.stat("skill_level"))
 	return int(actor.get_meta(&"boy_level", 1)) if is_instance_valid(actor) else 1

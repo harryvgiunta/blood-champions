@@ -57,6 +57,8 @@ func make_actor(slot: int, peer: int, point: Vector3):
 	var body = Actor.new()
 	body.slot = slot
 	body.authoritative = true
+	# This suite specifically exercises single-hit downed bleedout transitions.
+	body.one_health_grace_seconds = 0.0
 	scene.add_child(body)
 	body.configure(peer,"Bleeding %d" % slot,point)
 	return body

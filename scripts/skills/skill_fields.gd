@@ -21,7 +21,7 @@ var _captives: Array[CharacterBody3D] = []
 
 
 func begin(c) -> void:
-	_start = c.actor.global_position
+	_start = c.origin if c.pinned_origin else c.actor.global_position
 
 
 func step(c, dt: float) -> bool:
@@ -74,6 +74,10 @@ func _open(c) -> void:
 					_duration = 2.4 + 0.18 * rank
 					_erupt(c)
 		"fire_nova":
+			if c.pinned_origin:
+				var floored: Vector3 = c.ground(_start)
+				if floored.is_finite():
+					_start = floored
 			_radius = 5.0 + 0.25 * rank
 			c.fx("ring", _start, Vector3.UP, _radius, NOVA_TIME)
 		"fire_tornado", "flame_wall":

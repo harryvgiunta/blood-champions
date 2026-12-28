@@ -311,6 +311,22 @@ func _check_hotkeys_and_staff_rmb() -> void:
 	_check(body.skill_for_slot("2") == "fire_nova", "slot 2 bound to fire_nova")
 	_check(body.skill_for_slot("3") == "fire_ray", "slot 3 bound to fire_ray")
 	_check(body.skill_for_slot("4") == "fly", "slot 4 bound to fly")
+	# Swapping an already-bound skill between two hotbar boxes swaps cleanly without duplicates or clearing active buffs!
+	body.ember_edge.left = 5.0
+	body.bind_skill_slot("f", "ember_edge")
+	body.bind_skill_slot("g", "raise_dead")
+	var swapped_from := body.swap_or_bind_skill_slot("2", "ember_edge")
+	_check(swapped_from == "f" and body.skill_for_slot("2") == "ember_edge"
+		and body.skill_for_slot("f") == "fire_nova" and body.ember_edge.left > 4.0,
+		"swap_or_bind_skill_slot swaps F and 2 cleanly without dropping active ember_edge buff")
+	# Swapping staff RMB with slot 1 swaps cleanly without duplicating Fireball
+	var swapped_rmb := body.swap_or_bind_skill_slot("rmb", "meteor")
+	_check(swapped_rmb == "1" and body.skill_for_slot("rmb") == "meteor" and body.skill_for_slot("1") == "fireball",
+		"swap_or_bind_skill_slot swaps staff RMB with slot 1 without duplicating native spell")
+	# Clearing a slot empties only that slot
+	body.swap_or_bind_skill_slot("4", "")
+	_check(body.skill_for_slot("4").is_empty() and body.skill_for_slot("3") == "fire_ray",
+		"swap_or_bind_skill_slot clears a single hotbar slot cleanly")
 	body.queue_free()
 
 

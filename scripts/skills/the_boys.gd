@@ -1,17 +1,27 @@
 extends Node3D
-## One floor-owned formation. Members are ordinary combat bodies but are never
-## seated, registered with a run, or given a player's inventory or input stream.
+## One floor-owned formation of exact copies of the caster: same visual kit,
+## gear, active buffs, stat/proc bonuses (via `bonus_run()`), and full active
+## hotbar spell rotation, without ever registering as a separate run player or
+## stealing the caster's hotbar cooldowns.
 const Rules = preload("res://scripts/skills/skill_rules.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
+const State = preload("res://scripts/player_state.gd")
 const SeatLoadout = preload("res://scripts/seat_loadout.gd")
+const SkillRunner = preload("res://scripts/skills/skill_runner.gd")
 const Wire = preload("res://scripts/skills/the_boys_wire.gd")
 const KEY := &"the_boys"
 const GROUP := &"skill_boys"
 const ID := "the_boys"
 const LIFE := 8.0
-const ATTACK_RATE := 2.0
+const ATTACK_RATE := 1.0
 const RANGE := 24.0
 const SCAN_INTERVAL := 0.18
+const CAST_GAP_SECONDS := 0.38
+const FORBIDDEN_SKILLS := ["the_boys", "summon_demon", "raise_dead", "fly", "grapple_hook"]
+const SELF_BUFF_SKILLS := ["ember_edge", "avatar", "ambush"]
+const CLOSE_SKILLS := ["bladestorm", "earthquake", "fire_nova", "phoenix", "fan_of_knives", "blade_dance", "earthsplitter"]
+const MID_SKILLS := ["soul_harvest", "corpse_explosion"]
+const HOTBAR_CAST_SLOTS := ["f", "g", "1", "2", "3", "4", "rmb"]
 
 var caster
 var members: Array = [] # Stable formation indices, including holes after a death.
@@ -20,6 +30,9 @@ var left := LIFE
 var _targets: Array = []
 var _scores := PackedFloat32Array()
 var _origins := PackedVector3Array()
+var _member_cds: Array[Dictionary] = []
+var _cast_gaps := PackedFloat32Array()
+var _slot_cursor := PackedInt32Array()
 var _scan_left := 0.0
 var _query: PhysicsShapeQueryParameters3D
 var _ray: PhysicsRayQueryParameters3D
@@ -62,6 +75,13 @@ func _deploy(world: Node3D) -> void:
 	_targets.resize(members.size())
 	_scores.resize(members.size())
 	_origins.resize(members.size())
+	_member_cds.clear()
+	_cast_gaps.resize(members.size())
+	_slot_cursor.resize(members.size())
+	for i in members.size():
+		_member_cds.append({})
+		_cast_gaps[i] = 0.0
+		_slot_cursor[i] = i % HOTBAR_CAST_SLOTS.size()
 	_ray = PhysicsRayQueryParameters3D.new()
 	_ray.collision_mask = 1
 	_ray.hit_from_inside = true
@@ -80,6 +100,10 @@ func _deploy(world: Node3D) -> void:
 				var sk := str(caster.skill_for_slot(sk_slot)) if caster.has_method("skill_for_slot") else ""
 				if not sk.is_empty() and not inspect_skills.has(sk):
 					inspect_skills.append(sk)
+			if caster.roguelite.has_method("unlocked_active_skills"):
+				for sk: String in caster.roguelite.unlocked_active_skills():
+					if not inspect_skills.has(sk):
+						inspect_skills.append(sk)
 			var primary_sk := AbilityRules.primary_starter(caster.rig)
 			if not primary_sk.is_empty() and not inspect_skills.has(primary_sk):
 				inspect_skills.append(primary_sk)
@@ -97,13 +121,19 @@ func _deploy(world: Node3D) -> void:
 			boy.set_meta(&"boy_skill_ranks", boy_skill_ranks.duplicate())
 		boy.rig.gear_stats.assign(caster.rig.gear_stats)
 		boy.apply_trinkets(caster.rig.trinkets)
-		# Dressing recomputes the campaign limits; restore the cast's actual pools.
+		# Dressing recomputes the campaign limits; restore the caster's actual pools.
 		var life_mult := 1.0 + maxf(-0.5, float(caster.roguelite.engine.stat("minion_life_mult"))) if is_instance_valid(caster.roguelite) else 1.0
 		boy.max_health = caster.max_health * life_mult
 		boy.health = boy.max_health
-
 		boy.max_stamina = caster.max_stamina
 		boy.refill_stamina()
+		# Inherit any active self-buffs currently running on the caster.
+		if caster.ember_edge != null and float(caster.ember_edge.left) > 0.0:
+			boy.ember_edge.copy_from(boy, caster.ember_edge)
+		if caster.skill_effects != null:
+			var fx = caster.skill_effects
+			if bool(fx.hidden) or float(fx.avatar_left) > 0.0:
+				boy.skill_effects.receive(boy, bool(fx.hidden), 0.0, float(fx.avatar_left))
 		boy.downed_started.connect(_drop.bind(i).unbind(1))
 		boy.killed.connect(_drop.bind(i).unbind(2))
 		world._wire_projectiles(boy)
@@ -128,17 +158,29 @@ func _body(i: int, at: Vector3, hands: int, armor: int):
 	boy.combat.target_mask = 2
 	boy.rig.global_rotation.y = caster.rig.global_rotation.y
 	boy.combat.set_aim(caster.combat.aim_point)
-	boy.rig.set_armor_bits(armor)
-	SeatLoadout.restore_hands(boy.rig, hands)
-	if is_instance_valid(caster.rig) and caster.rig.starter_choices is Dictionary:
-		boy.rig.starter_choices = caster.rig.starter_choices.duplicate()
-	# Both authority and mirrors run the copied attack clocks at twice the
-	# caster's rate. Bow recovery uses its own clock; crossbows use attack_rate.
+	if _host and is_instance_valid(caster.rig) and (not str(caster.rig.held_main_id).is_empty()
+			or not str(caster.rig.held_off_id).is_empty() or not caster.rig.armor_pieces.is_empty()):
+		# Exact 1:1 visual & weapon/armor/dual-wield/starter-armor copy from caster.
+		var kit := State.build_loadout(
+			str(caster.rig.held_main_id),
+			str(caster.rig.held_off_id),
+			caster.rig.armor_pieces.duplicate(),
+			int(caster.rig.starter_armor_mask))
+		kit["gear_stats"] = caster.rig.gear_stats.duplicate()
+		if caster.rig.starter_choices is Dictionary:
+			kit["starter_choices"] = caster.rig.starter_choices.duplicate()
+		boy.rig.apply_loadout(kit)
+		boy.rig.scale = caster.rig.scale
+	else:
+		boy.rig.set_armor_bits(armor)
+		SeatLoadout.restore_hands(boy.rig, hands)
+		if is_instance_valid(caster.rig) and caster.rig.starter_choices is Dictionary:
+			boy.rig.starter_choices = caster.rig.starter_choices.duplicate()
+	# Exact 1:1 copy of the caster's attack, bow, and spell speed clocks
+	# (spell_cast_scale applies cleanly via `bonus_run()` inside AbilityRunner/Combat).
 	boy.rig.run_rate_scale = caster.rig.run_rate_scale * ATTACK_RATE
 	boy.rig.run_off_rate_scale = caster.rig.run_off_rate_scale * ATTACK_RATE
 	boy.rig.run_spell_rate_scale = caster.rig.run_spell_rate_scale * ATTACK_RATE
-	if caster.roguelite != null:
-		boy.rig.run_spell_rate_scale *= caster.roguelite.spell_cast_scale()
 	boy.rig.run_compact_rate = caster.rig.run_compact_rate * ATTACK_RATE
 	boy.rig.bow_draw_scale = caster.rig.bow_draw_scale
 	boy.rig.bow_no_nock = caster.rig.bow_no_nock
@@ -189,8 +231,93 @@ func _physics_process(delta: float) -> void:
 		if not _standing(boy):
 			_drop(i)
 			continue
+		_tick_member_cooldowns(i, delta)
 		_drive(boy, i)
 		boy.step(delta, members)
+
+func _tick_member_cooldowns(i: int, delta: float) -> void:
+	if i < _cast_gaps.size() and _cast_gaps[i] > 0.0:
+		_cast_gaps[i] = maxf(0.0, _cast_gaps[i] - delta)
+	if i >= _member_cds.size():
+		return
+	var cds: Dictionary = _member_cds[i]
+	if cds.is_empty():
+		return
+	var done: Array[String] = []
+	for slot_key: String in cds:
+		var rem := float(cds[slot_key]) - delta
+		if rem <= 0.0001:
+			done.append(slot_key)
+		else:
+			cds[slot_key] = rem
+	for slot_key: String in done:
+		cds.erase(slot_key)
+
+func _slot_cooldown_for(boy, slot_key: String, id: String) -> float:
+	var run = boy.bonus_run() if boy.has_method("bonus_run") else null
+	var rank := Rules.level(boy)
+	if is_instance_valid(run) and run.has_method("effective_skill_level"):
+		rank = maxi(rank, int(run.effective_skill_level(id)))
+	else:
+		var boy_ranks: Dictionary = boy.get_meta(&"boy_skill_ranks", {})
+		if boy_ranks.has(id):
+			rank = maxi(rank, int(boy_ranks[id]))
+	var cdr := clampf(float(run.engine.stat("throw_cooldown_reduction")), -0.5, 0.7) if is_instance_valid(run) else 0.0
+	var cd := Rules.cooldown(id, rank) * (1.0 - cdr)
+	if (slot_key == "rmb" or id in ["fireball", "bone_spear", "fire_ray"]) and is_instance_valid(run):
+		cd /= maxf(0.35, float(run.spell_cast_scale()))
+	return maxf(0.22, cd)
+
+func _pick_ready_skill_slot(boy, i: int, distance: float) -> String:
+	if i >= _member_cds.size():
+		return ""
+	var cds: Dictionary = _member_cds[i]
+	var staff_held := bool(boy.rig.staff_active)
+	# 1. Prioritize active self-buffs first when not already active.
+	for slot_key: String in HOTBAR_CAST_SLOTS:
+		if slot_key == "rmb" and staff_held:
+			continue
+		var id := str(boy.skill_for_slot(slot_key)) if boy.has_method("skill_for_slot") else ""
+		if id.is_empty() or id not in SELF_BUFF_SKILLS:
+			continue
+		if float(cds.get(slot_key, 0.0)) > 0.0:
+			continue
+		if absf(float(boy.active_skill_time(id))) > 0.01:
+			continue
+		return slot_key
+	# 2. Round-robin across ALL remaining hotbar slots (F, G, 1, 2, 3, 4, plus non-staff RMB)
+	# so Boys cycle through every single active spell on the player's hotbar!
+	var n := HOTBAR_CAST_SLOTS.size()
+	var start := int(_slot_cursor[i]) % n
+	for step in n:
+		var idx := (start + step) % n
+		var slot_key: String = HOTBAR_CAST_SLOTS[idx]
+		if slot_key == "rmb" and staff_held:
+			continue
+		var id := str(boy.skill_for_slot(slot_key)) if boy.has_method("skill_for_slot") else ""
+		if id.is_empty() or id in FORBIDDEN_SKILLS or id in SELF_BUFF_SKILLS:
+			continue
+		if float(cds.get(slot_key, 0.0)) > 0.0:
+			continue
+		if id in CLOSE_SKILLS and distance > 5.5:
+			continue
+		if id in MID_SKILLS and distance > 14.0:
+			continue
+		_slot_cursor[i] = (idx + 1) % n
+		return slot_key
+	return ""
+
+func _wants_close_cast(boy, i: int) -> bool:
+	if i >= _member_cds.size():
+		return false
+	var cds: Dictionary = _member_cds[i]
+	for slot_key: String in HOTBAR_CAST_SLOTS:
+		if slot_key == "rmb" and bool(boy.rig.staff_active):
+			continue
+		var id := str(boy.skill_for_slot(slot_key)) if boy.has_method("skill_for_slot") else ""
+		if id in CLOSE_SKILLS and float(cds.get(slot_key, 0.0)) <= 0.0:
+			return true
+	return false
 
 ## One broad phase for the formation. Layer 2 includes both ordinary practice
 ## targets and live mobs; do not require a run, a roster or a wave entry.
@@ -235,19 +362,29 @@ func _drive(boy, i: int) -> void:
 	var to := Vector2(aim.x - boy.global_position.x, aim.z - boy.global_position.z)
 	var distance := to.length()
 	var reach := clampf(rig.melee_reach("right") * 0.78, 0.75, 1.45) if not ranged else 13.0
-	var secondary: bool = boy.skill_id == ID
-	var other: String = boy.skill_for(secondary)
-	var can_cast: bool = engaged and not other.is_empty() and other not in [ID, "summon_demon", "raise_dead"] and combat.skill_cooldown(secondary) <= 0.0
-	var close_cast := can_cast and other in ["bladestorm", "earthquake", "fire_nova", "phoenix", "soul_harvest"]
-	var stop := minf(reach, 3.5) if close_cast else reach
+	var stop := minf(reach, 4.0) if (engaged and _wants_close_cast(boy, i)) else reach
 	if not engaged: stop = 0.55
 	boy.update_input(to.normalized() if distance > stop else Vector2.ZERO, distance > stop + 4.0)
 	if not engaged:
 		if rig.phase in ["DRAWING", "HOLDING"]: rig.cancel_draw()
 		return
 	combat.aim_point = aim
-	if can_cast and (not close_cast or distance <= 4.0):
-		combat.begin_throw(secondary)
+	# Cast ready active spells across ALL hotbar boxes (F, G, 1, 2, 3, 4)!
+	if _cast_gaps[i] <= 0.0 and combat.stagger_time <= 0.0 and is_instance_valid(_world):
+		var ready_slot := _pick_ready_skill_slot(boy, i, distance)
+		if not ready_slot.is_empty():
+			var sk_id := str(boy.skill_for_slot(ready_slot))
+			var launched := false
+			if sk_id == "throw" and ready_slot in ["f", "g"]:
+				launched = combat.begin_throw(ready_slot == "g")
+			else:
+				launched = SkillRunner.launch_slot(_world, boy, ready_slot, aim, true)
+			if launched:
+				var cd := _slot_cooldown_for(boy, ready_slot, sk_id)
+				_member_cds[i][ready_slot] = cd
+				if ready_slot in ["f", "g"]:
+					combat.set_skill_cooldown(ready_slot == "g", cd)
+				_cast_gaps[i] = CAST_GAP_SECONDS
 	if distance > reach + 0.2 or boy.ability.active: return
 	if rig.staff_active:
 		boy.cast_staff_primary(_world, aim)

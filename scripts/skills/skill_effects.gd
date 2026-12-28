@@ -113,7 +113,7 @@ static func commit(actor, opening := true) -> Strike:
 		var boy_owner = actor.get_parent().get("caster") if is_instance_valid(actor.get_parent()) else null
 		if is_instance_valid(boy_owner) and is_instance_valid(boy_owner.get("roguelite")):
 			boy_mult = maxf(0.1, 1.0 + float(boy_owner.roguelite.engine.stat("minion_damage_mult")))
-		strike.power *= 0.25 * boy_mult
+		strike.power *= boy_mult
 	if effects.avatar_left > 0.0: strike.power *= 3.0
 	if effects.hidden and opening:
 		strike.origin = actor.get_aim_position()

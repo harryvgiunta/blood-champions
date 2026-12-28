@@ -17,6 +17,8 @@ var bonus: int
 var copy_index: int
 var copies: int
 var secondary: bool
+var triggered := false
+var pinned_origin := false
 var grapple_serial: int
 var strike
 var origin: Vector3
@@ -35,10 +37,11 @@ var _sphere := SphereShape3D.new()
 var _overlap := PhysicsShapeQueryParameters3D.new()
 
 func setup(scene: Node3D, caster, skill: String, handler, at: Vector3, point: Vector3,
-		rank: int, index: int, count: int, on_f: bool, opening) -> void:
+		rank: int, index: int, count: int, on_f: bool, opening,
+		is_triggered: bool = false, is_pinned_origin: bool = false) -> void:
 	world = scene
 	actor = caster
-	run = caster.roguelite
+	run = caster.bonus_run() if caster.has_method("bonus_run") else caster.roguelite
 	id = skill
 	_handler = handler
 	level = rank
@@ -46,6 +49,8 @@ func setup(scene: Node3D, caster, skill: String, handler, at: Vector3, point: Ve
 	copy_index = index
 	copies = count
 	secondary = on_f
+	triggered = is_triggered
+	pinned_origin = is_pinned_origin
 	strike = opening
 	if id == "grapple_hook": grapple_serial = actor.skill_effects.grapple.serial
 	elapsed = -index * ECHO_INTERVAL
@@ -85,9 +90,10 @@ func setup(scene: Node3D, caster, skill: String, handler, at: Vector3, point: Ve
 	_overlap.shape = _sphere
 
 func _physics_process(dt: float) -> void:
+	var cur_run = actor.bonus_run() if (is_instance_valid(actor) and actor.has_method("bonus_run")) else (actor.roguelite if is_instance_valid(actor) else null)
 	if not is_instance_valid(actor) or not actor.is_inside_tree() or not actor.authoritative \
 			or not actor.alive or actor.downed or actor.floor_pending or not actor.combat.damage_enabled \
-			or actor.roguelite != run or get_parent().is_queued_for_deletion():
+			or cur_run != run or get_parent().is_queued_for_deletion():
 		queue_free()
 		return
 	if _field != 0 and (not is_instance_valid(run) or not is_instance_valid(run.director) \

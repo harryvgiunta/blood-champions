@@ -1,6 +1,11 @@
 extends RefCounted
 ## Five-layer mesh effects. Presentation clocks never issue damage or advance a cast.
 const Stock = preload("res://scripts/vfx/mesh_vfx_materials.gd")
+const EnergyShader = preload("res://scripts/skills/skill_energy.gdshader")
+const NOISE_TEX = preload("res://assets/vfx/seamless_noise.png")
+const RUNE_TEX = preload("res://assets/vfx/rune_ring.png")
+const FLAME_TEX = preload("res://assets/vfx/flame_8x1.png")
+const SMOKE_TEX = preload("res://assets/vfx/smoke_8x1.png")
 const LAMPS := &"ability_spill_light"
 const EMITTERS := &"mesh_vfx_emitters"
 const EFFECTS := &"mesh_vfx_assemblies"
@@ -8,6 +13,13 @@ const MAX_LIGHTS := 4
 static var _process_stock: Dictionary = {}
 static var _spark_paints: Dictionary = {}
 static var _scale_curve: CurveTexture
+static var _billow_quad: QuadMesh
+static var _flame_mats: Dictionary = {}
+static var _smoke_mat: StandardMaterial3D
+static var _flame_ramp: Gradient
+static var _smoke_ramp: Gradient
+static var _billow_curve: Curve
+static var _cloud_mesh: ArrayMesh
 
 class Timing:
 	static func out_expo(t: float) -> float:
@@ -23,6 +35,8 @@ class Assembly extends Node3D:
 	var seconds := 1.2
 	var core_seconds := 0.65
 	var core: MeshInstance3D
+	var cloud: MeshInstance3D
+	var cloud_scale := Vector3.ONE
 	var flash: MeshInstance3D
 	var wave: MeshInstance3D
 	var mark: MeshInstance3D
@@ -43,6 +57,17 @@ class Assembly extends Node3D:
 			paint.set_shader_parameter(&"deformation", Vector3(1.0 + 0.10 * exp(-age * 22.0), 1.0 - 0.12 * exp(-age * 22.0), 1.0 + 0.10 * exp(-age * 22.0)))
 			paint.set_shader_parameter(&"dissolve_progress", Timing.erode(t))
 			if sweep != 0.0: core.rotation.y = sweep * Timing.out_expo(t)
+		if cloud != null:
+			var ct := clampf(age / (core_seconds * 1.12), 0.0, 1.0)
+			if ct >= 1.0:
+				cloud.queue_free()
+				cloud = null
+			else:
+				var c_ease := 1.0 - pow(1.0 - ct, 3.0)
+				cloud.scale = cloud_scale * lerpf(0.32, 1.18, c_ease)
+				cloud.position.y = radius * 0.14 * c_ease
+				cloud.rotation.y += delta * 0.75
+				(cloud.material_override as ShaderMaterial).set_shader_parameter(&"fade_mul", 1.0 - smoothstep(0.24, 1.0, ct))
 		if flash != null:
 			if age >= 0.065:
 				flash.queue_free()
@@ -329,6 +354,203 @@ static func slash(parent: Node3D, pose: Transform3D, colour: Color, size := 1.0)
 	sparks.finished.connect(root.queue_free, CONNECT_ONE_SHOT)
 	return root
 
+static func _ensure_billow_assets() -> void:
+	if _billow_quad != null:
+		return
+	_billow_quad = QuadMesh.new()
+	_billow_quad.size = Vector2(1.0, 1.0)
+	_smoke_mat = StandardMaterial3D.new()
+	_smoke_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_smoke_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_smoke_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	_smoke_mat.billboard_keep_scale = true
+	_smoke_mat.particles_anim_h_frames = 8
+	_smoke_mat.particles_anim_v_frames = 1
+	_smoke_mat.particles_anim_loop = false
+	_smoke_mat.vertex_color_use_as_albedo = true
+	_smoke_mat.albedo_texture = SMOKE_TEX
+	_smoke_mat.albedo_color = Color(0.18, 0.14, 0.13, 0.72)
+	_smoke_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_smoke_mat.disable_receive_shadows = true
+	_flame_ramp = Gradient.new()
+	_flame_ramp.set_color(0, Color(1.0, 0.82, 0.38, 0.0))
+	_flame_ramp.set_color(1, Color(0.26, 0.04, 0.015, 0.0))
+	_flame_ramp.add_point(0.08, Color(1.0, 0.74, 0.26, 0.66))
+	_flame_ramp.add_point(0.46, Color(0.96, 0.42, 0.09, 0.52))
+	_flame_ramp.add_point(0.78, Color(0.58, 0.12, 0.03, 0.24))
+	_smoke_ramp = Gradient.new()
+	_smoke_ramp.set_color(0, Color(0.75, 0.34, 0.16, 0.0))
+	_smoke_ramp.set_color(1, Color(0.18, 0.16, 0.16, 0.0))
+	_smoke_ramp.add_point(0.18, Color(0.58, 0.28, 0.18, 0.64))
+	_smoke_ramp.add_point(0.60, Color(0.24, 0.20, 0.20, 0.42))
+	_billow_curve = Curve.new()
+	_billow_curve.max_value = 1.8
+	_billow_curve.add_point(Vector2(0.0, 0.45))
+	_billow_curve.add_point(Vector2(0.28, 1.25))
+	_billow_curve.add_point(Vector2(1.0, 1.65))
+
+static func _flame_material(colour: Color) -> StandardMaterial3D:
+	_ensure_billow_assets()
+	var key := colour.to_html(false)
+	if not _flame_mats.has(key):
+		if _flame_mats.size() >= 64:
+			_flame_mats.clear()
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		m.billboard_keep_scale = true
+		m.particles_anim_h_frames = 8
+		m.particles_anim_v_frames = 1
+		m.particles_anim_loop = false
+		m.vertex_color_use_as_albedo = true
+		# Use soft cloud-shaped smoke atlas tinted saturated fire & additive so quads NEVER show hard edges!
+		m.albedo_texture = SMOKE_TEX
+		m.albedo_color = colour.lerp(Color(1.0, 0.46, 0.08), 0.52)
+		m.albedo_color.a = 0.62
+		m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		m.disable_receive_shadows = true
+		_flame_mats[key] = m
+	return _flame_mats[key]
+
+## Painterly billowing 8-frame fire & curling smoke puffs layered onto explosions.
+static func spawn_fire_puffs(parent: Node3D, colour: Color, radius: float,
+		flame_count := 14, smoke_count := 8) -> void:
+	if DisplayServer.get_name() == "headless" or not is_instance_valid(parent):
+		return
+	_ensure_billow_assets()
+	var r := clampf(radius, 0.45, 5.5)
+	if flame_count > 0:
+		var flames := CPUParticles3D.new()
+		flames.name = "FireBillows"
+		flames.mesh = _billow_quad
+		flames.material_override = _flame_material(colour)
+		flames.amount = clampi(flame_count, 4, 28)
+		flames.lifetime = clampf(0.44 + r * 0.08, 0.44, 0.80)
+		flames.lifetime_randomness = 0.26
+		flames.one_shot = true
+		flames.explosiveness = 0.94
+		flames.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+		flames.emission_sphere_radius = r * 0.34
+		flames.direction = Vector3.UP
+		flames.spread = 68.0
+		flames.initial_velocity_min = r * 0.95
+		flames.initial_velocity_max = r * 2.25
+		flames.gravity = Vector3(0.0, 1.55, 0.0)
+		flames.damping_min = 1.8
+		flames.damping_max = 3.0
+		flames.scale_amount_min = r * 0.50
+		flames.scale_amount_max = r * 0.92
+		flames.scale_amount_curve = _billow_curve
+		flames.color_ramp = _flame_ramp
+		flames.anim_speed_min = 0.85
+		flames.anim_speed_max = 1.2
+		flames.angle_min = -180.0
+		flames.angle_max = 180.0
+		flames.position = Vector3.UP * (r * 0.44)
+		flames.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(flames)
+		flames.emitting = true
+	if smoke_count > 0:
+		var smoke := CPUParticles3D.new()
+		smoke.name = "BlastSmoke"
+		smoke.mesh = _billow_quad
+		smoke.material_override = _smoke_mat
+		smoke.amount = clampi(smoke_count, 3, 20)
+		smoke.lifetime = clampf(0.68 + r * 0.12, 0.68, 1.18)
+		smoke.lifetime_randomness = 0.26
+		smoke.one_shot = true
+		smoke.explosiveness = 0.90
+		smoke.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+		smoke.emission_sphere_radius = r * 0.40
+		smoke.direction = Vector3.UP
+		smoke.spread = 64.0
+		smoke.initial_velocity_min = r * 0.85
+		smoke.initial_velocity_max = r * 1.95
+		smoke.gravity = Vector3(0.0, 1.25, 0.0)
+		smoke.damping_min = 1.3
+		smoke.damping_max = 2.3
+		smoke.scale_amount_min = r * 0.58
+		smoke.scale_amount_max = r * 1.08
+		smoke.scale_amount_curve = _billow_curve
+		smoke.color_ramp = _smoke_ramp
+		smoke.anim_speed_min = 0.85
+		smoke.anim_speed_max = 1.15
+		smoke.angle_min = -180.0
+		smoke.angle_max = 180.0
+		smoke.position = Vector3.UP * (r * 0.48)
+		smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(smoke)
+		smoke.emitting = true
+
+static func _build_cloud_mesh() -> ArrayMesh:
+	if _cloud_mesh != null:
+		return _cloud_mesh
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lobes := [
+		[Vector3(0.0, 0.36, 0.0), Vector3(0.58, 0.56, 0.58), 0.7],
+		[Vector3(0.46, 0.25, 0.14), Vector3(0.44, 0.38, 0.42), 1.9],
+		[Vector3(-0.44, 0.28, 0.22), Vector3(0.42, 0.40, 0.44), 3.1],
+		[Vector3(0.14, 0.26, -0.46), Vector3(0.45, 0.37, 0.41), 4.4],
+		[Vector3(-0.34, 0.24, -0.36), Vector3(0.40, 0.36, 0.40), 5.8],
+		[Vector3(0.28, 0.22, 0.42), Vector3(0.39, 0.34, 0.41), 7.2],
+		[Vector3(-0.10, 0.20, 0.46), Vector3(0.36, 0.32, 0.37), 8.5],
+		[Vector3(0.20, 0.66, -0.14), Vector3(0.40, 0.42, 0.38), 9.9],
+		[Vector3(-0.22, 0.62, 0.16), Vector3(0.37, 0.40, 0.36), 11.3],
+		[Vector3(0.02, 0.84, 0.04), Vector3(0.34, 0.37, 0.34), 12.7],
+		[Vector3(-0.42, 0.48, -0.06), Vector3(0.33, 0.35, 0.32), 14.1],
+	]
+	var rings := 10
+	var segs := 16
+	for lobe_def: Array in lobes:
+		var c: Vector3 = lobe_def[0]
+		var r: Vector3 = lobe_def[1]
+		var sd: float = lobe_def[2]
+		var grid: Array = []
+		for ri in rings + 1:
+			var v := float(ri) / float(rings)
+			var lat := (v - 0.5) * PI
+			var cl := cos(lat)
+			var sl := sin(lat)
+			var row: Array = []
+			for si in segs + 1:
+				var u := float(si) / float(segs)
+				var lon := u * TAU
+				var d := Vector3(cl * cos(lon), sl, cl * sin(lon))
+				var lump := 1.0 + 0.15 * sin(d.x * 3.8 + sd) * cos(d.y * 3.4 - sd * 0.7) \
+					+ 0.10 * sin(d.z * 4.5 + d.y * 2.9 + sd * 1.3)
+				var pos := c + Vector3(d.x * r.x, d.y * r.y, d.z * r.z) * lump
+				pos.y = maxf(-0.04, pos.y)
+				var n := Vector3(d.x / maxf(0.1, r.x), d.y / maxf(0.1, r.y), d.z / maxf(0.1, r.z)).normalized()
+				row.append([pos, n, Vector2(v, u * 2.0 - 1.0)])
+			grid.append(row)
+		for ri in rings:
+			for si in segs:
+				var a: Array = grid[ri][si]
+				var b: Array = grid[ri][si + 1]
+				var cc: Array = grid[ri + 1][si + 1]
+				var dd: Array = grid[ri + 1][si]
+				for vert: Array in [a, b, cc, a, cc, dd]:
+					st.set_normal(vert[1])
+					st.set_uv(vert[2])
+					st.set_uv2(Vector2(28.0, sd))
+					st.set_color(Color(0.95, 0.0, 0.0, 0.92))
+					st.add_vertex(vert[0])
+	_cloud_mesh = st.commit()
+	return _cloud_mesh
+
+static func _cloud_material(colour: Color) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = EnergyShader
+	m.set_shader_parameter(&"tint", colour)
+	m.set_shader_parameter(&"shadow_ink", Color.from_hsv(fposmod(colour.h - 0.04, 1.0), 0.90, 0.36))
+	m.set_shader_parameter(&"noise_tex", NOISE_TEX)
+	m.set_shader_parameter(&"rune_tex", RUNE_TEX)
+	m.set_shader_parameter(&"fade_mul", 1.0)
+	return m
+
 static func impact(parent: Node3D, at: Vector3, colour: Color, radius := 1.0,
 		normal := Vector3.UP, terrain := false) -> Assembly:
 	var root := Assembly.new()
@@ -338,13 +560,29 @@ static func impact(parent: Node3D, at: Vector3, colour: Color, radius := 1.0,
 	var up := normal.normalized() if not normal.is_zero_approx() else Vector3.UP
 	root.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, up)), at)
 	root.add_to_group(EFFECTS)
-	root.core = Stock.node(root, "impact_dome", Stock.material(colour), "Core")
-	(root.core.material_override as ShaderMaterial).set_shader_parameter(&"scale_punch", 0.0)
-	root.core.scale = Vector3(radius * 0.84, clampf(radius * 0.44, 0.35, 1.5), radius * 0.84)
-	root.flash = _flash(root, colour, clampf(radius * 0.7, 0.6, 1.7))
-	root.wave = Stock.node(root, "radial_shell", Stock.material(colour, Stock.RING), "Shockwave")
+	var yaw := fposmod(at.x * 3.17 + at.z * 5.29, TAU)
+	var blob_ink := Stock.material(colour)
+	blob_ink.set_shader_parameter(&"scale_punch", 0.0)
+	blob_ink.set_shader_parameter(&"hot_hdr", 2.9)
+	blob_ink.set_shader_parameter(&"mid_hdr", 1.4)
+	root.core = Stock.blob_node(root, blob_ink, "Core", 0.20)
+	root.core.scale = Vector3(radius * 0.62, clampf(radius * 0.56, 0.36, 1.75), radius * 0.62)
+	root.core.rotation.y = yaw
+	# Soft translucent volumetric fire-cloud shell enveloping the incandescent core!
+	if DisplayServer.get_name() != "headless" and radius >= 0.65:
+		root.cloud = MeshInstance3D.new()
+		root.cloud.name = "FireCloud"
+		root.cloud.mesh = _build_cloud_mesh()
+		root.cloud.material_override = _cloud_material(colour)
+		root.cloud.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.cloud_scale = Vector3(radius * 0.88, clampf(radius * 0.82, 0.52, 2.65), radius * 0.88)
+		root.cloud.scale = root.cloud_scale * 0.32
+		root.cloud.rotation.y = yaw + 0.9
+		root.add_child(root.cloud)
+	root.flash = _flash(root, colour, clampf(radius * 0.62, 0.5, 1.5))
+	root.wave = Stock.ring_node(root, Stock.material(colour, Stock.RING), "Shockwave")
 	root.wave.position.y = 0.045
-	root.wave.scale = Vector3(0.1, 0.22, 0.1)
+	root.wave.scale = Vector3(0.1, 0.18, 0.1)
 	if terrain and up.y >= 0.5:
 		var scorch := Stock.material(colour, Stock.RING)
 		scorch.set_shader_parameter(&"ground_stamp", true)
@@ -354,13 +592,16 @@ static func impact(parent: Node3D, at: Vector3, colour: Color, radius := 1.0,
 		root.mark.position.y = 0.025
 		root.mark.scale = Vector3.ONE * (radius * 0.72)
 	root.lamp = _light(root, colour, root.light_energy, minf(2.0 + radius, 5.5))
-	if root.lamp != null: root.lamp.position = Vector3.UP * 0.4
-	particles(root, "elongated_streak", colour, {"amount": 16, "life": 0.50,
-		"size": 0.65, "speed": minf(radius * 3.2, 8.0), "spread": 78.0})
-	particles(root, "sharp_splinter", colour, {"amount": 20, "life": 0.85,
-		"size": 0.30, "speed": minf(radius * 2.3, 6.5), "spread": 85.0})
-	var tail := particles(root, "diamond_ember", colour, {"amount": 9, "life": 1.15,
-		"size": 0.12, "speed": 1.0, "gravity": Vector3.UP * 0.2, "spread": 70.0})
+	if root.lamp != null: root.lamp.position = Vector3.UP * 0.45
+	var flames_n := 16 if radius >= 1.5 else 10 if radius >= 0.75 else 6
+	var smoke_n := 10 if radius >= 1.5 else 6 if radius >= 0.85 else 0
+	spawn_fire_puffs(root, colour, radius, flames_n, smoke_n)
+	particles(root, "elongated_streak", colour, {"amount": 14, "life": 0.48,
+		"size": 0.52, "speed": minf(radius * 3.2, 8.0), "spread": 78.0})
+	particles(root, "sharp_splinter", colour, {"amount": 12, "life": 0.75,
+		"size": 0.24, "speed": minf(radius * 2.2, 6.2), "spread": 85.0})
+	var tail := particles(root, "diamond_ember", colour, {"amount": 12, "life": 1.15,
+		"size": 0.13, "speed": 1.4, "gravity": Vector3.UP * 0.45, "spread": 74.0})
 	tail.finished.connect(root.queue_free, CONNECT_ONE_SHOT)
 	return root
 

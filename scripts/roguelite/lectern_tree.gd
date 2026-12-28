@@ -200,7 +200,7 @@ const NODES := {
 	"fire_ray": {
 		"branch": "pyromancy", "tier": 2, "kind": "skill", "shape": "skill", "skill": "fire_ray", "pos": Vector2(170, -355),
 		"name": "Fire Ray", "max_rank": 10, "base_cost": 110, "prereqs": {"fireball": 1},
-		"text": "Channel a searing beam of fire down your sightline.",
+		"text": "Channel a focused fire beam piercing up to 3 foes (+1 pierce every 3 levels).",
 	},
 	"flame_wall": {
 		"branch": "pyromancy", "tier": 2, "kind": "skill", "shape": "skill", "skill": "flame_wall", "pos": Vector2(-380, -355),
@@ -936,7 +936,7 @@ const NODES := {
 	"the_boys": {
 		"branch": "vitality", "tier": 2, "kind": "skill", "shape": "skill", "skill": "the_boys", "pos": Vector2(-90, -355),
 		"name": "The Bois", "max_rank": 10, "base_cost": 180, "prereqs": {"vitality": 2, "endurance": 2},
-		"text": "Summon high-speed copies. Requires Heartblood & Iron Lungs Lv 2.",
+		"text": "Summon exact copies of yourself with all active spells, gear, and bonuses. Requires Heartblood & Iron Lungs Lv 2.",
 	},
 	"vit_first_light": {
 		"branch": "vitality", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(115, -345),

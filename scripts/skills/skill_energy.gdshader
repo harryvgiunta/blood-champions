@@ -54,6 +54,7 @@ const int PINION = 24;
 const int ROCK_WAVE = 25;
 const int ORBIT_BLADE = 26;
 const int WING_FLAP = 27;
+const int BLOB = 28;
 
 varying float v_heat;
 varying float v_style;
@@ -61,6 +62,8 @@ varying float v_seed;
 varying float v_alpha;
 varying float v_t;
 varying float v_edge;
+varying float v_blob;
+varying vec3 v_local_pos;
 
 vec2 turn(vec2 p, float angle) {
 	float s = sin(angle);
@@ -212,6 +215,12 @@ void vertex() {
 		p.xz *= size_m;
 		p.y *= emerge;
 		fade = emerge * (1.0 - smoothstep(0.82, 1.0, t));
+	} else if (mode == BLOB) {
+		// Organic billowing fireball / plasma cloud: smooth multi-frequency boiling lobes.
+		float w1 = sin(p.x * 4.9 + seed * 3.1 + TIME * 5.2) * cos(p.y * 4.4 - TIME * 6.4 + seed) * sin(p.z * 4.6 - seed * 2.3 + TIME * 4.7);
+		float w2 = sin(p.x * 8.8 - p.z * 7.6 + TIME * 7.8 + seed * 5.0) * 0.45;
+		p += NORMAL * (w1 + w2) * 0.14;
+		fade = 1.0;
 	}
 
 	VERTEX = p;
@@ -221,6 +230,8 @@ void vertex() {
 	v_alpha = alpha * fade;
 	v_t = t;
 	v_edge = edge;
+	v_blob = mode == BLOB ? 1.0 : 0.0;
+	v_local_pos = p;
 }
 
 void fragment() {
@@ -230,7 +241,31 @@ void fragment() {
 	float alpha = v_alpha;
 	vec3 col;
 
-	if (v_style < 0.17) {
+	if (v_blob > 0.5) {
+		// Soft churning multi-lobe volumetric explosion fire/soul cloud (zero bubble outline!).
+		vec2 fp1 = vec2(v_local_pos.x * 0.88 + v_local_pos.z * 0.56 + v_seed * 0.19, v_local_pos.y * 1.18 - TIME * 1.65);
+		vec2 fp2 = vec2(v_local_pos.z * 1.48 - v_local_pos.x * 0.74 - v_seed * 0.27, v_local_pos.y * 2.25 - TIME * 2.55);
+		vec3 n1 = texture(noise_tex, fp1).rgb;
+		vec3 n2 = texture(noise_tex, fp2 + (n1.rg - 0.5) * 0.36).rgb;
+		float turb = n1.r * 0.56 + n2.g * 0.44;
+		float ndv = abs(dot(normalize(NORMAL), normalize(VIEW)));
+		float cool = 1.0 - fade_mul;
+		float soft_edge = smoothstep(0.08, 0.62, ndv + (turb - 0.46) * 0.56);
+		float core = clamp(ndv * 0.52 + turb * 0.64 + (1.0 - clamp(v_local_pos.y, 0.0, 1.2) * 0.34) * 0.30 - cool * 0.68, 0.0, 1.25);
+		if (v_style < 0.50) {
+			vec3 soot = mix(vec3(0.06, 0.038, 0.038), shadow_ink.rgb * 0.35, turb);
+			vec3 deep = mix(shadow_ink.rgb, tint.rgb * 0.94, smoothstep(0.16, 0.58, core));
+			vec3 hot = mix(tint.rgb, vec3(1.0, 0.88, 0.44), smoothstep(0.64, 1.08, core));
+			col = mix(soot, mix(deep, hot, smoothstep(0.42, 0.94, core)), smoothstep(0.08, 0.42, core));
+			col *= 0.86 + 0.58 * smoothstep(0.76, 1.18, core);
+		} else {
+			vec3 deep = mix(shadow_ink.rgb * 0.36, tint.rgb * 0.74, smoothstep(0.16, 0.62, core));
+			vec3 hot = mix(tint.rgb * 0.88, mix(tint.rgb, vec3(0.95, 0.78, 1.0), 0.52), smoothstep(0.68, 1.12, core));
+			col = mix(deep, hot, smoothstep(0.46, 0.96, core)) * (0.76 + 0.32 * smoothstep(0.76, 1.16, core));
+		}
+		float wisp_cut = smoothstep(0.10 + cool * 0.46, 0.56 + cool * 0.32, turb + ndv * 0.32);
+		alpha *= soft_edge * wisp_cut * 0.94;
+	} else if (v_style < 0.17) {
 		// Style 0: Rich saturated roaring volumetric fire / plasma curtain.
 		// Dark charcoal soot tip -> deep crimson -> blazing orange -> gold core (no white blowout!).
 		vec2 flow1 = vec2(v * 0.65 + v_seed * 0.13, u * 1.55 - TIME * 1.35);

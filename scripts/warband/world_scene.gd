@@ -255,6 +255,9 @@ func _notification(what: int) -> void:
 
 
 func _exit_tree() -> void:
+	var tree := get_tree()
+	if tree != null and tree.paused:
+		tree.paused = false
 	if CombatReceipts.local_hit_listener == _on_local_hit_feedback:
 		CombatReceipts.local_hit_listener = Callable()
 
@@ -432,6 +435,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				_hide_panels()
 				paperdoll.open(_local_player_id())
 			get_viewport().set_input_as_handled()
+		KEY_U:
+			if paperdoll.is_spellbook_open():
+				paperdoll.close()
+			else:
+				_hide_panels()
+				paperdoll.open_spellbook(_local_player_id())
+			get_viewport().set_input_as_handled()
 		KEY_ESCAPE:
 			if admin_console != null and admin_console.close_top():
 				get_viewport().set_input_as_handled()
@@ -452,6 +462,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_hide_panels()
 				get_viewport().set_input_as_handled()
 			else:
+				_open_menu()
+				get_viewport().set_input_as_handled()
+		KEY_P:
+			if not _panel_open():
 				_open_menu()
 				get_viewport().set_input_as_handled()
 		KEY_K:
@@ -595,6 +609,7 @@ func _build_menu() -> void:
 	# Above the HUD's own `LAYER` (6): the menu's dim must sit over the bars, and
 	# below the tips' 7, because the prompt under the crosshair is read over it.
 	layer.layer = 7
+	layer.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(layer)
 	menu = MenuScript.new()
 	menu.name = "WarbandMenu"
@@ -748,6 +763,8 @@ func _seat_warband() -> void:
 ## Only the session publishes new peers. Saved characters who are not connected
 ## have no body in the scene and receive no simulation, loot or run upgrades.
 func spawn_peer(peer: int, player_id: int, at: Variant = null):
+	if peer != 1 and get_tree() != null and get_tree().paused:
+		_set_world_paused(false)
 	var existing = controller.body_for_peer(peer)
 	if existing != null:
 		return existing
@@ -2320,10 +2337,35 @@ func _panel_open() -> bool:
 ## Escape opens the warband menu. The body keeps standing where it stood, but it
 ## stops taking commands while the ledger is up: a click on the ledger must never
 ## swing a weapon. `resumed` restores the body on every way the menu closes.
+func _can_pause_tree() -> bool:
+	if _client:
+		return false
+	if flow != null and flow.get("session") != null:
+		var session = flow.get("session")
+		var role := str(session.role()) if session.has_method("role") else "offline"
+		if role == "client":
+			return false
+		if role == "host" and session.has_method("peer_stats_list") \
+				and not (session.peer_stats_list() as Array).is_empty():
+			return false
+	return true
+
+
+func _set_world_paused(want_pause: bool) -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var should_pause := want_pause and _can_pause_tree()
+	tree.paused = should_pause
+	if menu != null:
+		menu.set_paused_state(should_pause)
+
+
 func _open_menu() -> void:
 	if menu == null:
 		return
 	menu.open()
+	_set_world_paused(true)
 	if controller != null:
 		if controller.input_enabled:
 			_panel_blocked_input = true
@@ -2331,6 +2373,7 @@ func _open_menu() -> void:
 
 
 func _on_menu_resumed() -> void:
+	_set_world_paused(false)
 	if controller != null and not _panel_open():
 		_panel_blocked_input = false
 		controller.input_enabled = true

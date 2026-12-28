@@ -349,6 +349,7 @@ func combat_and_lifecycle() -> void:
 	check(actor.combat.begin_melee(),"Grounded sliding still permits a sword swing")
 	await drive(2)
 	check(actor.slide.active and actor.rig.phase=="MELEE","Starting a grounded sword swing does not silently cancel the slide")
+	actor.one_health_grace_seconds = 0.0
 	actor.take_damage(1000.0,actor.slot+1)
 	# A campaign body goes DOWN on a lethal blow, and going down is what clears
 	# the slide; the finisher is the next blow that lands.

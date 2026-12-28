@@ -31,7 +31,8 @@ func begin(c) -> void:
 			return
 	var abilities = c.world.get("abilities") if is_instance_valid(c.world) else null
 	if is_instance_valid(abilities) and abilities.has_method("launch_skill_spell"):
-		var launched: Node3D = abilities.launch_skill_spell(c.actor, c.id, c.level, c.aim_point, c.strike)
+		var origin_at: Vector3 = c.origin if c.pinned_origin else Vector3.INF
+		var launched: Node3D = abilities.launch_skill_spell(c.actor, c.id, c.level, c.aim_point, c.strike, origin_at)
 		if c.id == "fire_ray" and is_instance_valid(launched):
 			_beam = launched
 			return
@@ -40,7 +41,7 @@ func begin(c) -> void:
 	# Standalone fallback (e.g. unit test without WarbandAbilities node).
 	var effect: Dictionary = def.get("effect", {})
 	var bonus := maxi(0, c.level - 1)
-	var per_level_dmg := 0.18 if c.id == "bone_spear" else 0.14
+	var per_level_dmg := 0.18 if c.id == "bone_spear" else (0.10 if c.id == "fire_ray" else 0.14)
 	var rank_bonus := ProcEngine.diminish(per_level_dmg * float(bonus), 0.75, 0.80)
 	var base_damage: float = AbilityRules.damage_for(def, c.actor.rig) * (1.0 + rank_bonus)
 	var element := str(def.get("element", "fire"))
@@ -81,11 +82,12 @@ func begin(c) -> void:
 		_done = true
 		return
 	if c.id == "fire_ray":
-		var dps := damage * 1.4
-		var life := 1.15 + 0.12 * float(bonus)
+		var dps := damage * 0.90
+		var life := 1.05 + 0.08 * float(bonus)
 		var tick := float(effect.get("tick_seconds", 0.2))
-		var reach := float(effect.get("range", 16.0)) + 0.75 * float(bonus)
-		var radius := maxf(0.05, float(effect.get("radius", 0.55)) + 0.04 * float(bonus) + float(plan.get("radius", 0.0)))
+		var reach := 13.5 + 0.50 * float(bonus)
+		var radius := maxf(0.05, 0.34 + 0.02 * float(bonus) + float(plan.get("radius", 0.0)) * 0.5)
+		var max_targets := 3 + floori(float(bonus) / 3.0) + int(plan.get("pierce", 0))
 		var ray := FireRay.new()
 		ray.ability_id = "fire_ray"
 		ray.strike = c.strike
@@ -94,7 +96,7 @@ func begin(c) -> void:
 		ray.set_hold_source(func() -> bool:
 			return is_instance_valid(actor_ref) and actor_ref.alive and not actor_ref.downed \
 				and (actor_ref.combat == null or actor_ref.combat.stagger_time <= 0.0))
-		ray.launch(c.actor, c.actor.combat, c.actor.rig, dps, life, tick, reach, radius, float(effect.get("stagger", 0.0)))
+		ray.launch(c.actor, c.actor.combat, c.actor.rig, dps, life, tick, reach, radius, float(effect.get("stagger", 0.0)), max_targets)
 		ray.open_ink(ray.beam_origin, ray.beam_direction)
 		_beam = ray
 		return

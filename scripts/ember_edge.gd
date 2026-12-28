@@ -49,7 +49,7 @@ func contact_damage(actor, hand: String, event: int) -> float:
 	# damage and secondary procs do not enter the weapon resolver at all.
 	if event == Traits.Hit.TICK:
 		damage *= 0.2
-	var run = actor.roguelite
+	var run = actor.bonus_run() if actor.has_method("bonus_run") else actor.roguelite
 	if run == null:
 		return damage
 	var engine = run.engine
@@ -96,7 +96,7 @@ func splash(actor, primary: Node3D, at: Vector3, damage: float, paid_fire: float
 	if left <= 0.0 or damage <= 0.0 or not at.is_finite() or not actor.authoritative or not actor.alive \
 			or actor.downed or not actor.combat.damage_enabled:
 		return
-	var run = actor.roguelite
+	var run = actor.bonus_run() if actor.has_method("bonus_run") else actor.roguelite
 	var in_run := run != null and is_instance_valid(run.director)
 	if in_run and paid_fire > 0.0 and primary.get("alive") == true \
 			and (primary.has_meta(&"admin_practice") or run.director.fortune_field(run, primary) >= 0):
@@ -147,6 +147,14 @@ func receive(actor, seconds: float) -> void:
 		or (actor.get("extra_skills") is Dictionary and (actor.extra_skills as Dictionary).values().has(ID))
 	_set_left(actor, clampf(seconds, 0.0, SECONDS) if actor.alive and not actor.downed \
 		and has_ember and actor.rig.weapon != "none" else 0.0)
+
+
+func copy_from(actor, other) -> void:
+	if other == null or float(other.left) <= 0.0 or not actor.alive or actor.downed or actor.rig.weapon == "none":
+		return
+	_damage = float(other._damage)
+	_radius = float(other._radius)
+	_set_left(actor, float(other.left))
 
 
 func _set_left(actor, seconds: float) -> void:

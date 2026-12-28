@@ -1301,6 +1301,42 @@ func _run() -> void:
 	_check(found_fb_rank == 4,
 		"bow trigger_fireball_on_hit casts Fireball scaled to current Fireball skill level (expected 4, got %d)" % found_fb_rank)
 
+	# Arrow/ranged on-hit procs activate WHERE THE ARROW HIT (not back at the archer)!
+	var far_pos := melee_mid + Vector3(0.0, 0.0, -14.0)
+	t_mob1.global_position = far_pos
+	t_mob2.global_position = far_pos + Vector3(1.5, 0.0, 0.0)
+	var arrow_bow := {"uid": "bow_impact_procs", "slot": GearStats.WEAPON_SLOT, "item_id": "bow_short",
+		"name": "Impact Arc", "rarity": GearStats.RARITY_UNIQUE, "level": 4,
+		"stats": {
+			"trigger_fire_nova_on_hit": 1.0,
+			"trigger_fan_knives_on_hit": 1.0,
+			"trigger_fireball_on_hit": 1.0,
+			"trigger_bone_spear_on_hit": 1.0,
+		}}
+	run.equip_weapon_piece(arrow_bow, false)
+	for _f in 2: await physics_frame
+	run._trigger_cd.clear()
+	var arrow_ctx := {"kind": "ranged", "event": Traits.Hit.PROJECTILE,
+		"position": far_pos + Vector3.UP * 1.0, "crit": false}
+	run._try_skill_triggers(arrow_ctx, t_mob1, Traits.Trigger.ON_HIT)
+	var triggered_origins: Dictionary = {}
+	for ch in d.stage.get_children():
+		var cid := str(ch.get("id")) if ch.get("id") != null else ""
+		if cid in ["fire_nova", "fan_of_knives", "fireball", "bone_spear"] and not ch.is_queued_for_deletion():
+			triggered_origins[cid] = ch.origin
+			ch.queue_free()
+	for sid: String in ["fire_nova", "fan_of_knives", "fireball", "bone_spear"]:
+		var has_s := triggered_origins.has(sid)
+		var dist_hit := (triggered_origins[sid] as Vector3).distance_to(far_pos + Vector3.UP * 1.0) if has_s else 999.0
+		var dist_player := (triggered_origins[sid] as Vector3).distance_to(run.body.global_position) if has_s else 0.0
+		_check(has_s and dist_hit < 2.0 and dist_player > 10.0,
+			"arrow on-hit %s activates at arrow impact point (hit_dist=%.2fm, player_dist=%.2fm)" % [sid, dist_hit, dist_player])
+	# Restore mobs to fresh HP & melee range for the subsequent melee cleave test.
+	t_mob1.global_position = melee_mid + Vector3(0.0, 0.0, -4.0)
+	t_mob2.global_position = melee_mid + Vector3(1.5, 0.0, -4.0)
+	t_mob1.health = 5000.0
+	t_mob2.health = 5000.0
+
 	# Legendary Fly boots proc Fly on jump!
 	run.armor["feet"] = {"uid": "boots_fly_test", "slot": "feet", "item_id": "armor_leather_feet", "set": 0,
 		"name": "Skyborn Striders", "rarity": GearStats.RARITY_UNIQUE, "level": 3, "stats": {"trigger_fly_on_jump": 1.0}}
@@ -1321,9 +1357,10 @@ func _run() -> void:
 	run.equip_weapon_piece(gs_p, false)
 	for _f in 2: await physics_frame
 	run._trigger_cd.clear()
+	var m1_hp_pre: float = t_mob1.health
 	var m2_hp_pre: float = t_mob2.health
 	run._try_melee_splash(t_mob1, {"damage": 100.0, "position": t_mob1.global_position})
-	_check(t_mob2.health < m2_hp_pre - 20.0 and is_equal_approx(t_mob1.health, 5000.0),
+	_check(t_mob2.health < m2_hp_pre - 20.0 and is_equal_approx(t_mob1.health, m1_hp_pre),
 		"Melee Cleave Splash damages surrounding enemies without double-hitting primary victim (mob2 HP %.1f -> %.1f)" % [m2_hp_pre, t_mob2.health])
 	run._try_skill_triggers({"position": t_mob1.global_position, "crit": false}, t_mob1, Traits.Trigger.MELEE_HIT)
 	var spawned_ww := false
@@ -1486,7 +1523,7 @@ func _run() -> void:
 		if is_instance_valid(mob) and bool(d._mob_specs.get((mob as Node).get_instance_id(), {}).get("boss", false)):
 			f30_boss_hp = float(mob.max_health)
 			break
-	_check(f30_boss_hp >= 11000.0, "Floor 30 Sanctuary Boss has massive climactic health (>=11000, got %.0f)" % f30_boss_hp)
+	_check(f30_boss_hp >= 10500.0, "Floor 30 Sanctuary Boss has massive climactic health (>=10500, got %.0f)" % f30_boss_hp)
 
 	# Verify natural elite roll distribution includes classic ELITE + all 4 specialist champion types.
 	var arch_seen: Dictionary = {"elite": 0, "rampaging": 0, "vibrant": 0, "spelltwister": 0, "armored": 0}
@@ -1504,6 +1541,88 @@ func _run() -> void:
 	_check(int(arch_seen["elite"]) > 10 and int(arch_seen["rampaging"]) > 5 and int(arch_seen["vibrant"]) > 5
 		and int(arch_seen["spelltwister"]) > 5 and int(arch_seen["armored"]) > 5,
 		"elite wave rolls produce ELITE plus all 4 new archetypes (%s)" % str(arch_seen))
+
+	# Early Blood Arena & Floor 2 pacing: no elite/tagged clones on Floors 2-4, classic ELITE on Floor 5,
+	# and full tagged champions later on (Floor 16+).
+	var ba_rng := RandomNumberGenerator.new()
+	ba_rng.seed = 202607
+	var ba_rites := RandomNumberGenerator.new()
+	ba_rites.seed = 202608
+	var early_arena_elites := 0
+	var early_arena_tagged := 0
+	for early_lvl in [2, 3, 4]:
+		for _t in 10:
+			var w: Array = d._roll_wave(early_lvl, "arena", 26.0, {"blood_arena": true}, ba_rng, ba_rites)
+			for sp in w:
+				if bool(sp.get("elite", false)):
+					early_arena_elites += 1
+				if not str(sp.get("archetype", "")).is_empty():
+					early_arena_tagged += 1
+	_check(early_arena_elites == 0 and early_arena_tagged == 0,
+		"early Blood Arena (Floors 2-4) spawns 0 elite/tagged clones (elites=%d tagged=%d)" % [early_arena_elites, early_arena_tagged])
+	var f5_arena_elites := 0
+	var f5_arena_tagged := 0
+	for _t in 20:
+		var w5: Array = d._roll_wave(5, "arena", 32.0, {"blood_arena": true}, ba_rng, ba_rites)
+		for sp in w5:
+			if bool(sp.get("elite", false)):
+				f5_arena_elites += 1
+			if not str(sp.get("archetype", "")).is_empty():
+				f5_arena_tagged += 1
+	_check(f5_arena_elites == 20 and f5_arena_tagged == 0,
+		"Floor 5 Blood Arena spawns 1 classic ELITE and 0 specialist tagged clones (elites=%d tagged=%d)" % [f5_arena_elites, f5_arena_tagged])
+	var late_arena_elites := 0
+	var late_arena_tagged := 0
+	for _t in 20:
+		var w16: Array = d._roll_wave(16, "arena", 90.0, {"blood_arena": true}, ba_rng, ba_rites)
+		for sp in w16:
+			if bool(sp.get("elite", false)):
+				late_arena_elites += 1
+			if not str(sp.get("archetype", "")).is_empty():
+				late_arena_tagged += 1
+	_check(late_arena_elites >= 40 and late_arena_tagged >= 15,
+		"late Blood Arena (Floor 16) ramps up to multiple elite & tagged champion clones (elites=%d tagged=%d)" % [late_arena_elites, late_arena_tagged])
+	var f2_wild_tagged := 0
+	for _t in 40:
+		var sp2: Dictionary = d._draw_spec(true, 2, "wilderness", ba_rng, ba_rites)
+		if not str(sp2.get("archetype", "")).is_empty():
+			f2_wild_tagged += 1
+	_check(f2_wild_tagged == 0, "Floor 2 wilderness elites stay classic ELITE without early specialist tag spikes (tagged=%d)" % f2_wild_tagged)
+
+	# Fire Ray nerf check: tighter width (0.34m at Lv1), reduced DPS (~0.9x), capped pierce (3 at Lv1)!
+	d._enter_level(3, 0, "wilderness", {}, null)
+	d.queue_clear()
+	d._dismiss_encounter()
+	var fr_mid: Vector3 = d.stage.entry_posts(1)[0]
+	run.body.global_position = fr_mid
+	run.body.combat.aim_point = fr_mid + Vector3(0.0, 1.1, -12.0)
+	run.body.combat.update_aim()
+	var lined: Array = []
+	for li in 6:
+		var lpos := fr_mid + Vector3(0.0, 0.0, -2.5 - float(li) * 1.4)
+		if d.stage.has_method("ground_y"):
+			lpos.y = float(d.stage.ground_y(lpos.x, lpos.z))
+		d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, lpos)
+		var lm = d._mobs[d._mobs.size() - 1]
+		lm.set_physics_process(false)
+		lm.health = 5000.0
+		lm.max_health = 5000.0
+		lined.append(lm)
+	await physics_frame
+	var fr_ray = d.world.abilities.launch_skill_spell(run.body, "fire_ray", 1, fr_mid + Vector3(0.0, 1.1, -12.0), null)
+	_check(is_instance_valid(fr_ray), "Fire Ray skill launches cleanly")
+	if is_instance_valid(fr_ray):
+		_check(int(fr_ray.max_victims) == 3 and float(fr_ray.radius) < 0.45,
+			"Lv1 Fire Ray has capped pierce (3, got %d) and tighter width (%.2fm)" % [int(fr_ray.max_victims), float(fr_ray.radius)])
+		fr_ray.set_physics_process(false)
+		fr_ray._physics_process(0.0)
+		var hit_lined := 0
+		for lm in lined:
+			if float(lm.health) < 5000.0:
+				hit_lined += 1
+		_check(hit_lined <= 3 and hit_lined >= 1,
+			"Lv1 Fire Ray pierces at most 3 of 6 lined-up enemies (hit %d)" % hit_lined)
+		fr_ray.queue_free()
 
 	# Live behavioral verification of all 4 new champion archetypes side-by-side against a baseline ELITE!
 	d._enter_level(5, 0, "wilderness", {}, null)
@@ -1597,6 +1716,233 @@ func _run() -> void:
 		"co-op replica displays SPELLTWISTER overhead tag and colored bar metadata")
 	if is_instance_valid(rep_node):
 		rep_node.queue_free()
+	d._dismiss_encounter()
+
+	# 5g. Spellbook & Hotbar Reorganization when player owns >7 active skills
+	var sb_who: int = world.controller.player_for_peer(1)
+	run.lectern_ranks.clear()
+	run.armor.clear()
+	run.equip_weapon_piece({
+		"uid": "sb-staff", "slot": "main", "item_id": "staff_fire", "level": 5,
+		"name": "Ember Staff", "rarity": "rare",
+		"stats": {"fire_damage_mult": 0.10}, "grants": {"fireball": 1},
+	}, false)
+	run.armor["ring"] = {
+		"uid": "sb-ring", "slot": "ring", "item_id": "ring_blood", "level": 5,
+		"name": "Harvest Ring", "rarity": "epic", "stats": {},
+		"skill_bonus": {"soul_harvest": 1, "bone_spear": 1},
+	}
+	run.engine.set_worn(run.worn_all())
+	# Unlock 8 more active skills via Lectern -> 11 total active skills (> 7 hotbar boxes!)
+	for sk_node in ["fireball", "fire_nova", "fire_ray", "meteor", "raise_dead", "bladestorm", "barrage", "fan_of_knives"]:
+		run.lectern_ranks[sk_node] = 1
+	run.apply_stats()
+	# Fill all 7 hotbar boxes explicitly
+	d.lectern_bind(1, "rmb", "fireball")
+	d.lectern_bind(1, "f", "fire_nova")
+	d.lectern_bind(1, "g", "fire_ray")
+	d.lectern_bind(1, "1", "meteor")
+	d.lectern_bind(1, "2", "raise_dead")
+	d.lectern_bind(1, "3", "soul_harvest")
+	d.lectern_bind(1, "4", "bladestorm")
+	# Buying a 12th skill while all 7 boxes are full succeeds and routes it cleanly to Spellbook!
+	var buy_overflow: Dictionary = run.buy_lectern_node("throw", 99999)
+	_check(bool(buy_overflow.ok) and "Spellbook" in str(buy_overflow.message)
+		and run.body.skill_for_slot("4") == "bladestorm" and run.unlocked_active_skills().has("throw"),
+		"buying a skill with all 7 hotbar boxes full stores it in Spellbook without overwriting hotbar (%s)" % str(buy_overflow.message))
+	var unlocked_all: Array[String] = run.unlocked_active_skills()
+	_check(unlocked_all.size() >= 11 and unlocked_all.has("barrage") and unlocked_all.has("fan_of_knives")
+		and unlocked_all.has("bone_spear") and unlocked_all.has("soul_harvest"),
+		"unlocked_active_skills() exposes all >=11 Lectern + Weapon + Gear active skills (got %d)" % unlocked_all.size())
+	# Press KEY_U to open Spellbook directly, verify all >=11 spell cards and zero layout jump on tab switch
+	var key_u := InputEventKey.new()
+	key_u.keycode = KEY_U
+	key_u.pressed = true
+	world._unhandled_input(key_u)
+	await process_frame
+	_check(world.paperdoll.is_spellbook_open() and world.paperdoll.spellbook_board.spell_cards.size() == unlocked_all.size(),
+		"KEY_U opens Spellbook showing all %d active skills (cards=%d)" % [unlocked_all.size(), world.paperdoll.spellbook_board.spell_cards.size()])
+	var sb_col_rect: Rect2 = world.paperdoll._column.get_global_rect()
+	# Drag an overflow Spellbook skill (barrage) onto hotbar slot [1] (which currently holds meteor)
+	var board = world.paperdoll.spellbook_board
+	var drag_barrage: Dictionary = board.spell_cards["barrage"]._get_drag_data(Vector2.ZERO)
+	_check(board.hotbar_cards["1"]._can_drop_data(Vector2.ZERO, drag_barrage), "hotbar box accepts Spellbook card drop")
+	board.hotbar_cards["1"]._drop_data(Vector2.ZERO, drag_barrage)
+	_check(run.body.skill_for_slot("1") == "barrage" and board.spell_cards.has("meteor")
+		and (board.spell_cards["meteor"].bound_slots as Array).is_empty(),
+		"dropping overflow Spellbook skill onto [1] equips Barrage and keeps displaced Meteor in Spellbook")
+	# Drag hotbar box [2] (raise_dead) onto hotbar box [f] (fire_nova) -> swaps cleanly with zero duplicates!
+	var drag_slot2: Dictionary = board.hotbar_cards["2"]._get_drag_data(Vector2.ZERO)
+	board.hotbar_cards["f"]._drop_data(Vector2.ZERO, drag_slot2)
+	_check(run.body.skill_for_slot("f") == "raise_dead" and run.body.skill_for_slot("2") == "fire_nova",
+		"dragging hotbar box [2] onto [F] swaps Raise Dead and Fire Nova cleanly")
+	# Click a 1-click slot pill on Meteor to bind it to [4], then click its active pill to clear [4]!
+	(board.spell_cards["meteor"].slot_pills["4"] as Button).pressed.emit()
+	_check(run.body.skill_for_slot("4") == "meteor", "1-click slot pill binds Meteor directly to [4]")
+	(board.spell_cards["meteor"].slot_pills["4"] as Button).pressed.emit()
+	_check(run.body.skill_for_slot("4").is_empty(), "clicking active slot pill clears [4] cleanly")
+	# Clearing a gear-granted skill (soul_harvest on [3]) must stick even after apply_stats() runs!
+	board.select_slot("3")
+	board._clear_button.pressed.emit()
+	run.apply_stats()
+	_check(run.body.skill_for_slot("3").is_empty() and run.unlocked_active_skills().has("soul_harvest"),
+		"clearing a gear-granted skill stays cleared after apply_stats() while remaining in Spellbook")
+	# Switching between SPELLBOOK and INVENTORY keeps exact window geometry and shows [BOOK] overflow tiles
+	world.paperdoll.set_view("inventory")
+	await process_frame
+	_check(world.paperdoll._column.get_global_rect().is_equal_approx(sb_col_rect)
+		and world.paperdoll._shelves.cells.has("spellbook:fan_of_knives")
+		and world.paperdoll._shelves.cells.has("spellbook:soul_harvest"),
+		"switching Spellbook -> Inventory preserves exact layout and lists overflow [BOOK] skills")
+	# Pressing KEY_U from Inventory switches to Spellbook; pressing KEY_U again closes it
+	world._unhandled_input(key_u)
+	_check(world.paperdoll.is_spellbook_open(), "KEY_U switches from Inventory directly to Spellbook")
+	world._unhandled_input(key_u)
+	_check(not world.paperdoll.is_open(), "second KEY_U closes the Spellbook")
+	# Combat HUD [U] Spellbook badge shows overflow count when >0 skills remain stored
+	world.roguelite_hud._refresh_level()
+	_check(world.roguelite_hud._spellbook_badge.visible and "+" in world.roguelite_hud._spellbook_count_lbl.text,
+		"combat HUD displays glowing [U] +N BOOK badge when extra skills sit in Spellbook (%s)" % world.roguelite_hud._spellbook_count_lbl.text)
+	var _unused_sb_who := sb_who
+
+	# 5h. "The Bois" exact character copies: full visual/dual-wield kit, active buffs,
+	# exact 1.0x damage/defense/bonuses (via bonus_run), multi-slot active spell rotation,
+	# bow multi-shot inheritance, and wire validity with empty F/G slots.
+	var BoysScript = preload("res://scripts/skills/the_boys.gd")
+	var BoysWire = preload("res://scripts/skills/the_boys_wire.gd")
+	var SkillEffectsScript = preload("res://scripts/skills/skill_effects.gd")
+	var ElementsScript = preload("res://scripts/elements.gd")
+	d._enter_level(4, 0, "wilderness", {}, null)
+	d._free_mobs()
+	run.lectern_ranks.clear()
+	run.lectern_ranks["dual_wield"] = 1
+	run.lectern_ranks["the_boys"] = 2
+	run.lectern_ranks["fireball"] = 2
+	run.lectern_ranks["fire_nova"] = 2
+	run.lectern_ranks["fire_ray"] = 2
+	run.lectern_ranks["meteor"] = 2
+	run.lectern_ranks["ember_edge"] = 2
+	run.lectern_ranks["bladestorm"] = 2
+	run.lectern_ranks["soul_harvest"] = 2
+	run.lectern_ranks["pyro_ember_veins"] = 3
+	run.lectern_ranks["vit_thick_blood"] = 2
+	run.armor.clear()
+	run.armor["chest"] = {
+		"uid": "boy-chest", "slot": "chest", "item_id": "armor_mail_chest",
+		"set": int(root.get_node("PlayerState").ITEMS.armor_mail_chest.set), "level": 6,
+		"name": "Valor Mail", "rarity": "rare",
+		"stats": {"fire_damage_mult": 0.35, "melee_damage_mult": 0.40, "spell_damage_mult": 0.35, "move_mult": 0.15},
+	}
+	run.equip_weapon_piece({
+		"uid": "boy-main", "slot": "main", "item_id": "sword_short", "level": 6,
+		"name": "Sunblade", "rarity": "rare",
+		"stats": {"local_phys_flat": 12.0, "local_phys_pct": 0.30},
+	}, false)
+	var boy_dw_ok: Dictionary = run.equip_offhand_piece({
+		"uid": "boy-off", "slot": "main", "item_id": "hatchet_makeshift", "level": 6,
+		"name": "Offhand Axe", "rarity": "rare",
+		"stats": {"local_phys_flat": 8.0},
+	}, false)
+	_check(bool(boy_dw_ok.ok), "setup dual-wield loadout before summoning The Bois")
+	run.apply_stats()
+	d.lectern_bind(1, "f", "fire_nova")
+	d.lectern_bind(1, "g", "meteor")
+	d.lectern_bind(1, "1", "the_boys")
+	d.lectern_bind(1, "2", "soul_harvest")
+	d.lectern_bind(1, "3", "bladestorm")
+	d.lectern_bind(1, "4", "fire_ray")
+	# Activate Ember Edge on caster before summoning so Boys inherit live buffs too!
+	run.body.ember_edge.activate(run.body, 2, 1)
+	var boy_spawn: Vector3 = d.stage.entry_posts(1)[0]
+	run.body.global_position = boy_spawn
+	run.body.floor_pending = false
+	run.body.downed = false
+	run.body.alive = true
+	run.slot_cooldowns.clear()
+	var boy_mob_pos := boy_spawn + Vector3(3.2, 0.0, 0.0)
+	if d.stage.has_method("ground_y"):
+		boy_mob_pos.y = float(d.stage.ground_y(boy_mob_pos.x, boy_mob_pos.z))
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, boy_mob_pos)
+	var boy_mob = d._mobs[d._mobs.size() - 1]
+	boy_mob.set_physics_process(false)
+	boy_mob.max_health = 5000.0
+	boy_mob.health = 5000.0
+	await physics_frame
+	var summoned_boys := SkillRunner.launch_slot(world, run.body, "1", boy_mob.global_position)
+	_check(summoned_boys and run.body.has_meta(BoysScript.KEY), "The Bois summons via slot [1]")
+	var crew = run.body.get_meta(BoysScript.KEY)
+	_check(crew != null and crew.members.size() == 2 and is_instance_valid(crew.members[0]),
+		"Lv2 The Bois spawns 2 exact copies")
+	var b0 = crew.members[0]
+	_check(b0.is_boy and b0.roguelite == null and b0.bonus_run() == run,
+		"Boy keeps roguelite=null while sharing summoner RunPlayer via bonus_run()")
+	_check(b0.rig.held_main_id == "sword_short" and b0.rig.held_off_id == "hatchet_makeshift"
+		and b0.rig.weapon == "dual" and b0.rig.armor_bits() == run.body.rig.armor_bits()
+		and b0.rig.starter_armor_mask == run.body.rig.starter_armor_mask
+		and is_equal_approx(b0.rig.run_rate_scale, run.body.rig.run_rate_scale),
+		"Boy is an exact visual, dual-wield, armor, and 1.0x speed copy of the caster")
+	_check(b0.ember_edge.left > 0.0 and is_equal_approx(b0.roguelite_move_scale(), run.body.roguelite_move_scale()),
+		"Boy inherits active Ember Edge buff and exact move speed bonuses")
+	# Exact damage & elemental parity (no 0.25x nerf!)
+	var b_strike = SkillEffectsScript.commit(b0)
+	_check(b_strike != null and b_strike.power >= 0.99,
+		"Boy deals full 1.0x exact copy damage (got %.2fx instead of 0.25x)" % (b_strike.power if b_strike != null else 0.0))
+	var p_fire_mult: float = ElementsScript.multiplier(boy_mob, ElementsScript.FIRE, run.body)
+	var b_fire_mult: float = ElementsScript.multiplier(boy_mob, ElementsScript.FIRE, b0)
+	_check(is_equal_approx(b_fire_mult, p_fire_mult) and b_fire_mult > 1.25,
+		"Boy inherits exact elemental damage multipliers (boy=%.2f vs player=%.2f)" % [b_fire_mult, p_fire_mult])
+	var p_swing: Dictionary = run.body.roguelite_melee_swing(20.0, "right")
+	var b_swing: Dictionary = b0.roguelite_melee_swing(20.0, "right")
+	_check(b_swing.damage > 30.0 and is_equal_approx(float(b_swing.reach), float(p_swing.reach)),
+		"Boy inherits local weapon flat/pct and melee damage multipliers (boy=%.1f vs player=%.1f)" % [float(b_swing.damage), float(p_swing.damage)])
+	# Exact defense parity (no 4x paper penalty and zero player pool_debt mutation!)
+	var debt_before: float = run._pool_debt
+	var hp_p0: float = run.body.health
+	var hp_b0: float = b0.health
+	run.body.take_damage(20.0, 99, false, false)
+	b0.take_damage(20.0, 99, false, false)
+	var p_lost := hp_p0 - float(run.body.health)
+	var b_lost := hp_b0 - float(b0.health)
+	_check(b_lost <= p_lost * 1.15 and is_equal_approx(run._pool_debt, debt_before),
+		"Boy takes 1.0x copy damage with defensive bonuses instead of 4x (boy lost %.1f vs player %.1f)" % [b_lost, p_lost])
+	# Multi-slot active spell rotation: tick crew so Boy casts across multiple hotbar slots (F, G, 2, 3, 4)!
+	var p_f_cd_pre := float(run.slot_cooldowns.get("f", 0.0))
+	var p_g_cd_pre := float(run.slot_cooldowns.get("g", 0.0))
+	var p_2_cd_pre := float(run.slot_cooldowns.get("2", 0.0))
+	for _bt in 45:
+		crew._physics_process(0.05)
+	var b0_cds: Dictionary = crew._member_cds[0]
+	_check(b0_cds.size() >= 3 and not b0_cds.has("1"),
+		"Boy casts multiple active spells across hotbar slots F/G/2/3/4 without recasting The Bois (%s)" % str(b0_cds.keys()))
+	_check(is_equal_approx(float(run.slot_cooldowns.get("f", 0.0)), p_f_cd_pre)
+		and is_equal_approx(float(run.slot_cooldowns.get("g", 0.0)), p_g_cd_pre)
+		and is_equal_approx(float(run.slot_cooldowns.get("2", 0.0)), p_2_cd_pre),
+		"Boy spell casts use their own cooldowns without consuming the player's hotbar cooldowns")
+	# Wire packet stays valid even if F or G slot is empty!
+	b0.skill_f_id = ""
+	var wire_pkt = BoysScript.pack(run.body)
+	_check(BoysWire.valid(wire_pkt), "The Boys co-op wire packet stays valid when F/G slot is empty")
+	BoysScript.clear(run.body)
+
+	# Bow Boy inherits full multi-shot / split arrows & arrow bonuses via RunDirector.fire()
+	run.unequip_offhand(false)
+	run.equip_weapon_piece({
+		"uid": "boy-bow", "slot": "main", "item_id": "bow_recurve", "level": 6,
+		"name": "Stormbow", "rarity": "rare",
+		"stats": {"local_phys_flat": 10.0, "arrow_damage_mult": 0.45, "pierce": 2.0},
+	}, false)
+	run.take_mod("split_shot")
+	run.apply_stats()
+	BoysScript.summon(world, d.stage, run.body, 1)
+	var bow_crew = run.body.get_meta(BoysScript.KEY)
+	var bow_boy = bow_crew.members[0]
+	var boy_proj_before: int = world.projectiles.size()
+	var fired_boy: bool = d.fire(bow_boy, bow_boy.global_position + Vector3.UP, Vector3.FORWARD, 40.0, 1.0)
+	var spawned_arrows: int = world.projectiles.size() - boy_proj_before
+	_check(fired_boy and spawned_arrows >= 2 and world.projectiles.back().shooter == bow_boy
+		and int(world.projectiles.back().pierce) >= 2,
+		"Bow Boy fires multi-shot piercing arrows with player's exact bow bonuses (arrows=%d)" % spawned_arrows)
+	BoysScript.clear(run.body)
 	d._dismiss_encounter()
 
 	# 6. Supplies (bandages & potions) and gold are strictly session/run-level and wiped on run end

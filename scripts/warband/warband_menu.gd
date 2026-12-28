@@ -59,6 +59,9 @@ var _sound_layer: VBoxContainer
 var _keys_layer: VBoxContainer
 var _notice: Label
 var _status: Label
+var _kicker_label: Label
+var _title_label: Label
+var _hint_label: Label
 var _coop_box: VBoxContainer
 var _coop_address: Label
 var _copy_button: Button
@@ -78,7 +81,7 @@ var _prior_mouse_mode := Input.MOUSE_MODE_VISIBLE
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# A menu must stay usable even if a host ever pauses the tree for it.
+	# A menu must stay usable while the world is paused.
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	z_index = 60
 	_build()
@@ -86,6 +89,35 @@ func _ready() -> void:
 	# first); repaint the mode row now that there is one to ask.
 	refresh()
 	visible = _open
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _open or not (event is InputEventKey) or not event.pressed or event.echo:
+		return
+	var key := event as InputEventKey
+	if key.keycode == KEY_ESCAPE:
+		if not back():
+			close()
+		get_viewport().set_input_as_handled()
+	elif key.keycode == KEY_P and _page == PAGE_MENU:
+		var focus := get_viewport().gui_get_focus_owner()
+		if focus is LineEdit or focus is TextEdit:
+			return
+		close()
+		get_viewport().set_input_as_handled()
+
+
+## Update the header and footer copy to reflect whether the world is paused (solo)
+## or still live (active co-op).
+func set_paused_state(is_paused: bool) -> void:
+	_build()
+	if _kicker_label != null:
+		_kicker_label.text = "BLOOD CHAMPIONS  ·  GAME PAUSED" if is_paused else "BLOOD CHAMPIONS"
+	if _title_label != null:
+		_title_label.text = "PAUSED" if is_paused else "CAMPAIGN MENU"
+	if _hint_label != null:
+		_hint_label.text = "Game paused. Press Escape, P, or Resume to continue." if is_paused \
+			else "Co-op active — the game continues while this menu is open."
 
 
 ## The world names what leaving this campaign means: the trail, the town, the
@@ -256,11 +288,11 @@ func _build() -> void:
 	_menu_layer = _column(_frame.body, "Menu")
 	var column := _menu_layer
 
-	var kicker := _label("BLOOD CHAMPIONS", 9, LedgerThemeScript.INK_MUTED)
-	column.add_child(kicker)
-	var title := _label("CAMPAIGN MENU", 24, LedgerThemeScript.INK)
-	title.add_theme_font_override("font", LedgerThemeScript.FONT_DISPLAY)
-	column.add_child(title)
+	_kicker_label = _label("BLOOD CHAMPIONS", 9, LedgerThemeScript.INK_MUTED)
+	column.add_child(_kicker_label)
+	_title_label = _label("CAMPAIGN MENU", 24, LedgerThemeScript.INK)
+	_title_label.add_theme_font_override("font", LedgerThemeScript.FONT_DISPLAY)
+	column.add_child(_title_label)
 
 	_notice = _label("", 11, LedgerThemeScript.BLOOD)
 	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -341,11 +373,11 @@ func _build() -> void:
 	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	column.add_child(spacer)
 
-	var hint := _label("The game continues while this menu is open.",
+	_hint_label = _label("The game continues while this menu is open.",
 		11, LedgerThemeScript.INK_MUTED)
-	hint.add_theme_font_override("font", LedgerThemeScript.FONT_ITALIC)
-	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	column.add_child(hint)
+	_hint_label.add_theme_font_override("font", LedgerThemeScript.FONT_ITALIC)
+	_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	column.add_child(_hint_label)
 	_status = _label("", 11, LedgerThemeScript.TEAL)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_status.custom_minimum_size = Vector2(0, 22)
