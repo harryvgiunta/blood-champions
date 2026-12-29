@@ -13,11 +13,13 @@ const PATCH_SEGMENTS := 12
 const PATCH_RINGS := 2
 const MAX_BURSTS := 14
 const MAX_WEAPON_STAINS := 8
+const MAX_BODY_SPLATS := 8
 ## Exact human skin, face, hair, beard and eye materials left untinted so blood
 ## coats worn armor and garments instead of turning a player's face or hair red.
 const UNTINTED_MATERIALS := [
 	"Naked_Skin", "Warband_Skin", "MI_Superhero_Male",
 	"MI_Eyes", "MI_Hair_1", "Warband_Hair", "Warband_Hair_Mass", "Warband_Beard",
+	"Forest_Ember",
 ]
 ## Death pools are the most important stains in a fight, so they get their own
 ## budget: the sixty-second spatter recycling never evicts the pool a corpse
@@ -447,10 +449,11 @@ func _enforce_cap(stain_owner, cap: int) -> void:
 
 # --- body and weapon stains ------------------------------------------------
 
-## Tints the rig's worn armor/garment surfaces via a shared `next_pass` shader
-## instead of spawning floating bone-attached decal meshes.
-func _stain_body(rig: Node3D, _at: Vector3, amount: float, headshot: bool,
-		lethal: bool, _scale: float, localized: bool = false) -> void:
+## Adds localized organic blood splots & drip streaks onto the rig's worn
+## armor/garment geometry at the actual hit spot via a shared `next_pass`
+## shader (never washes the entire character red!).
+func _stain_body(rig: Node3D, at: Vector3, amount: float, headshot: bool,
+		lethal: bool, scale: float, localized: bool = false) -> void:
 	var key := rig.get_instance_id()
 	var entry: Dictionary = _body_tints.get(key, {})
 	if entry.is_empty():
@@ -464,26 +467,146 @@ func _stain_body(rig: Node3D, _at: Vector3, amount: float, headshot: bool,
 			"life": lifetime,
 			"slots": [],
 			"wrapped_keys": {},
+			"splats": [],
+			"splat_seeds": [],
+			"splat_cursor": 0,
 		}
 	_apply_tint_surfaces(entry, rig)
 	if (entry.slots as Array).is_empty():
 		return
+	var base_r := clampf(0.19 + amount * 0.0022, 0.19, 0.27) * clampf(scale, 0.80, 1.15)
+	base_r = clampf(base_r, 0.17, 0.28)
+	if headshot:
+		base_r = clampf(base_r * 0.92, 0.16, 0.26)
+	elif lethal:
+		base_r = clampf(base_r * 1.08, 0.21, 0.29)
+	# Place splots on the actual outer torso/back/flank surface in unskinned mesh
+	# space (`VERTEX` in `blood_tint.gdshader`). Centering at (0, y, 0) buried
+	# the sphere inside hollow torsos and robes so almost nothing showed up.
+	var surface_hits := _body_surface_hits(entry, rig, at, headshot, lethal)
+	var base_strength := clampf(0.88 + amount * 0.004, 0.88, 1.0)
+	for hit_index in surface_hits.size():
+		var splot_r := base_r if hit_index == 0 else clampf(base_r * _rng.randf_range(0.82, 0.96), 0.15, 0.28)
+		var drip := _rng.randf_range(0.28, 0.56) if not localized else _rng.randf_range(0.16, 0.34)
+		_append_body_splot(entry, surface_hits[hit_index], splot_r, drip,
+			base_strength if hit_index == 0 else base_strength * _rng.randf_range(0.86, 1.0))
 	var remaining := float(entry.life) - float(entry.age)
 	var current_factor := clampf(remaining / Palette.FADE_SECONDS, 0.0, 1.0) \
 		if remaining < Palette.FADE_SECONDS else 1.0
-	var gain := clampf(0.18 + amount * 0.008, 0.18, 0.50)
-	if headshot:
-		gain += 0.10
-	if localized:
-		gain *= 0.85
-	var next_intensity := float(entry.intensity) * current_factor + gain
+	var prev_intensity := float(entry.intensity) * current_factor
+	var next_intensity := 0.90 if prev_intensity <= 0.01 else minf(1.0, prev_intensity + 0.05)
 	if lethal:
-		next_intensity = maxf(next_intensity, 0.85)
+		next_intensity = 1.0
 	entry.intensity = clampf(next_intensity, 0.0, 1.0)
 	entry.age = 0.0
 	entry.life = lifetime
+	_sync_body_splats(entry)
 	_set_tint_amount(entry, float(entry.intensity))
 	_body_tints[key] = entry
+
+
+func _body_rest_bounds(entry: Dictionary) -> AABB:
+	var combined := AABB()
+	var first := true
+	for slot: Dictionary in entry.slots:
+		var m := slot.get("mesh") as MeshInstance3D
+		if not is_instance_valid(m) or m.mesh == null:
+			continue
+		var b := m.get_aabb()
+		if b.size.length_squared() < 0.0001:
+			continue
+		if first:
+			combined = b
+			first = false
+		else:
+			combined = combined.merge(b)
+	return combined
+
+
+func _body_surface_hits(entry: Dictionary, rig: Node3D, world_at: Vector3,
+		headshot: bool, lethal: bool) -> Array[Vector3]:
+	var box := _body_rest_bounds(entry)
+	if box.size.length_squared() < 0.01:
+		var fallback := Vector3(0.0, 1.50 if headshot else 1.15, 0.16)
+		var out: Array[Vector3] = [fallback]
+		return out
+	var ref_mesh: MeshInstance3D = null
+	for slot: Dictionary in entry.slots:
+		var m := slot.get("mesh") as MeshInstance3D
+		if is_instance_valid(m) and m.is_inside_tree():
+			ref_mesh = m
+			break
+	var center := box.get_center()
+	var size := box.size
+	var half_x := size.x * 0.5
+	var half_z := size.z * 0.5
+	# Estimate vertical band from the hit relative to the rig height (not the
+	# posed/crouched mesh transform, which shifted `VERTEX` splots onto collars).
+	var t_y := 0.80 if headshot else _rng.randf_range(0.56, 0.72)
+	if not headshot and ref_mesh != null and is_instance_valid(rig) and rig.is_inside_tree():
+		var local_hit := ref_mesh.to_local(world_at)
+		var raw_t := (local_hit.y - box.position.y) / maxf(size.y, 0.1)
+		if raw_t > 0.25 and raw_t < 0.90:
+			t_y = clampf(lerpf(t_y, raw_t, 0.35), 0.42 if not lethal else 0.38, 0.76)
+	var hit_y := box.position.y + size.y * t_y
+	var hits: Array[Vector3] = []
+	var quadruped := size.z > size.x * 1.4 and size.z > size.y * 1.1
+	if quadruped:
+		var flank_x := half_x * 0.78
+		var span_z := size.z * 0.28
+		var z_a := center.z + _rng.randf_range(-span_z, span_z)
+		var z_b := center.z + _rng.randf_range(-span_z, span_z)
+		hits.append(Vector3(flank_x, hit_y, z_a))
+		hits.append(Vector3(-flank_x, clampf(hit_y + _rng.randf_range(-0.14, 0.14), box.position.y + size.y * 0.40, box.end.y - 0.12), z_b))
+		if lethal:
+			hits.append(Vector3(_rng.randf_range(-0.10, 0.10), box.position.y + size.y * 0.74, center.z + _rng.randf_range(-span_z, span_z)))
+		return hits
+	# Humanoid / robed bodies: place splots right on the outer front AND back
+	# torso/robe surfaces so blood reads cleanly from both combat and camera angles.
+	# Clamp X to the torso core so T-pose arm extents don't fling splots off-body.
+	var torso_x := minf(half_x * 0.34, 0.20)
+	var depth_z := minf(half_z * 0.86, 0.36)
+	var y_back := clampf(hit_y + _rng.randf_range(-0.10, 0.08), box.position.y + size.y * 0.42, box.end.y - 0.12)
+	var y_front := clampf(hit_y + _rng.randf_range(-0.10, 0.08), box.position.y + size.y * 0.42, box.end.y - 0.12)
+	hits.append(Vector3(_rng.randf_range(-torso_x, torso_x), y_front, center.z + depth_z))
+	hits.append(Vector3(_rng.randf_range(-torso_x, torso_x), y_back, center.z - depth_z))
+	if lethal:
+		var side := -1.0 if _rng.randf() < 0.5 else 1.0
+		hits.append(Vector3(side * torso_x * 1.15, box.position.y + size.y * _rng.randf_range(0.45, 0.70), center.z + _rng.randf_range(-depth_z * 0.5, depth_z * 0.5)))
+	return hits
+
+
+func _append_body_splot(entry: Dictionary, local_pos: Vector3, radius: float,
+		drip_len: float, strength: float) -> void:
+	var splats: Array = entry.splats
+	var seeds: Array = entry.splat_seeds
+	var v_splat := Vector4(local_pos.x, local_pos.y, local_pos.z, radius)
+	var v_seed := Vector4(_rng.randf_range(0.0, 99.0), drip_len, strength, 0.0)
+	if splats.size() < MAX_BODY_SPLATS:
+		splats.append(v_splat)
+		seeds.append(v_seed)
+	else:
+		var idx := int(entry.splat_cursor) % MAX_BODY_SPLATS
+		splats[idx] = v_splat
+		seeds[idx] = v_seed
+		entry.splat_cursor = (idx + 1) % MAX_BODY_SPLATS
+
+
+func _sync_body_splats(entry: Dictionary) -> void:
+	var splats: Array = entry.get("splats", [])
+	var seeds: Array = entry.get("splat_seeds", [])
+	var count := mini(splats.size(), MAX_BODY_SPLATS)
+	var packed_splats := PackedVector4Array()
+	var packed_seeds := PackedVector4Array()
+	packed_splats.resize(MAX_BODY_SPLATS)
+	packed_seeds.resize(MAX_BODY_SPLATS)
+	for i in MAX_BODY_SPLATS:
+		packed_splats[i] = splats[i] if i < count else Vector4.ZERO
+		packed_seeds[i] = seeds[i] if i < count else Vector4.ZERO
+	for pass_mat: ShaderMaterial in entry.passes:
+		pass_mat.set_shader_parameter(&"splat_count", count)
+		pass_mat.set_shader_parameter(&"splats", packed_splats)
+		pass_mat.set_shader_parameter(&"splat_seeds", packed_seeds)
 
 func _apply_tint_surfaces(entry: Dictionary, rig: Node3D) -> void:
 	var candidates := _tint_meshes(rig)
@@ -551,6 +674,11 @@ func _restore_body_tint(entry: Dictionary) -> void:
 				mesh_node.set_surface_override_material(surface, slot.orig)
 	(entry.slots as Array).clear()
 	(entry.wrapped_keys as Dictionary).clear()
+	if entry.has("splats"):
+		(entry.splats as Array).clear()
+	if entry.has("splat_seeds"):
+		(entry.splat_seeds as Array).clear()
+	_sync_body_splats(entry)
 	_set_tint_amount(entry, 0.0)
 
 func _tint_meshes(rig: Node3D) -> Array[MeshInstance3D]:
@@ -594,15 +722,22 @@ func _tint_meshes(rig: Node3D) -> Array[MeshInstance3D]:
 func _is_tintable_material(mat: Material) -> bool:
 	if mat == null:
 		return false
-	if mat is BaseMaterial3D:
-		var base := mat as BaseMaterial3D
-		if base.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or base.emission_enabled:
-			return false
 	var mat_name := str(mat.resource_name)
 	if mat_name in UNTINTED_MATERIALS:
 		return false
 	if mat_name.begins_with("Warband_Eye") or mat_name.begins_with("Warband_Beard"):
 		return false
+	if mat is BaseMaterial3D:
+		var base := mat as BaseMaterial3D
+		if base.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+			return false
+		# Skip emissive eyes, embers and flames without skipping creature skins/fur
+		# (e.g. `Fur_Beast`) that carry an emission map for subtle rim accents.
+		if base.emission_enabled:
+			var lower := mat_name.to_lower()
+			if lower.contains("eye") or lower.contains("iris") or lower.contains("ember") \
+					or lower.contains("glow") or lower.contains("flame") or lower.contains("fire"):
+				return false
 	return true
 
 ## An arrow carries a smear, not a blade coating: a wet skim on the shaft just
