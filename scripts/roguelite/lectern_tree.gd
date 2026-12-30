@@ -119,11 +119,30 @@ const WEAPON_IMPLICITS := {
 	"branch_heavy": {
 		"stats": {"knockback_mult": 0.25},
 	},
+	"mace_iron": {
+		"stats": {"knockback_mult": 0.25, "melee_reach": 0.20},
+	},
+	"mace_maul": {
+		"stats": {"knockback_mult": 0.35, "melee_reach": 0.30, "melee_damage_mult": 0.10},
+	},
 	# Javelin: long polearm reach + Grants Lv1 Throw.
 	"javelin_iron": {
 		"stats": {"melee_reach": 0.40},
 		"grants": {"throw": 1},
 		"default_f": "throw",
+	},
+	# Shields: distinct passive block, guard mitigation, and build-defining implicits.
+	"shield_wood": {
+		"stats": {"passive_block_chance": 0.10},
+	},
+	"shield_buckler": {
+		"stats": {"passive_block_chance": 0.12, "crit_chance": 0.05},
+	},
+	"shield_kite": {
+		"stats": {"passive_block_chance": 0.18, "damage_taken_flat": -2.0},
+	},
+	"shield_tower": {
+		"stats": {"passive_block_chance": 0.25, "damage_taken_flat": -4.0, "max_hp_flat": 35.0},
 	},
 }
 
@@ -167,6 +186,12 @@ const NODES := {
 		"branch": "pyromancy", "tier": 1, "kind": "skill", "shape": "skill", "skill": "ember_edge", "pos": Vector2(-410, -150),
 		"name": "Ember Edge", "max_rank": 10, "base_cost": 65, "prereqs": {"pyro_burn": 1},
 		"text": "Ignite your weapon attacks for 7s with splash fire damage.",
+	},
+	"pyro_overheat": {
+		"branch": "pyromancy", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(-590, -150),
+		"name": "Overheat", "max_rank": 10, "base_cost": 90, "prereqs": {"ember_edge": 1},
+		"per_rank": {"overheat_level": 1.0},
+		"text": "+5% attack speed per attack while Ember Edge is active (20s/stack). Starts at 5 max stacks (+2 max stacks/rank, 10 ranks). At max stacks, explode: take 10% max life & deal (weapon + Ember fire dmg) x rank in a huge fiery AoE.",
 	},
 	"pyro_reach": {
 		"branch": "pyromancy", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(240, -150),
@@ -294,8 +319,8 @@ const NODES := {
 	"bone_power": {
 		"branch": "necromancy", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(0, 0),
 		"name": "Ossuary Mastery", "max_rank": 10, "base_cost": 32, "prereqs": {},
-		"per_rank": {"spell_damage_mult": 0.10},
-		"text": "+10% spell & necromancy damage per rank.",
+		"per_rank": {"ossuary_chain_cap": 1.0},
+		"text": "Automatically chain-hook tether slain ragdoll corpses to you each level (+1 corpse slot per rank, up to 10). Grants +10% spell & necromancy damage per attached corpse — resets each floor so you must drag corpses behind you for the bonus.",
 	},
 	"necro_marrow": {
 		"branch": "necromancy", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-190, 0),
@@ -360,6 +385,12 @@ const NODES := {
 		"name": "Withering Hex", "max_rank": 5, "base_cost": 78, "prereqs": {"bone_power": 1},
 		"per_rank": {"spell_damage_mult": 0.08, "dot_damage_mult": 0.10},
 		"text": "+8% spell & +10% DoT damage per rank.",
+	},
+	"screaming_meatball": {
+		"branch": "necromancy", "tier": 2, "kind": "passive", "shape": "keystone", "pos": Vector2(215, -255),
+		"name": "The Screaming Meatball", "max_rank": 1, "base_cost": 165, "prereqs": {"bone_shrapnel": 1},
+		"per_rank": {"screaming_meatball": 1.0},
+		"text": "KEYSTONE (2H Mace + Gravity/Necro): Swings magnetically pull foes instead of knocking them back. Slain enemies large enough weld onto your mace for 20s (+5% size & +20% blunt dmg each), intercepting enemy projectiles like a writhing meat-shield. Scroll mid-swing to yeet the entire meatball forward like a bowling ball, flattening a line before detonating into bone shrapnel.",
 	},
 	"bone_prison": {
 		"branch": "necromancy", "tier": 2, "kind": "skill", "shape": "skill", "skill": "bone_prison", "pos": Vector2(-290, -355),
@@ -445,6 +476,24 @@ const NODES := {
 		"name": "Reaper's Toll", "max_rank": 1, "base_cost": 340, "prereqs": {"necro_blood_veil": 1},
 		"per_rank": {"flat_heal_on_kill": 6.0, "damage_wounded": 0.30, "max_hp_mult": -0.15},
 		"text": "KEYSTONE: +6 life on kill, +30% damage below half life, -15% max life.",
+	},
+	"necro_marrow_vessel": {
+		"branch": "necromancy", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(360, 0),
+		"name": "Undying Vessels", "max_rank": 8, "base_cost": 34, "prereqs": {},
+		"per_rank": {"minion_life_mult": 0.18},
+		"text": "+18% minion maximum life per rank.",
+	},
+	"necro_flesh_craft": {
+		"branch": "necromancy", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(630, -150),
+		"name": "Ossuary Fleshcraft", "max_rank": 5, "base_cost": 68, "prereqs": {"necro_marrow_vessel": 1},
+		"per_rank": {"minion_life_mult": 0.25, "minion_duration_mult": 0.10},
+		"text": "+25% minion maximum life & +10% minion duration per rank.",
+	},
+	"immolated_creations": {
+		"branch": "necromancy", "tier": 3, "kind": "passive", "shape": "keystone", "pos": Vector2(665, -455),
+		"name": "Immolated Creations", "max_rank": 1, "base_cost": 225, "prereqs": {"necro_flesh_craft": 1},
+		"per_rank": {"minion_immolation": 0.20},
+		"text": "KEYSTONE: Your minions (Demon, The Bois, Skeletons, etc.) blaze with fire, burning nearby enemies for 20% of their max life per second. Scales with Fire Damage, Damage over Time, and AoE Radius.",
 	},
 
 	# =========================================================================
@@ -584,7 +633,7 @@ const NODES := {
 	"avatar": {
 		"branch": "martial", "tier": 4, "kind": "skill", "shape": "skill", "skill": "avatar", "pos": Vector2(0, -720),
 		"name": "Avatar", "max_rank": 10, "base_cost": 310, "prereqs": {"melee_power": 3, "crit_mastery": 2},
-		"text": "Turn silver for 8s: +200% damage, -50% damage taken.",
+		"text": "Turn silver for 8s and LOSE CONTROL as an unstoppable autonomous berserker: +300% damage, +25% attack speed, +35% move speed, stagger immunity, and -50% damage taken.",
 	},
 	"martial_titan": {
 		"branch": "martial", "tier": 4, "kind": "passive", "shape": "notable", "pos": Vector2(210, -685),
@@ -609,6 +658,41 @@ const NODES := {
 		"name": "Iron Fortress", "max_rank": 1, "base_cost": 380, "prereqs": {"avatar": 1},
 		"per_rank": {"damage_taken_mult": -0.18, "max_hp_flat": 55.0, "attack_mult": -0.10},
 		"text": "KEYSTONE: -18% damage taken, +55 max life, -10% attack speed.",
+	},
+	"shield_wall": {
+		"branch": "martial", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(365, 0),
+		"name": "Bulwark Stance", "max_rank": 6, "base_cost": 35, "prereqs": {},
+		"per_rank": {"passive_block_chance": 0.05, "shield_damage_mult": 0.08},
+		"text": "+5% passive block chance & +8% damage while wielding a shield per rank.",
+	},
+	"shield_ricochet": {
+		"branch": "martial", "tier": 1, "kind": "skill", "shape": "skill", "skill": "shield_ricochet", "pos": Vector2(655, -105),
+		"name": "Shield Ricochet", "max_rank": 10, "base_cost": 60, "prereqs": {"shield_wall": 1},
+		"text": "Hurl a rebounding spectral shield that ricochets between foes (scales with melee & shield bonuses).",
+	},
+	"shield_thorns_notable": {
+		"branch": "martial", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(705, -355),
+		"name": "Spiked Boss", "max_rank": 4, "base_cost": 110, "prereqs": {"shield_ricochet": 1},
+		"per_rank": {"shield_thorns": 22.0, "block_heal_flat": 3.0, "trigger_shield_ricochet_on_block": 0.14},
+		"text": "Blocking with a shield erupts +22 thorns dmg, restores +3 life, and grants +14% chance on block to hurl Shield Ricochet per rank.",
+	},
+	"ks_aegis_juggernaut": {
+		"branch": "martial", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(695, -555),
+		"name": "Living Fortress", "max_rank": 1, "base_cost": 340, "prereqs": {"shield_thorns_notable": 1},
+		"per_rank": {"passive_block_chance": 0.25, "shield_thorns": 45.0, "shield_damage_mult": 0.35, "damage_taken_flat": -4.0, "move_mult": -0.08},
+		"text": "KEYSTONE: +25% passive block chance, +45 block thorns, +35% damage with a shield, -4 incoming dmg/hit, -8% move speed.",
+	},
+	"mace_velocity": {
+		"branch": "martial", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(-630, -150),
+		"name": "Kinetic Swing", "max_rank": 5, "base_cost": 68, "prereqs": {"attack_haste": 1},
+		"per_rank": {"attack_mult": 0.08, "knockback_mult": 0.18, "mace_launch_chance": 0.06},
+		"text": "2H Mace/Hammer: +8% attack speed, +18% knockback & +6% chance on kill to launch slain foes as frictionless glowing ragdoll corpses (scales knockback with attack speed; collisions deal weapon dmg).",
+	},
+	"mace_grand_slam": {
+		"branch": "martial", "tier": 2, "kind": "passive", "shape": "keystone", "pos": Vector2(-590, -355),
+		"name": "Grand Slam", "max_rank": 1, "base_cost": 165, "prereqs": {"mace_velocity": 1},
+		"per_rank": {"mace_launch_chance": 0.25, "mace_knockback_build": 1.0, "attack_mult": 0.10},
+		"text": "KEYSTONE (2H Mace/Hammer): +25% chance on kill to launch slain enemies as frictionless, slightly glowing ragdoll corpses blown across the arena. More attack speed = massively more knockback & launch speed; flying corpses deal full weapon damage to every enemy they slam into and can chain-launch kills!",
 	},
 
 	# =========================================================================
@@ -788,6 +872,12 @@ const NODES := {
 		"name": "Barrage", "max_rank": 10, "base_cost": 115, "prereqs": {"ranged_power": 1},
 		"text": "Unleash an epic storm of 9+ arrows across 3 fan volleys (+1 arrow & +10% dmg per level).",
 	},
+	"a10_warthog": {
+		"branch": "marksman", "tier": 2, "kind": "passive", "shape": "keystone", "pos": Vector2(145, -255),
+		"name": "The Medieval A-10 Warthog", "max_rank": 1, "base_cost": 165, "prereqs": {"extra_arrow": 1},
+		"per_rank": {"a10_warthog": 1.0, "fire_damage_mult": 0.15},
+		"text": "KEYSTONE (Bow + Recoil/Fire): Every arrow blasts you backward with jet-engine recoil, infuses fiery afterburner damage, and scales damage directly with your movement speed (+12% dmg/m/s + railgun pierce at high speed). Scroll to Full-Auto Mag Dump: cuts gravity to near-zero for 2s and fires 20 arrows in 0.5s!",
+	},
 	"mark_spellshot": {
 		"branch": "marksman", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(-530, -210),
 		"name": "Spellshot Quiver", "max_rank": 4, "base_cost": 115, "prereqs": {"ranged_power": 1},
@@ -937,6 +1027,16 @@ const NODES := {
 		"branch": "vitality", "tier": 2, "kind": "skill", "shape": "skill", "skill": "the_boys", "pos": Vector2(-90, -355),
 		"name": "The Bois", "max_rank": 10, "base_cost": 180, "prereqs": {"vitality": 2, "endurance": 2},
 		"text": "Summon exact copies of yourself with all active spells, gear, and bonuses. Requires Heartblood & Iron Lungs Lv 2.",
+	},
+	"temporal_afterimage": {
+		"branch": "vitality", "tier": 2, "kind": "skill", "shape": "skill", "skill": "temporal_afterimage", "pos": Vector2(-25, -250),
+		"name": "Temporal Afterimage", "max_rank": 10, "base_cost": 95, "prereqs": {"cast_haste": 1},
+		"text": "Leave a stationary ghostly clone for 6s (+0.5s/rank). Takes 300% increased damage, deals 25% damage, and fights with your normal attack + 1 random skill.",
+	},
+	"spectral_orbit": {
+		"branch": "vitality", "tier": 2, "kind": "skill", "shape": "skill", "skill": "spectral_orbit", "pos": Vector2(225, -250),
+		"name": "Spectral Orbit", "max_rank": 10, "base_cost": 105, "prereqs": {"vit_second_wind": 1},
+		"text": "Activate a 12s (+1s/rank) gyroscope aura: every attack, spell, and multishot projectile spawns a piercing spectral weapon on a tilted 3D electron-shell orbital plane shredding ground & aerial foes.",
 	},
 	"vit_first_light": {
 		"branch": "vitality", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(115, -345),
@@ -1367,6 +1467,7 @@ static func branch_for_weapon(weapon_id: String) -> String:
 				"dagger_ironwood", "dagger_iron", "dagger_throwing":
 			return "marksman"
 		"sword_makeshift", "sword_short", "sword_arming", "sword_great", \
+				"mace_iron", "mace_maul", \
 				"hatchet_makeshift", "axe_makeshift", "throwing_axe", "javelin_iron", \
 				"club_makeshift", "branch_heavy":
 			return "martial"
@@ -1374,7 +1475,7 @@ static func branch_for_weapon(weapon_id: String) -> String:
 		return "pyromancy"
 	if weapon_id.begins_with("bow_") or weapon_id.begins_with("xbow_") or weapon_id.begins_with("dagger_"):
 		return "marksman"
-	if weapon_id.begins_with("sword_") or weapon_id.begins_with("axe_") or weapon_id.begins_with("hatchet_") \
+	if weapon_id.begins_with("sword_") or weapon_id.begins_with("mace_") or weapon_id.begins_with("axe_") or weapon_id.begins_with("hatchet_") \
 			or weapon_id.begins_with("throwing_") or weapon_id.begins_with("javelin_"):
 		return "martial"
 	return "vitality"

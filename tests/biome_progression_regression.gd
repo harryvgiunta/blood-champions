@@ -442,8 +442,20 @@ func execute() -> void:
 		else:
 			run._advance(str(selected.biome), selected, false)
 	expect(visited == range(1, 31), "the real lifecycle visits all thirty stages")
+	var final_gates := gates()
+	var has_victory_gate := false
+	var has_loop_gate := false
+	for fg in final_gates:
+		var fp := Props.payload_of(fg)
+		if bool(fp.get("victory", false)):
+			has_victory_gate = true
+		if bool(fp.get("loop_advance", false)) and int(fp.get("target_loop", 0)) == 1:
+			has_loop_gate = true
+	expect(run.run_active and final_gates.size() == 2 and has_victory_gate and has_loop_gate,
+		"the final boss Warden's Hoard claim opens both Claim Victory and Begin Loop 1 portals")
+	expect(run.claim_victory(), "stepping through the Victory portal settles victory")
 	expect(not run.run_active and receipt.get("reason") == "victory" and receipt.get("level") == 30,
-		"the final boss Warden's Hoard claim ends the expedition in victory")
+		"the Victory portal ends the expedition in victory")
 	expect(run.stage == null and gates().is_empty(), "victory leaves no further ground or portal")
 	expect("Victory" in world.roguelite_hud._recap_title.text, "victory has its own visible outcome")
 	if not receipt.is_empty():

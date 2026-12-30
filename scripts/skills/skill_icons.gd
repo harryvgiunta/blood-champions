@@ -304,4 +304,23 @@ static func _figure(id: String) -> String:
 <path fill="#fff3d2" d="M41 44L43 49L45 44L48 49L51 44L53 49L55 44Z"/>
 <path fill="url(#fire)" d="M74 22L86 14L82 42L70 74L64 70L72 40Z"/>
 <path fill="#fff29a" d="M76 26L82 20L78 44L68 70Z"/>""" + _stamp(GLINT, "translate(80 18) scale(.7)")
+		"temporal_afterimage":
+			return """
+<ellipse cx="48" cy="76" rx="32" ry="10" fill="none" stroke="#82e8ff" stroke-width="3" opacity="0.85"/>
+<ellipse cx="48" cy="76" rx="22" ry="6" fill="none" stroke="#b98cff" stroke-width="2" opacity="0.9"/>
+<g opacity="0.48">""" + _stamp(SENTINEL, "translate(32 45) scale(.86)") + """</g>
+<g opacity="0.88">""" + _stamp(SENTINEL, "translate(56 47) scale(.94)") + """</g>
+<circle cx="48" cy="20" r="9" fill="#182742" stroke="#82e8ff" stroke-width="2.5"/>
+<path stroke="#fff5b0" stroke-width="2.5" stroke-linecap="round" d="M48 14V20L53 23"/>""" + _stamp(GLINT, "translate(74 26) scale(.7)")
+		"spectral_orbit":
+			return """
+<ellipse cx="48" cy="48" rx="38" ry="15" transform="rotate(-28 48 48)" fill="none" stroke="#62f2ff" stroke-width="3"/>
+<ellipse cx="48" cy="48" rx="38" ry="15" transform="rotate(28 48 48)" fill="none" stroke="#b67bff" stroke-width="3"/>
+<ellipse cx="48" cy="48" rx="24" ry="24" fill="none" stroke="#ffd966" stroke-width="2.2" opacity="0.75"/>
+<circle cx="48" cy="48" r="8" fill="#d6fcff" stroke="#244868" stroke-width="2"/>""" \
+				+ _stamp(KNIFE, "translate(18 28) rotate(-32) scale(.82)") \
+				+ _stamp(KNIFE, "translate(78 28) rotate(32) scale(.82)") \
+				+ _stamp(KNIFE, "translate(20 70) rotate(-145) scale(.82)") \
+				+ _stamp(KNIFE, "translate(76 70) rotate(145) scale(.82)") \
+				+ _stamp(GLINT, "translate(48 14) scale(.75)")
 	return ""

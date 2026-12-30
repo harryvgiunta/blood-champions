@@ -191,7 +191,9 @@ static func portal(parent: Node3D, at: Vector3, biome_id: String,
 	var reward := _reward_id(payload)
 	var glow := gate_glow(payload)
 	var contract: Dictionary = payload.get("contract", {})
-	model.setup(biome_id, glow, reward, str(payload.get("kind", contract.get("kind", "combat"))))
+	var visual_biome := "caves" if bool(payload.get("loop_advance", false)) else biome_id
+	var visual_kind := "boss" if bool(payload.get("loop_advance", false)) else str(payload.get("kind", contract.get("kind", "combat")))
+	model.setup(visual_biome, glow, reward, visual_kind)
 	# The plates hang clear above the lintel: a sign through a beam is a sign no
 	# one reads.
 	_plaque(root, biome_name, Vector3(0.0, 4.74, 0.0), glow,
@@ -220,6 +222,10 @@ static func _reward_id(payload: Dictionary) -> String:
 
 
 static func gate_glow(payload: Dictionary) -> Color:
+	if bool(payload.get("victory", false)) or bool((payload.get("contract", {}) as Dictionary).get("victory", false)):
+		return Color(1.0, 0.93, 0.56)
+	if bool(payload.get("loop_advance", false)) or bool((payload.get("contract", {}) as Dictionary).get("loop_advance", false)):
+		return Color(1.0, 0.22, 0.62)
 	if bool(payload.get("blood_arena", false)) or bool((payload.get("contract", {}) as Dictionary).get("blood_arena", false)):
 		return Color(1.0, 0.72, 0.16)
 	if bool(payload.get("risk", false)):

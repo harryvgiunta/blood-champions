@@ -30,6 +30,13 @@ const Traits = preload("res://scripts/attack_traits.gd")
 const DamageNumbers = preload("res://scripts/damage_numbers.gd")
 const Elements = preload("res://scripts/elements.gd")
 const SkillRunner = preload("res://scripts/skills/skill_runner.gd")
+const Meatball = preload("res://scripts/skills/screaming_meatball.gd")
+const Warthog = preload("res://scripts/skills/warthog_recoil.gd")
+const SpectralOrbit = preload("res://scripts/skills/spectral_orbit.gd")
+const TemporalAfterimage = preload("res://scripts/skills/temporal_afterimage.gd")
+const OssuaryChains = preload("res://scripts/skills/ossuary_chains.gd")
+const MaceKnockback = preload("res://scripts/skills/mace_knockback.gd")
+const ProcFx = preload("res://scripts/roguelite/proc_fx.gd")
 
 ## How often the standing bleed of Slippery Slope is applied. One tick per frame
 ## would be a hundred tiny damage numbers; four a second reads as a bleed.
@@ -44,6 +51,19 @@ const THROW_COATINGS := {"throw_fire": Elements.FIRE, "throw_nature": Elements.N
 ## How much of a body's pool one blow may take as a floor, so Bribe and Damage
 ## Seeker can hurt without ever deleting the body outright.
 const MIN_POOL := 25.0
+## Overheat (upgrade after Ember Edge): +5% attack speed per attack while Ember
+## Edge is active (20s/stack), starting at 5 max stacks (+2/level, 10 ranks).
+## Reaching max stacks detonates for 10% self max HP and huge AoE fire damage.
+const OVERHEAT_ATK_PER_STACK := 0.05
+const OVERHEAT_STACK_DURATION := 20.0
+const OVERHEAT_BASE_MAX_STACKS := 5
+const OVERHEAT_STACKS_PER_LEVEL := 2
+const OVERHEAT_SELF_HP_FRAC := 0.10
+const OVERHEAT_BASE_RADIUS := 8.5
+## "The Liar" Legendary Dagger — Uncapped Blade Growth:
+## Every consecutive hit adds +3% weapon length, +3% bleed, and +3% cleave force
+## for the rest of the wave (no cap).
+const LIAR_GROWTH_PER_HIT := 0.03
 
 var body = null
 var director = null
@@ -97,9 +117,13 @@ var _wave_live := false
 ## Seconds left on the kill-triggered buffs.
 var _damage_window := 0.0
 var _rate_window := 0.0
+## Remaining seconds for each active Overheat stack (each lasts 20s).
+var _overheat_timers: Array[float] = []
+var _liar_hits := {"right": 0, "left": 0}
 ## A deferred melee wound: `{target, left, total, source}` per hit.
 var _wounds: Array = []
 var extra_attacks := ExtraAttacks.new()
+var warthog_dump := Warthog.MagDumpController.new()
 
 
 func bind(owner_body, run_director, owner_peer: int, owner_player: int, main_weapon: String) -> void:
@@ -273,7 +297,8 @@ func inventory_snapshot() -> Dictionary:
 			"lectern_ranks": lectern_ranks.duplicate()},
 		"hotkeys": {"f": sk_f, "g": sk_g, "extra": hotkeys},
 		"state": {"kills": kills, "islands": islands, "rate_window": _rate_window,
-			"damage_window": _damage_window, "pool_debt": _pool_debt},
+			"damage_window": _damage_window, "pool_debt": _pool_debt,
+			"overheat_timers": _overheat_timers.duplicate()},
 	}
 
 
@@ -295,7 +320,7 @@ func restore_inventory(snapshot: Dictionary) -> bool:
 		changed = true
 	var next_off_id := str(gear.get("off_weapon_id", ""))
 	if next_off_id != off_weapon_id:
-		off_weapon_id = next_off_id if is_one_hand_melee_id(next_off_id) else ""
+		off_weapon_id = next_off_id if (is_one_hand_melee_id(next_off_id) or is_shield_id(next_off_id)) else ""
 		changed = true
 	var next_off_piece: Dictionary = gear.get("off_weapon_piece", {})
 	if next_off_piece != off_weapon_piece:
@@ -345,6 +370,13 @@ func restore_inventory(snapshot: Dictionary) -> bool:
 		_pool_debt = next_debt
 		_rate_window = maxf(0.0, float(state.get("rate_window", _rate_window)))
 		_damage_window = maxf(0.0, float(state.get("damage_window", _damage_window)))
+		var oh_raw: Variant = state.get("overheat_timers")
+		if oh_raw is Array:
+			_overheat_timers.clear()
+			for t_val in oh_raw:
+				var rem := float(t_val)
+				if rem > 0.0:
+					_overheat_timers.append(rem)
 	var hk: Variant = snapshot.get("hotkeys", {})
 	if hk is Dictionary and not (hk as Dictionary).is_empty() and is_instance_valid(body):
 		var hk_f := str(hk.get("f", ""))
@@ -364,6 +396,14 @@ func restore_inventory(snapshot: Dictionary) -> bool:
 
 func unbind() -> void:
 	clear_extra_attacks()
+	clear_meatball()
+	warthog_dump.reset()
+	if is_instance_valid(body):
+		SpectralOrbit.clear(body)
+		TemporalAfterimage.clear(body)
+		OssuaryChains.clear(body)
+		MaceKnockback.clear_all(body)
+	reset_liar_growth()
 	if engine != null:
 		engine.clear_crescent()
 	if body != null and is_instance_valid(body):
@@ -402,6 +442,8 @@ func _physics_process(delta: float) -> void:
 	if director != null and director.is_client():
 		_damage_window = maxf(0.0, _damage_window - delta)
 		_rate_window = maxf(0.0, _rate_window - delta)
+		_tick_overheat(delta)
+		_tick_meatball(delta)
 		_tick_slot_cooldowns(delta)
 		_apply_rate()
 		extra_attacks.advance(self, delta)
@@ -418,9 +460,12 @@ func _physics_process(delta: float) -> void:
 		_level_clock += delta
 	_damage_window = maxf(0.0, _damage_window - delta)
 	_rate_window = maxf(0.0, _rate_window - delta)
+	_tick_overheat(delta)
+	_tick_meatball(delta)
 	_tick_slot_cooldowns(delta)
 	_apply_rate()
 	extra_attacks.advance(self, delta)
+	warthog_dump.step(delta, body, self, director)
 	_apply_standing_drain(delta)
 	_apply_regen(delta)
 	_tick_effects(delta)
@@ -445,19 +490,20 @@ func _apply_rate() -> void:
 	rig.run_compact_rate = compact_rate
 	var base_atk: float = engine.stat("attack_mult") + (engine.stat("melee_attack_mult") if melee else 0.0)
 	var timed_add: float = timed_rate_multiplier() - 1.0
+	var overheat_atk: float = overheat_attack_speed_bonus()
 	var raw_rate: float = base_atk + timed_add + local_attack_speed()
 	var common_rate: float = maxf(EngineScript.MIN_ATTACK_SCALE,
-		(1.0 + EngineScript.diminish(raw_rate, 0.45, 0.65)) * compact_rate)
+		(1.0 + EngineScript.diminish(raw_rate, 0.45, 0.65) + overheat_atk) * compact_rate)
 	var want: float = common_rate * float(profile.get("attack_mult", 1.0))
 	var raw_spell_rate: float = engine.stat("attack_mult") + timed_add + local_attack_speed()
 	rig.run_spell_rate_scale = maxf(EngineScript.MIN_ATTACK_SCALE,
-		(1.0 + EngineScript.diminish(raw_spell_rate, 0.45, 0.65)) * compact_rate) * float(profile.get("attack_mult", 1.0))
+		(1.0 + EngineScript.diminish(raw_spell_rate, 0.45, 0.65) + overheat_atk) * compact_rate) * float(profile.get("attack_mult", 1.0))
 	if absf(float(rig.run_rate_scale) - want) > 0.0001:
 		rig.run_rate_scale = want
 	if rig.weapon == "dual":
 		var raw_off_rate: float = base_atk + timed_add + local_attack_speed("left")
 		var off_rate: float = maxf(EngineScript.MIN_ATTACK_SCALE,
-			(1.0 + EngineScript.diminish(raw_off_rate, 0.45, 0.65)) * compact_rate)
+			(1.0 + EngineScript.diminish(raw_off_rate, 0.45, 0.65) + overheat_atk) * compact_rate)
 		rig.run_off_rate_scale = off_rate * float(_melee_profile("left").get("attack_mult", 1.0))
 	if profile.get("item_kind") == "bow":
 		var draw := bow_draw_scale()
@@ -603,6 +649,12 @@ func apply_stats() -> void:
 		body.health = minf(float(body.health), pool)
 	body.refresh_stamina_limit()
 	_sync_gear_granted_slots()
+	OssuaryChains.trim_of(body, ossuary_chain_cap())
+	if not hand_has_liar("right"):
+		_liar_hits["right"] = 0
+	if not hand_has_liar("left"):
+		_liar_hits["left"] = 0
+	_sync_liar_visual()
 	_apply_rate()
 
 
@@ -635,26 +687,53 @@ static func is_one_hand_melee_id(id: String) -> bool:
 	return str((State.ITEMS[id] as Dictionary).get("category", "")) == "1h"
 
 
+static func is_shield_id(id: String) -> bool:
+	if id.is_empty() or not State.ITEMS.has(id):
+		return false
+	return str((State.ITEMS[id] as Dictionary).get("category", "")) == "shield"
+
+
 func can_dual_wield() -> bool:
 	if engine != null and engine.stat("dual_wield_unlock") > 0.0:
 		return true
 	return int(lectern_ranks.get("dual_wield", 0)) > 0
 
 
+func has_shield_equipped() -> bool:
+	return not off_weapon_id.is_empty() and is_shield_id(off_weapon_id) \
+		and is_one_hand_melee_id(weapon_id)
+
+
+func has_active_offhand() -> bool:
+	if off_weapon_id.is_empty() or not is_one_hand_melee_id(weapon_id):
+		return false
+	if is_shield_id(off_weapon_id):
+		return true
+	return can_dual_wield() and is_one_hand_melee_id(off_weapon_id)
+
+
+func shield_damage_bonus() -> float:
+	if engine == null:
+		return 0.0
+	var wielding_shield: bool = (is_instance_valid(body) and is_instance_valid(body.rig) and bool(body.rig.shield_equipped)) \
+		or has_shield_equipped()
+	return float(engine.stat("shield_damage_mult")) if wielding_shield else 0.0
+
+
 func worn_all() -> Dictionary:
 	var out: Dictionary = armor.duplicate()
 	if not weapon_piece.is_empty() and str(weapon_piece.get("item_id", "")) == weapon_id:
 		out[GearStats.WEAPON_SLOT] = weapon_piece
-	if can_dual_wield() and not off_weapon_piece.is_empty() \
-			and str(off_weapon_piece.get("item_id", "")) == off_weapon_id \
-			and is_one_hand_melee_id(weapon_id) and is_one_hand_melee_id(off_weapon_id):
+	if has_active_offhand() and not off_weapon_piece.is_empty() \
+			and str(off_weapon_piece.get("item_id", "")) == off_weapon_id:
 		out["off"] = off_weapon_piece
 	return out
 
 
 func _weapon_piece_for_hand(hand: String) -> Dictionary:
 	if hand == "left":
-		if can_dual_wield() and not off_weapon_piece.is_empty() and str(off_weapon_piece.get("item_id", "")) == off_weapon_id:
+		if can_dual_wield() and not off_weapon_piece.is_empty() \
+				and str(off_weapon_piece.get("item_id", "")) == off_weapon_id and is_one_hand_melee_id(off_weapon_id):
 			return off_weapon_piece
 		return {}
 	if not weapon_piece.is_empty() and str(weapon_piece.get("item_id", "")) == weapon_id:
@@ -697,7 +776,7 @@ func _granted_skills() -> Dictionary:
 		if imp.has("grants") and imp.grants is Dictionary:
 			for sk: String in imp.grants:
 				granted[sk] = maxi(int(granted.get(sk, 0)), int(imp.grants[sk]))
-	if can_dual_wield() and not off_weapon_id.is_empty() and is_one_hand_melee_id(off_weapon_id):
+	if has_active_offhand():
 		var off_imp := LecternTree.weapon_implicit(off_weapon_id)
 		if off_imp.has("grants") and off_imp.grants is Dictionary:
 			for sk: String in off_imp.grants:
@@ -763,8 +842,9 @@ func refund_lectern_node(node_id: String) -> Dictionary:
 		for slot_key in ["f", "g", "rmb", "1", "2", "3", "4"]:
 			if body.skill_for_slot(slot_key) == node_id:
 				body.bind_skill_slot(slot_key, "")
-	# Refunding the Dual Wield keystone stashes any run off-hand weapon safely back into pack.
-	if not can_dual_wield() and (not off_weapon_id.is_empty() or not off_weapon_piece.is_empty()):
+	# Refunding the Dual Wield keystone stashes any dual-wielded off-hand weapon (never a shield).
+	if not can_dual_wield() and not is_shield_id(off_weapon_id) \
+			and (not off_weapon_id.is_empty() or not off_weapon_piece.is_empty()):
 		unequip_offhand(true)
 	apply_stats()
 	var node: Dictionary = LecternTree.NODES[node_id]
@@ -985,6 +1065,45 @@ func equip_offhand_piece(piece: Dictionary, stash_previous: bool = true) -> Dict
 	return {"ok": true, "message": "Equipped %s in Off Hand!" % GearStats.display_name(next_piece)}
 
 
+## Equip a shield in Off-Hand (pairs with any 1H melee weapon; no Dual Wield needed).
+## When holding a 2H weapon, bow, or staff, packs the shield when `pack_if_2h` is true.
+func equip_shield_piece(piece: Dictionary, stash_previous: bool = true, pack_if_2h: bool = true) -> Dictionary:
+	var item_id := str(piece.get("item_id", ""))
+	if not is_shield_id(item_id):
+		return {"ok": false, "message": "That item is not a shield."}
+	var next_piece := piece.duplicate(true)
+	next_piece["slot"] = GearStats.SHIELD_SLOT
+	var next_uid := str(next_piece.get("uid", ""))
+	if not is_one_hand_melee_id(weapon_id):
+		if not pack_if_2h:
+			return {"ok": false, "message": "Equip a one-handed melee weapon to wield a shield."}
+		if not next_uid.is_empty():
+			packed_armor[next_uid] = next_piece
+		return {"ok": true, "packed": true,
+			"message": "Packed %s (equip a 1H weapon to wield it)." % GearStats.display_name(next_piece)}
+	var prev_piece := off_weapon_piece.duplicate(true)
+	if stash_previous and not prev_piece.is_empty():
+		var prev_uid := str(prev_piece.get("uid", ""))
+		if not prev_uid.is_empty() and prev_uid != next_uid:
+			packed_armor[prev_uid] = prev_piece
+	if not next_uid.is_empty():
+		packed_armor.erase(next_uid)
+	off_weapon_id = item_id
+	off_weapon_piece = next_piece
+	if engine != null:
+		engine.set_worn(worn_all())
+	if is_instance_valid(body):
+		if is_instance_valid(director) and director.has_method("_dress_weapon"):
+			director._dress_weapon(body, player_id, weapon_id)
+		elif is_instance_valid(body.rig):
+			body.rig.set_off_weapon("", 0, false)
+			body.rig.set_shield_variant(body.rig.shield_variant_for(item_id))
+			body.rig.set_shield(true)
+			body.rig.held_off_id = item_id
+	apply_stats()
+	return {"ok": true, "packed": false, "message": "Equipped %s!" % GearStats.display_name(next_piece)}
+
+
 func unequip_offhand(pack: bool = true) -> Dictionary:
 	if off_weapon_id.is_empty() and off_weapon_piece.is_empty():
 		return {}
@@ -999,8 +1118,12 @@ func unequip_offhand(pack: bool = true) -> Dictionary:
 	if is_instance_valid(body):
 		if is_instance_valid(director) and director.has_method("_dress_weapon"):
 			director._dress_weapon(body, player_id, weapon_id)
-		elif is_instance_valid(body.rig) and body.rig.has_method("clear_off_weapon"):
-			body.rig.clear_off_weapon()
+		elif is_instance_valid(body.rig):
+			if body.rig.has_method("clear_off_weapon"):
+				body.rig.clear_off_weapon()
+			if body.rig.has_method("set_shield"):
+				body.rig.set_shield(false)
+			body.rig.held_off_id = ""
 	apply_stats()
 	return removed
 
@@ -1343,12 +1466,16 @@ func pack_armor(piece: Dictionary) -> bool:
 	var uid := str(piece.get("uid", ""))
 	var slot := str(piece.get("slot", ""))
 	var is_weapon := slot == GearStats.WEAPON_SLOT
-	if uid.is_empty() or (not is_weapon and not GearStats.BASE.has(slot)) or packed_armor.has(uid) \
+	var is_shield := slot == GearStats.SHIELD_SLOT and is_shield_id(str(piece.get("item_id", "")))
+	if uid.is_empty() or (not is_weapon and not is_shield and not GearStats.BASE.has(slot)) or packed_armor.has(uid) \
 			or State.ITEMS.get(piece.item_id, {}).get("slot") != slot:
 		return false
 	if is_weapon:
 		if not Weapons.has(str(piece.item_id)) or str(weapon_piece.get("uid", "")) == uid \
 				or str(off_weapon_piece.get("uid", "")) == uid:
+			return false
+	elif is_shield:
+		if str(off_weapon_piece.get("uid", "")) == uid:
 			return false
 	elif str(armor_piece(slot).get("uid", "")) == uid:
 		return false
@@ -1360,10 +1487,13 @@ func equip_packed(uid: String, keep_displaced: bool = true) -> bool:
 	var piece: Dictionary = packed_armor.get(uid, {})
 	if piece.is_empty():
 		return false
-	if str(piece.get("slot", "")) == GearStats.WEAPON_SLOT:
+	var slot := str(piece.get("slot", ""))
+	if slot == GearStats.WEAPON_SLOT:
 		packed_armor.erase(uid)
 		return equip_weapon_piece(piece, keep_displaced)
-	var slot := str(piece.slot)
+	if slot == GearStats.SHIELD_SLOT and is_shield_id(str(piece.get("item_id", ""))):
+		var res := equip_shield_piece(piece, keep_displaced, false)
+		return bool(res.get("ok", false))
 	var displaced := armor_piece(slot)
 	packed_armor.erase(uid)
 	if keep_displaced and not displaced.is_empty():
@@ -1574,17 +1704,411 @@ func roll_extra_arrow(family: String) -> void:
 func spell_damage_multiplier() -> float:
 	if engine == null:
 		return 1.0
-	return maxf(0.0, 1.0 + engine.stat_for("staff", "spell_damage_mult") + _bonus_global("spell_damage_mult"))
+	return maxf(0.0, 1.0 + engine.stat_for("staff", "spell_damage_mult") + _bonus_global("spell_damage_mult") + ossuary_spell_damage_bonus())
 
 
 func spell_cast_scale() -> float:
-	return maxf(0.2, 1.0 + engine.stat_for("staff", "spell_cast_mult") + _bonus_global("cast_speed_mult")) if engine != null else 1.0
+	return maxf(0.2, 1.0 + engine.stat_for("staff", "spell_cast_mult") + _bonus_global("cast_speed_mult") + overheat_attack_speed_bonus()) if engine != null else 1.0
 
 
 func bow_draw_scale() -> float:
 	if engine == null:
 		return 1.0
-	return maxf(0.1, 1.0 + engine.stat_for("bow", "bow_draw_mult") + _bonus_global("bow_draw_mult"))
+	return maxf(0.1, 1.0 + engine.stat_for("bow", "bow_draw_mult") + _bonus_global("bow_draw_mult") + overheat_attack_speed_bonus())
+
+
+func overheat_level() -> int:
+	if engine == null:
+		return 0
+	return clampi(int(round(float(engine.stat("overheat_level")))), 0, 10)
+
+
+func overheat_max_stacks() -> int:
+	var lv := overheat_level()
+	return (OVERHEAT_BASE_MAX_STACKS + OVERHEAT_STACKS_PER_LEVEL * (lv - 1)) if lv > 0 else 0
+
+
+func overheat_stacks() -> int:
+	return _overheat_timers.size() if overheat_level() > 0 else 0
+
+
+func overheat_attack_speed_bonus() -> float:
+	return float(_overheat_timers.size()) * OVERHEAT_ATK_PER_STACK if overheat_level() > 0 else 0.0
+
+
+func _tick_overheat(delta: float) -> void:
+	if _overheat_timers.is_empty():
+		return
+	if overheat_level() <= 0 or is_downed():
+		_overheat_timers.clear()
+		return
+	var keep: Array[float] = []
+	for rem: float in _overheat_timers:
+		var next_rem := rem - delta
+		if next_rem > 0.0001:
+			keep.append(next_rem)
+	_overheat_timers = keep
+
+
+## Gain 1 Overheat stack (lasting 20s, +5% attack speed each) whenever the
+## player attacks while Ember Edge is active. Detonates at max stacks!
+func record_overheat_attack() -> bool:
+	var lv := overheat_level()
+	if lv <= 0 or is_downed() or not is_instance_valid(body):
+		return false
+	var edge = body.get("ember_edge")
+	if edge == null or float(edge.left) <= 0.0:
+		return false
+	if is_instance_valid(director) and director.is_client():
+		return false
+	_overheat_timers.append(OVERHEAT_STACK_DURATION)
+	var max_s := overheat_max_stacks()
+	if _overheat_timers.size() >= max_s:
+		_trigger_overheat_explosion(lv)
+		return true
+	_apply_rate()
+	return false
+
+
+func _trigger_overheat_explosion(lv: int) -> void:
+	_overheat_timers.clear()
+	_apply_rate()
+	if not is_instance_valid(body):
+		return
+	# 1. Self-damage: 10% of maximum life upon exploding!
+	var self_dmg: float = maxf(1.0, float(body.max_health) * OVERHEAT_SELF_HP_FRAC)
+	body.health = maxf(0.0, float(body.health) - self_dmg)
+	DamageNumbers.spawn(body, body.get_aim_position(), self_dmg, true)
+	# 2. Explosion base damage: (weapon_dmg + fire_dmg_from_ember) * level of skill!
+	var base_wep: float = Combat.throw_damage(body.rig) / Combat.THROW_DAMAGE if is_instance_valid(body.rig) else 20.0
+	var eff_local_pct := EngineScript.diminish(local_phys_pct(), 0.55, 0.35)
+	var weapon_dmg: float = (base_wep + local_phys_flat()) * (1.0 + eff_local_pct) * float(_profile.get("damage_mult", 1.0))
+	var edge = body.get("ember_edge")
+	var ember_fire := 0.0
+	if edge != null:
+		ember_fire = maxf(float(edge._damage), float(edge.contact_damage(body, "right", Traits.Hit.MELEE)))
+	var blast_damage: float = (weapon_dmg + ember_fire) * float(lv)
+	if is_instance_valid(director) and director.has_method("overheat_explosion"):
+		director.overheat_explosion(self, blast_damage, OVERHEAT_BASE_RADIUS)
+	if float(body.health) <= 0.001 and body.has_method("enter_downed"):
+		body.enter_downed(-1)
+
+
+func has_screaming_meatball() -> bool:
+	return engine != null and float(engine.stat("screaming_meatball")) > 0.0
+
+
+func is_wielding_mace() -> bool:
+	if is_instance_valid(body) and is_instance_valid(body.rig) and body.rig.has_method("is_mace"):
+		return bool(body.rig.is_mace())
+	return weapon_id in ["mace_iron", "mace_maul"]
+
+
+func screaming_meatball_active() -> bool:
+	return has_screaming_meatball() and is_wielding_mace()
+
+
+func has_mace_grand_slam() -> bool:
+	return engine != null and float(engine.stat("mace_knockback_build")) > 0.0
+
+
+func mace_launch_chance() -> float:
+	if engine == null:
+		return 0.0
+	return clampf(float(engine.stat("mace_launch_chance")), 0.0, 0.95)
+
+
+func has_mace_knockback_build() -> bool:
+	return mace_launch_chance() > 0.0 or has_mace_grand_slam()
+
+
+## Strictly requires wielding a 2H Mace/Hammer (`mace_iron`, `mace_maul`, or Unique 2H Maul).
+func mace_knockback_active() -> bool:
+	return is_wielding_mace() and has_mace_knockback_build()
+
+
+## Total attack-speed factor feeding 2H Mace knockback & ragdoll launch velocity.
+func mace_attack_speed_factor() -> float:
+	if engine == null:
+		return 1.0
+	var raw: float = float(engine.stat("attack_mult")) + float(engine.stat("melee_attack_mult")) \
+		+ (timed_rate_multiplier() - 1.0) + local_attack_speed("right") + overheat_attack_speed_bonus()
+	var avatar_add := 0.0
+	if is_instance_valid(body) and is_instance_valid(body.rig):
+		avatar_add = maxf(0.0, float(body.rig.avatar_rate) - 1.0)
+	return maxf(0.5, (1.0 + raw + avatar_add) * float(engine.stat("compact_rate_factor")))
+
+
+func mace_knockback_speed_mult() -> float:
+	return MaceKnockback.compute_knockback_scale(mace_attack_speed_factor(), has_mace_grand_slam())
+
+
+func mace_launch_speed() -> float:
+	var kb_stat := float(engine.stat("knockback_mult")) if engine != null else 0.0
+	return MaceKnockback.compute_launch_speed(mace_attack_speed_factor(), kb_stat, has_mace_grand_slam())
+
+
+## True weapon damage of the player's equipped 2H Mace for flying ragdoll collisions.
+func mace_weapon_damage() -> float:
+	var base_wep: float = float(body.rig.swing_damage("right")) if (is_instance_valid(body) and is_instance_valid(body.rig)) else 32.0
+	if engine == null:
+		return base_wep
+	var profile := _melee_profile("right")
+	var raw_off: float = float(engine.stat("damage_mult")) + float(engine.stat("melee_damage_mult")) \
+		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0)
+	var eff_off: float = maxf(0.5, 1.0 + EngineScript.diminish(raw_off, 0.65, 1.35)) \
+		* float(engine.stat("compact_damage_factor"))
+	var eff_local: float = 1.0 + EngineScript.diminish(local_phys_pct("right"), 0.55, 0.35)
+	return (base_wep + local_phys_flat("right")) * eff_local * eff_off * float(profile.get("damage_mult", 1.0))
+
+
+## On-death proc for 2H Maces: killing an enemy has a chance to blast their slain
+## ragdoll corpse backward as a frictionless, slightly glowing missile that slams
+## other enemies for full weapon damage. Never insta-kills living enemies.
+func try_mace_knockback_launch(target: Node3D, force_proc := false) -> Node3D:
+	if not mace_knockback_active() or not is_instance_valid(body) or not is_instance_valid(target):
+		return null
+	if target.get("alive") == true:
+		return null
+	if target.has_meta(&"mace_launched") or target.has_meta(&"admin_practice"):
+		return null
+	var chance := mace_launch_chance()
+	if not force_proc:
+		if chance <= 0.0 or engine == null or engine.rng.randf() >= chance:
+			return null
+	var wep_dmg := mace_weapon_damage()
+	var launch_spd := mace_launch_speed()
+	var body_pos: Vector3 = body.global_position
+	var away: Vector3 = target.global_position - body_pos
+	away.y = 0.0
+	var rig = body.get("rig")
+	var fwd: Vector3 = -rig.global_basis.z if is_instance_valid(rig) else Vector3.FORWARD
+	fwd.y = 0.0
+	var away_n: Vector3 = away.normalized() if away.length_squared() > 0.001 else (fwd.normalized() if fwd.length_squared() > 0.001 else Vector3.FORWARD)
+	var fwd_n: Vector3 = fwd.normalized() if fwd.length_squared() > 0.001 else away_n
+	var launch_dir: Vector3 = away_n * 0.75 + fwd_n * 0.25
+	launch_dir = launch_dir.normalized() if launch_dir.length_squared() > 0.001 else away_n
+
+	var stage: Node3D = director.stage as Node3D if (is_instance_valid(director) and is_instance_valid(director.stage)) else body.get_parent() as Node3D
+	if not is_instance_valid(stage):
+		return null
+	target.set_meta(&"mace_launched", true)
+	var grand := has_mace_grand_slam()
+	return MaceKnockback.launch_corpse(
+		stage, body, self, director, target, launch_dir, launch_spd, wep_dmg,
+		grand, chance * 0.55 if grand else 0.0, 0)
+
+
+## --- "The Liar" Legendary Dagger (Uncapped Blade Growth) ---
+
+func hand_has_liar(hand := "right") -> bool:
+	var piece: Dictionary = off_weapon_piece if (hand == "left" and has_active_offhand()) else (weapon_piece if hand == "right" else {})
+	if piece.is_empty():
+		return false
+	if str(piece.get("unique_id", "")) == "the_liar":
+		return true
+	var st: Variant = piece.get("stats")
+	return st is Dictionary and float((st as Dictionary).get("liar_growth", 0.0)) > 0.0
+
+
+func has_any_liar() -> bool:
+	return hand_has_liar("right") or hand_has_liar("left")
+
+
+func liar_hits(hand := "right") -> int:
+	return int(_liar_hits.get(hand, 0)) if hand_has_liar(hand) else 0
+
+
+func liar_length_mult(hand := "right") -> float:
+	return 1.0 + LIAR_GROWTH_PER_HIT * float(liar_hits(hand))
+
+
+func liar_bleed_bonus(hand := "right") -> float:
+	return LIAR_GROWTH_PER_HIT * float(liar_hits(hand))
+
+
+func liar_cleave_force_mult(hand := "right") -> float:
+	return 1.0 + LIAR_GROWTH_PER_HIT * float(liar_hits(hand))
+
+
+func record_liar_hit(hand := "right") -> int:
+	if not hand_has_liar(hand):
+		return 0
+	var next: int = int(_liar_hits.get(hand, 0)) + 1
+	_liar_hits[hand] = next
+	_sync_liar_visual()
+	return next
+
+
+func reset_liar_growth() -> void:
+	_liar_hits["right"] = 0
+	_liar_hits["left"] = 0
+	_sync_liar_visual()
+
+
+func _sync_liar_visual() -> void:
+	if not is_instance_valid(body) or not is_instance_valid(body.rig):
+		return
+	if body.rig.has_method("set_dagger_length_scale"):
+		body.rig.set_dagger_length_scale("right", liar_length_mult("right") if hand_has_liar("right") else 1.0)
+		body.rig.set_dagger_length_scale("left", liar_length_mult("left") if hand_has_liar("left") else 1.0)
+
+
+func meatball_cluster() -> Node3D:
+	return Meatball.active_cluster(body)
+
+
+func meatball_count() -> int:
+	var cluster := Meatball.active_cluster(body)
+	return int(cluster.call("count")) if cluster != null else 0
+
+
+func meatball_size_multiplier() -> float:
+	return 1.0 + Meatball.SIZE_PER_BODY * float(meatball_count())
+
+
+func meatball_blunt_bonus() -> float:
+	return Meatball.BLUNT_PER_BODY * float(meatball_count())
+
+
+func has_meatball_loaded() -> bool:
+	return screaming_meatball_active() and meatball_count() > 0
+
+
+func clear_meatball() -> void:
+	var cluster := Meatball.active_cluster(body)
+	if cluster != null:
+		cluster.call("clear")
+	if is_instance_valid(body) and is_instance_valid(body.rig):
+		body.rig.meatball_size_mult = 1.0
+		body.rig.meatball_radius_bonus = 0.0
+
+
+func _tick_meatball(delta: float) -> void:
+	if not is_instance_valid(body):
+		return
+	var cluster := Meatball.active_cluster(body)
+	if cluster == null:
+		if is_instance_valid(body.rig) and (body.rig.meatball_size_mult != 1.0 or body.rig.meatball_radius_bonus != 0.0):
+			body.rig.meatball_size_mult = 1.0
+			body.rig.meatball_radius_bonus = 0.0
+		return
+	if is_downed() or not screaming_meatball_active():
+		cluster.call("clear")
+		return
+	cluster.call("step", delta)
+
+
+## Scroll payoff: unstick the entire Katamari meatball (even mid-swing!) and yeet
+## it forward like a rolling bowling ball, flattening enemies in a straight line
+## before detonating into 360-degree bone shrapnel!
+func yeet_meatball(aim_point: Vector3) -> Node3D:
+	if not is_instance_valid(body) or is_downed() or not screaming_meatball_active():
+		return null
+	var cluster := Meatball.active_cluster(body)
+	if cluster == null or int(cluster.call("count")) <= 0:
+		return null
+	var payload: Dictionary = cluster.call("detach_all")
+	var count := int(payload.get("count", 0))
+	if count <= 0:
+		return null
+	if is_instance_valid(director) and director.is_client():
+		return null
+	var base_wep: float = Combat.throw_damage(body.rig) / Combat.THROW_DAMAGE if is_instance_valid(body.rig) else 46.0
+	var eff_local_pct := EngineScript.diminish(local_phys_pct(), 0.55, 0.35)
+	var raw_off: float = engine.stat("damage_mult") + engine.stat("melee_damage_mult") \
+		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0)
+	var eff_off: float = maxf(0.5, 1.0 + EngineScript.diminish(raw_off, 0.65, 1.35))
+	var blunt_mult: float = 1.0 + Meatball.BLUNT_PER_BODY * float(count)
+	var wep_dmg: float = (base_wep + local_phys_flat()) * (1.0 + eff_local_pct) \
+		* float(_profile.get("damage_mult", 1.0)) * eff_off * blunt_mult
+	var rad_bonus: float = maxf(0.0, float(engine.stat("ability_radius"))) if engine != null else 0.0
+	var shrap_rank: int = effective_skill_level("bone_shrapnel")
+	if is_instance_valid(director) and director.has_method("yeet_meatball_boulder"):
+		return director.yeet_meatball_boulder(self, aim_point, payload, wep_dmg, rad_bonus, shrap_rank)
+	var host := body.get_parent() as Node3D
+	if is_instance_valid(host):
+		return Meatball.launch_boulder(host, body, self, director, aim_point, payload, wep_dmg, rad_bonus, shrap_rank, false)
+	return null
+
+
+func has_warthog() -> bool:
+	return engine != null and float(engine.stat("a10_warthog")) > 0.0
+
+
+func warthog_active() -> bool:
+	if not has_warthog():
+		return false
+	if is_instance_valid(body) and is_instance_valid(body.rig):
+		return str(body.rig.weapon) == "bow"
+	return str(_profile.get("item_kind", "")) == "bow"
+
+
+func warthog_speed() -> float:
+	return Warthog.current_speed(body) if is_instance_valid(body) else 0.0
+
+
+func warthog_speed_damage_multiplier() -> float:
+	if not warthog_active():
+		return 1.0
+	return Warthog.speed_damage_multiplier(warthog_speed())
+
+
+func can_warthog_mag_dump() -> bool:
+	return warthog_active() and not is_downed() and warthog_dump.can_trigger()
+
+
+func trigger_warthog_mag_dump(aim_point: Vector3) -> bool:
+	if not can_warthog_mag_dump() or not is_instance_valid(body):
+		return false
+	if is_instance_valid(director) and director.is_client():
+		return false
+	var cdr: float = float(engine.stat("throw_cooldown_reduction")) if engine != null else 0.0
+	return warthog_dump.begin(body, self, director, aim_point, cdr)
+
+
+func proc_spectral_orbit(count: int = 1) -> int:
+	if not is_instance_valid(body) or is_downed():
+		return 0
+	var field := SpectralOrbit.active_field(body)
+	if field == null or not bool(field.call("is_buff_active")):
+		return 0
+	return int(field.call("spawn_blades", maxi(1, count)))
+
+
+func spectral_orbit_count() -> int:
+	var field := SpectralOrbit.active_field(body) if is_instance_valid(body) else null
+	return int(field.call("blade_count")) if field != null else 0
+
+
+func spectral_orbit_time_left() -> float:
+	var field := SpectralOrbit.active_field(body) if is_instance_valid(body) else null
+	return float(field.get("buff_left")) if field != null else 0.0
+
+
+func temporal_afterimage_left() -> float:
+	return TemporalAfterimage.time_left(body) if is_instance_valid(body) else 0.0
+
+
+func ossuary_chain_cap() -> int:
+	if engine == null:
+		return 0
+	return maxi(0, int(round(float(engine.stat("ossuary_chain_cap")))))
+
+
+func ossuary_tethered_count() -> int:
+	if not is_instance_valid(body):
+		return 0
+	return mini(ossuary_chain_cap(), OssuaryChains.tethered_count_of(body))
+
+
+func ossuary_spell_damage_bonus() -> float:
+	return float(ossuary_tethered_count()) * OssuaryChains.BONUS_PER_CORPSE
+
+
+func clear_ossuary_chains() -> void:
+	if is_instance_valid(body):
+		OssuaryChains.clear(body)
 
 
 func bow_no_nock() -> bool:
@@ -1592,7 +2116,40 @@ func bow_no_nock() -> bool:
 
 
 func passive_block_roll() -> bool:
-	return engine != null and engine.chance_for("shield", "passive_block_chance")
+	if engine == null:
+		return false
+	var chance: float = clampf(engine.stat_for("shield", "passive_block_chance") + _bonus_global("passive_block_chance"), 0.0, 0.75)
+	if chance <= 0.0:
+		return false
+	engine.events += 1
+	return engine.rng.randf() < chance
+
+
+## Retaliation hook called on every active or passive shield block: heals life
+## on block, erupts shield thorns damage to nearby foes, and rolls Shield Ricochet.
+func on_shield_block(attacker = null) -> void:
+	if engine == null or is_downed() or not is_instance_valid(body):
+		return
+	var heal_amt := maxf(0.0, float(engine.stat("block_heal_flat")))
+	if heal_amt > 0.0:
+		heal(heal_amt)
+	if not is_instance_valid(director) or director.is_client():
+		return
+	var thorns := maxf(0.0, float(engine.stat("shield_thorns")))
+	if thorns > 0.0 and float(_trigger_cd.get("_shield_thorns", 0.0)) <= 0.0:
+		_trigger_cd["_shield_thorns"] = 0.15
+		var scaled_thorns := thorns * maxf(0.5, 1.0 + shield_damage_bonus())
+		director.shield_block_thorns(self, scaled_thorns, attacker)
+	var aim: Vector3
+	if is_instance_valid(attacker) and attacker is Node3D and attacker.get("alive") != false:
+		aim = attacker.get_aim_position() if attacker.has_method("get_aim_position") else (attacker as Node3D).global_position + Vector3.UP
+	else:
+		var nearest: Node3D = director.random_nearby_enemy(body.global_position, null, engine.rng) if director.has_method("random_nearby_enemy") else null
+		if is_instance_valid(nearest):
+			aim = nearest.get_aim_position() if nearest.has_method("get_aim_position") else nearest.global_position + Vector3.UP
+		else:
+			aim = body.global_position - body.rig.global_basis.z * 8.0 + Vector3.UP if is_instance_valid(body.rig) else body.global_position + Vector3.FORWARD * 8.0
+	_try_roll_trigger("trigger_shield_ricochet_on_block", "shield_ricochet", aim, 0.55)
 
 
 ## A bow or a staff released. Answers the shot plan(s) the firing controllers
@@ -1608,8 +2165,15 @@ func fire_plan(origin: Vector3, direction: Vector3, damage_only := false, is_cop
 		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0)
 	var eff_off: float = maxf(0.0, 1.0 + EngineScript.diminish(raw_off, 0.65, 1.20)) * engine.stat("compact_damage_factor")
 	var eff_local: float = 1.0 + EngineScript.diminish(local_phys_pct(), 0.55, 0.35)
+	var wh_active := warthog_active()
+	var wh_speed := warthog_speed() if wh_active else 0.0
+	var wh_mult := Warthog.speed_damage_multiplier(wh_speed) if wh_active else 1.0
 	plan["damage_add"] = float(plan.get("damage_add", 0.0)) + local_phys_flat()
-	plan["damage_scale"] = eff_off * eff_local
+	plan["damage_scale"] = eff_off * eff_local * wh_mult
+	if wh_active:
+		plan["warthog"] = true
+		plan["warthog_speed_mult"] = wh_mult
+		plan["fire_share"] = 0.35
 	if damage_only: return plan
 	var base_shots := maxi(1, int(plan.get("shots", 1)))
 	var arrow_split := int(engine.stat_for("bow", "arrow_split"))
@@ -1618,12 +2182,15 @@ func fire_plan(origin: Vector3, direction: Vector3, damage_only := false, is_cop
 	plan["split_shots"] = base_shots - 1
 	plan["arrow_split"] = arrow_split
 	plan["shots"] = base_shots + arrow_split
-	plan["pierce"] = int(plan.get("pierce", 0)) + ability_pierce("bow") + maxi(0, int(round(engine.stat("pierce"))))
+	plan["pierce"] = int(plan.get("pierce", 0)) + ability_pierce("bow") + maxi(0, int(round(engine.stat("pierce")))) \
+		+ (Warthog.railgun_bonus_pierce(wh_speed) if wh_active else 0)
 	plan["ricochet"] = int(plan.get("ricochet", 0)) + ability_bounces("bow") + maxi(0, int(round(engine.stat("ricochet"))))
 	plan["homing"] = float(plan.get("homing", 0.0)) + ability_homing("bow")
 	plan["speed"] = maxf(0.2, 1.0 + engine.stat("projectile_speed_mult")
-		+ engine.stat_for("bow", "ability_speed_mult"))
+		+ engine.stat_for("bow", "ability_speed_mult") + (Warthog.railgun_speed_bonus(wh_speed) if wh_active else 0.0))
 	plan["spiral"] = 4.0 if ability_spiral("bow") else 0.0
+	if not is_copy:
+		record_overheat_attack()
 	return plan
 
 
@@ -1647,23 +2214,53 @@ func melee_swing(forward: Vector3, hand := "right", damage_only := false, is_cop
 	var hand_mult := maxf(0.2, 1.0 + EngineScript.diminish(engine.stat("offhand_damage_mult"), 0.50, 0.45)) if hand == "left" else 1.0
 	var share: float = engine.stat("melee_delay_share")
 	var raw_off: float = engine.stat("damage_mult") + engine.stat("melee_damage_mult") \
+		+ shield_damage_bonus() \
 		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0)
 	var eff_off: float = maxf(0.0, 1.0 + EngineScript.diminish(raw_off, 0.65, 1.35)) \
 		* engine.stat("compact_damage_factor") * maxf(0.0, 1.0 - share) * float(out.get("crit_mult", 1.0))
 	var eff_local: float = 1.0 + EngineScript.diminish(local_phys_pct(hand), 0.55, 0.35)
+	var meatball_active := hand == "right" and screaming_meatball_active()
+	var meatball_mult := (1.0 + meatball_blunt_bonus()) if meatball_active else 1.0
 	out["damage_add"] = local_phys_flat(hand)
-	out["damage_scale"] = eff_off * eff_local * float(profile.get("damage_mult", 1.0)) * hand_mult
+	out["damage_scale"] = eff_off * eff_local * float(profile.get("damage_mult", 1.0)) * hand_mult * meatball_mult
 	if damage_only: return out
 	# While Crescent Wave is empowered by a landed hit, its crescents leave on
 	# committed swings rather than waiting for another contact behind the blade.
 	# The profile's own weight rides the knockback too: a javelin throws a body
 	# further than a knife even before a single Heavy Caliber is taken.
-	out["knockback"] = float(out.get("knockback", 1.0)) \
-		* float(profile.get("gore", 1.0))
-	out["reach"] = melee_reach()
+	var mace_kb_active := hand == "right" and mace_knockback_active()
+	var liar_active := hand_has_liar(hand)
+	var liar_n := liar_hits(hand) if liar_active else 0
+	var liar_mult := liar_length_mult(hand) if liar_active else 1.0
+	if mace_kb_active:
+		out["preserve_corpse"] = true
+	if meatball_active:
+		out["knockback"] = 0.0
+		out["magnetic_weld"] = true
+		out["extra_victims"] = mini(14, meatball_count() * 2)
+	else:
+		var kb_val: float = float(out.get("knockback", 1.0)) * float(profile.get("gore", 1.0))
+		if mace_kb_active:
+			kb_val *= mace_knockback_speed_mult()
+		if liar_active and liar_n > 0:
+			kb_val *= liar_cleave_force_mult(hand)
+		out["knockback"] = kb_val
+	var base_reach_bonus := melee_reach()
+	if liar_active and liar_n > 0:
+		var base_wep_reach: float = float(body.rig.melee_reach(hand)) if (is_instance_valid(body) and is_instance_valid(body.rig)) else 1.35
+		base_reach_bonus += base_wep_reach * (liar_mult - 1.0)
+		out["extra_victims"] = maxi(int(out.get("extra_victims", 0)), mini(120, 1 + int(liar_n / 2)))
+		if liar_n >= 5:
+			out["force_cleave"] = true
+		if liar_n >= 15:
+			out["heavy_cleave"] = true
+		out["extra_half_angle"] = clampf(float(liar_n) * 0.008, 0.0, PI * 0.49 - deg_to_rad(75.0))
+	out["reach"] = base_reach_bonus
 	out["wound_delay"] = wound_delay()
 	if not is_copy:
 		_execute(out.get("requests", []))
+		record_overheat_attack()
+		proc_spectral_orbit(1)
 	return out
 
 
@@ -1683,8 +2280,11 @@ func spell_plan(base_damage: float, family: String = "staff", _element: String =
 	var raw_spell: float = (ability_damage_multiplier(family) - 1.0) \
 		+ (engine.stat("damage_mult") - penalty) \
 		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0) \
-		+ _bonus_global("spell_damage_mult")
+		+ _bonus_global("spell_damage_mult") + ossuary_spell_damage_bonus()
 	var mult := maxf(0.0, 1.0 + EngineScript.diminish(raw_spell, 0.65, 1.30) + penalty)
+	if is_instance_valid(body) and (cue_runner == null or cue_runner == body.get("ability")):
+		record_overheat_attack()
+		proc_spectral_orbit(1)
 	return {
 		# Price the compact after the soft cap: half damage is half of the
 		# bolt that would have left this particular staff, even on a late floor.
@@ -1791,6 +2391,10 @@ func _landed(ctx: Dictionary) -> void:
 	var attacker = ctx.get("attacker")
 	var is_copy := is_instance_valid(attacker) and bool(attacker.get("is_boy"))
 	var act_body = attacker if is_copy else body
+	var hit_hand := str(ctx.get("hand", "right"))
+	var liar_hit: bool = not is_copy and not practice and str(ctx.kind) == "melee" and int(ctx.event) != Traits.Hit.PROC and hand_has_liar(hit_hand)
+	if liar_hit:
+		record_liar_hit(hit_hand)
 	if ctx.event != Traits.Hit.PROC and target.alive:
 		var fire: float = ctx.damage * float(ctx.get("fire_share", 0.0))
 		var poison := float(ctx.get("poison_total", 0.0))
@@ -1798,7 +2402,10 @@ func _landed(ctx: Dictionary) -> void:
 		var bow_physical: bool = ctx.kind == "ranged" and ctx.element == Elements.PHYSICAL \
 			and str(ctx.get("profile", {}).get("item_kind", "")) == "bow"
 		if not bow_physical:
-			director.elements.apply(target, ctx.element, ctx.damage - fire, body.slot, self, poison, float(ctx.get("seconds", Elements.LIFE)))
+			var elem_paid: float = ctx.damage - fire
+			if liar_hit and ctx.element == Elements.PHYSICAL:
+				elem_paid = maxf(elem_paid, ctx.damage * 0.5) * (1.0 + liar_bleed_bonus(hit_hand))
+			director.elements.apply(target, ctx.element, elem_paid, body.slot, self, poison, float(ctx.get("seconds", Elements.LIFE)))
 		if fire > 0.0: director.elements.apply(target, Elements.FIRE, fire, body.slot, self)
 		if ctx.kind == "throw": apply_skill_coatings(target, ctx.damage)
 	if practice: return # Training grants neither on-hit rewards nor kills.
@@ -1818,6 +2425,14 @@ func _landed(ctx: Dictionary) -> void:
 	if triggers & Traits.Trigger.MELEE_HIT and not is_downed():
 		_try_axe_implicit_throw(target, str(ctx.get("hand", "right")), act_body)
 		_try_melee_splash(target, ctx)
+		if died and not is_copy and str(ctx.get("hand", "right")) == "right" and mace_knockback_active():
+			try_mace_knockback_launch(target)
+		if not is_copy and str(ctx.get("hand", "right")) == "right" and screaming_meatball_active() \
+				and not target.has_meta(&"mace_launched"):
+			if died:
+				Meatball.absorb_kill(body, target, director)
+			elif target.alive:
+				Meatball.magnetic_pull(body, target)
 	if (triggers & (Traits.Trigger.ON_HIT | Traits.Trigger.MELEE_HIT)) != 0 and not is_downed():
 		_try_skill_triggers(ctx, target, triggers, act_body)
 	if died and triggers & Traits.Trigger.KILL:
@@ -2013,6 +2628,9 @@ func _kill(ctx: Dictionary) -> void:
 	var requests: Array = engine.on_kill(ctx)
 	_execute(requests)
 	if not is_downed() and is_instance_valid(director) and is_instance_valid(director.world):
+		var chain_cap := ossuary_chain_cap()
+		if chain_cap > 0:
+			OssuaryChains.try_tether_kill(body, target, chain_cap, director)
 		_try_roll_trigger("trigger_corpse_explosion_on_kill", "corpse_explosion", position, 0.75)
 		_try_roll_trigger("trigger_raise_dead_on_kill", "raise_dead", position, 1.2)
 	if director != null:

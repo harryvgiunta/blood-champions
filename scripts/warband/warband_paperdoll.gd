@@ -162,8 +162,7 @@ func refresh() -> void:
 	var off_weapon_piece: Dictionary = run.off_weapon_piece if is_instance_valid(run) else {}
 	if is_instance_valid(run):
 		gear.main = run.weapon_id if State.ITEMS.has(run.weapon_id) else ""
-		if run.can_dual_wield() and not run.off_weapon_id.is_empty() and State.ITEMS.has(run.off_weapon_id) \
-				and RunPlayer.is_one_hand_melee_id(gear.main) and RunPlayer.is_one_hand_melee_id(run.off_weapon_id):
+		if run.has_active_offhand() and State.ITEMS.has(run.off_weapon_id):
 			gear.off = run.off_weapon_id
 		elif not Rules.off_allowed(State.ITEMS.get(gear.main, {}), State.ITEMS.get(gear.off, {})):
 			gear.off = ""
@@ -319,7 +318,13 @@ func _offer_equip(data: Dictionary, gear: Dictionary, armor: Dictionary, weapon_
 		elif gear.off != "":
 			data.stats = _line(data.stats, "Off Hand replaces: " + _item_name(gear.off))
 	var worn := str(gear.get(slot, ""))
-	var current: Dictionary = weapon_piece if slot == GearStats.WEAPON_SLOT and not weapon_piece.is_empty() else armor.get(slot, {})
+	var current: Dictionary = {}
+	if slot == GearStats.WEAPON_SLOT and not weapon_piece.is_empty():
+		current = weapon_piece
+	elif slot == GearStats.SHIELD_SLOT and is_instance_valid(run) and not run.off_weapon_piece.is_empty():
+		current = run.off_weapon_piece
+	else:
+		current = armor.get(slot, {})
 	data["compare"] = GearCompare.build(str(data.id), data.get("piece", {}), worn, current)
 	if slot == "off" and not Rules.off_allowed(State.ITEMS.get(gear.main, {}), item):
 		data.restriction = "Requires a free off hand."

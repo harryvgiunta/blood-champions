@@ -3,6 +3,7 @@ extends RefCounted
 ## only its formation index, pose, motion, health and active presentation bits.
 ## No nested player snapshots (or recursive summon payloads).
 const Rules = preload("res://scripts/skills/skill_rules.gd")
+const MinionImmolation = preload("res://scripts/skills/minion_immolation.gd")
 const HEADER := 26
 const ROW := 22
 const PHASES := ["READY", "STRAFE", "STAGGER", "DRAWING", "HOLDING", "RELEASE", "RECOVER",
@@ -31,7 +32,8 @@ static func encode(crew) -> PackedByteArray:
 		var fx = boy.skill_effects
 		data[offset] = i | (int(fx.hidden) << 4) | (int(fx.fly_left > 0.0) << 5) \
 			| (int(fx.avatar_left > 0.0) << 6) | (int(boy.ember_edge.left > 0.0) << 7)
-		data[offset + 1] = maxi(0, PHASES.find(pose.phase)) | (int(boy.is_on_floor()) << 7)
+		var burning := boy.get_node_or_null(NodePath(MinionImmolation.NODE_NAME)) != null
+		data[offset + 1] = (maxi(0, PHASES.find(pose.phase)) & 63) | (int(burning) << 6) | (int(boy.is_on_floor()) << 7)
 		var relative: Vector3 = boy.global_position - origin
 		for k in 3:
 			data.encode_s16(offset + 2 + k * 2, roundi(relative[k] * 100.0))
@@ -65,7 +67,8 @@ static func decode(crew, data: PackedByteArray, tick: int) -> void:
 	for offset in range(HEADER, data.size(), ROW):
 		var flags := data[offset]
 		var i := flags & 15
-		var phase := data[offset + 1] & 127
+		var phase := data[offset + 1] & 63
+		var burning := bool(data[offset + 1] & 64)
 		if i >= crew.members.size() or phase >= PHASES.size(): continue
 		present |= 1 << i
 		var position := origin
@@ -112,5 +115,6 @@ static func decode(crew, data: PackedByteArray, tick: int) -> void:
 		boy._apply_remote_pose(pose, velocity, tick)
 		boy.skill_effects.receive(boy, bool(flags & 16), float(bool(flags & 32)), float(bool(flags & 64)))
 		boy.ember_edge.receive(boy, float(bool(flags & 128)))
+		MinionImmolation.sync(boy, crew.caster, MinionImmolation.DEFAULT_BASE_RADIUS, maxf(0.5, float(boy.rig.scale.y)), 1 if burning else 0)
 	for i in crew.members.size():
 		if crew.members[i] != null and not (present & (1 << i)): crew._drop(i)

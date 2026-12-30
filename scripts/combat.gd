@@ -901,33 +901,45 @@ func _on_melee_started(hand: String) -> void:
 	# body answers the plain number and this block changes nothing.
 	state.crit = false
 	state.knockback = 1.0
+	state.magnetic_weld = false
+	state.preserve_corpse = false
 	var extra_reach := 0.0
+	var extra_victims := 0
+	var force_cleave := false
+	var heavy_cleave := false
+	var extra_half_angle := 0.0
 	if is_instance_valid(actor) and actor.has_method("roguelite_melee_swing"):
 		var swing: Dictionary = actor.roguelite_melee_swing(
 			float(state.damage), hand, rig.melee_variant(hand))
 		state.damage = float(swing.get("damage", state.damage))
 		state.crit = bool(swing.get("crit", false))
 		state.knockback = float(swing.get("knockback", 1.0))
+		state.magnetic_weld = bool(swing.get("magnetic_weld", false))
+		state.preserve_corpse = bool(swing.get("preserve_corpse", false))
 		# Big Claws buys reach, and it is bought for this hand alone: the cost of
 		# the row is paid on the cut it widens.
 		extra_reach = maxf(0.0, float(swing.get("reach", 0.0)))
+		extra_victims = maxi(0, int(swing.get("extra_victims", 0)))
+		force_cleave = bool(swing.get("force_cleave", false))
+		heavy_cleave = bool(swing.get("heavy_cleave", false))
+		extra_half_angle = maxf(0.0, float(swing.get("extra_half_angle", 0.0)))
 	state.staff = hand == "right" and rig.swing_weapon_class(hand) == "staff"
 	# Broad staff cuts share the feet-to-torso sector with other melee sweeps:
 	# a horizontal shaft must not pass harmlessly over short grounded foes.
 	# Overheads and thrusts retain their precise moving-weapon contacts.
 	state.diagonal = rig.is_diagonal_swing(hand)
 	state.variant = rig.melee_variant(hand)
-	state.cleave = state.diagonal or state.variant in ["rising_return", "hewing_cut"]
+	state.cleave = state.diagonal or force_cleave or state.variant in ["rising_return", "hewing_cut"]
 	state.follows_edge = state.diagonal and hand == "right" and rig.is_one_hand_shortsword()
 	state.reach = rig.melee_reach(hand) + extra_reach
-	state.half_angle = rig.melee_half_angle(hand)
+	state.half_angle = minf(PI * 0.49, rig.melee_half_angle(hand) + extra_half_angle)
 	# Whether the piece in the main hand is swung with both: a two-handed
 	# overhead that kills is the one cut that takes a body in two.
-	state.two_handed = hand == "right" and not state.staff and rig.swings_two_handed()
+	state.two_handed = (hand == "right" and not state.staff and rig.swings_two_handed()) or heavy_cleave
 	state.side = -1.0 if state.variant == "diagonal_left" else 1.0
 	state.forward = _melee_forward(actor.global_position if is_instance_valid(actor) else rig.global_position)
 	state.cut = 0.0
-	state.max_victims = _swing_victim_cap(hand)
+	state.max_victims = _swing_victim_cap(hand) + extra_victims
 	# Snapshot lag window for this swing so a later RPC/frame cannot overwrite it mid-cut.
 	state.lag_ticks = lag_ticks
 	state.victims.clear()
@@ -1570,6 +1582,12 @@ func _lag_melee_strike(hand: String, state: Dictionary, prev_base: Vector3, prev
 
 
 func _impact_force(state: Dictionary, at: Vector3, unit: Node3D) -> Vector3:
+	if bool(state.get("magnetic_weld", false)):
+		var toward: Vector3 = actor.global_position - unit.global_position
+		toward.y = 0.0
+		if toward.length_squared() > 0.001:
+			return toward.normalized() * 1.5
+		return Vector3.ZERO
 	var style := str(state.get("variant", "overhead"))
 	if style == "ability":
 		var origin: Vector3 = state.get("force_origin", actor.global_position)
@@ -1655,6 +1673,8 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 	# slices it in half, a side chop opens it across. Name it on the victim
 	# before the blow lands, so a killing cut can spend it.
 	if is_instance_valid(actor) and bool(state.get("two_handed", false)) \
+			and not bool(state.get("magnetic_weld", false)) \
+			and not bool(state.get("preserve_corpse", false)) \
 			and variant in ["overhead", "diagonal_left", "diagonal_right"] \
 			and unit.has_method("note_cleave"):
 		unit.note_cleave(at - actor.global_position,

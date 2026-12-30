@@ -350,9 +350,12 @@ func _step_players(delta: float) -> void:
 				continue
 			body.combat.lag_tick = _tick
 			body.combat.lag_rewind = lag_history
-			if body.rig.staff_active and _held_offhands.has(body): _step_attack(body, false, "left")
-			if _held_attacks.has(body): _step_attack(body)
-			if not body.rig.staff_active and _held_offhands.has(body): _step_attack(body, false, "left")
+			if body.has_method("is_avatar_uncontrolled") and body.is_avatar_uncontrolled():
+				_end_attacks(body)
+			else:
+				if body.rig.staff_active and _held_offhands.has(body): _step_attack(body, false, "left")
+				if _held_attacks.has(body): _step_attack(body)
+				if not body.rig.staff_active and _held_offhands.has(body): _step_attack(body, false, "left")
 			body.step(delta, _spawned)
 			# Drain excess WAN jitter backlog smoothly without dropping inputs.
 			if body.frame_driven and body.queued_input_count() >= 6:
@@ -430,6 +433,11 @@ static func _strafe_axis() -> int:
 func _drive(actor: Actor) -> void:
 	if not actor.alive:
 		_dive_direction = Vector2.ZERO
+		return
+	if actor.has_method("is_avatar_uncontrolled") and actor.is_avatar_uncontrolled():
+		_dive_direction = Vector2.ZERO
+		actor.rig.strafing = false
+		_end_attacks(actor)
 		return
 	if not input_enabled:
 		actor.rig.strafing = false
@@ -550,6 +558,9 @@ func apply_move(player_id: int, direction: Vector2, running: bool, point: Varian
 	var actor := body_of(player_id)
 	if actor == null or not actor.authoritative or actor.floor_pending:
 		return false
+	if actor.has_method("is_avatar_uncontrolled") and actor.is_avatar_uncontrolled():
+		actor.rig.strafing = false
+		return false
 	actor.rig.strafing = strafing
 	if typeof(point) == TYPE_VECTOR3:
 		_remote_view(actor, point, origin)
@@ -616,6 +627,9 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 	if action == "revive" and world_action.is_valid():
 		return bool(world_action.call(actor, action, value))
 	if not actor.alive or actor.floor_pending:
+		return false
+	if actor.has_method("is_avatar_uncontrolled") and actor.is_avatar_uncontrolled():
+		_end_attacks(actor)
 		return false
 	var combat = actor.combat
 	match action:
@@ -739,6 +753,21 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 				return false
 			_pin_action_aim(actor, aim, origin, 0.35)
 			return combat.begin_melee("right", variant)
+		"yeet_meatball":
+			if actor.downed or typeof(value) != TYPE_DICTIONARY:
+				return false
+			var y_aim: Variant = value.get("aim")
+			if typeof(y_aim) != TYPE_VECTOR3 or not (y_aim as Vector3).is_finite():
+				return false
+			return actor.has_method("yeet_meatball") and bool(actor.yeet_meatball(y_aim as Vector3))
+		"warthog_mag_dump":
+			if actor.downed or typeof(value) != TYPE_DICTIONARY:
+				return false
+			var w_aim: Variant = value.get("aim")
+			if typeof(w_aim) != TYPE_VECTOR3 or not (w_aim as Vector3).is_finite():
+				return false
+			_aim(actor, w_aim as Vector3, origin)
+			return actor.has_method("trigger_warthog_mag_dump") and bool(actor.trigger_warthog_mag_dump(w_aim as Vector3))
 		"throw", "skill_f":
 			var throw_aim: Variant = value.get("aim") if value is Dictionary else value
 			if not throw_aim is Vector3 or not _aim(actor, throw_aim, origin):
@@ -902,6 +931,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if active_actor == null or not active_actor.alive:
+		return
+	if active_actor.has_method("is_avatar_uncontrolled") and active_actor.is_avatar_uncontrolled():
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if _command(event):
@@ -1117,7 +1148,13 @@ func _mouse_press(event: InputEventMouseButton) -> void:
 			_act("block", {"pressed": true, "forward": look})
 		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 			var notch := 1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1
+			if actor.has_method("has_meatball_loaded") and actor.has_meatball_loaded():
+				_act("yeet_meatball", {"aim": sample.point}, sample.origin)
+				return
 			if weapon == "bow":
+				if actor.has_method("can_warthog_mag_dump") and actor.can_warthog_mag_dump():
+					_act("warthog_mag_dump", {"aim": sample.point}, sample.origin)
+					return
 				# The wire is live: a notch forward pulls another shaft out of the
 				# quiver and pinches it between the fingers, a notch back puts one
 				# away. Outside a draw the wheel does nothing on a bow.
@@ -1128,7 +1165,7 @@ func _mouse_press(event: InputEventMouseButton) -> void:
 				var look: Vector3 = camera_rig.aim_ray().direction if camera_rig != null else Vector3.FORWARD
 				_act("dual_block", look)
 			elif weapon in ["sword", "dagger", "dual"]:
-				var variant := "overhead" if actor.rig.swings_two_handed() or notch < 0 else "stab"
+				var variant := "overhead" if (actor.rig.swings_two_handed() and not actor.rig.is_spear()) or notch < 0 else "stab"
 				_melee(variant, sample)
 
 ## Read the same attack gate for the first press and every subsequent cycle.

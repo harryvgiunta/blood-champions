@@ -12,6 +12,7 @@ const IDS := [
 	"the_boys", "ambush", "fly", "avatar",
 	"big_arrow", "pyromancer", "grapple_hook",
 	"fireball", "fire_ray", "bone_spear", "summon_demon",
+	"temporal_afterimage", "spectral_orbit",
 ]
 
 const STEEL := Color("8ce6d7")
@@ -97,7 +98,7 @@ const SKILLS := {
 		"text": "Fly at run speed for 3 s. Move with WASD and look up or down to climb or dive. Stop moving to hover.",
 		"growth": "−0.3 s base cooldown per level."},
 	"avatar": {"cd": 20.0, "color": Color("daeaff"), "sound": "stone_lock",
-		"text": "Turn silver for 8 s. Gain 200% more damage, attack 50% slower and take 50% less damage.",
+		"text": "Turn silver for 8 s and LOSE CONTROL of your character as an unstoppable autonomous berserker: +300% damage, +25% attack speed, +35% move speed, stagger immunity, and -50% damage taken.",
 		"growth": "−0.6 s base cooldown per level."},
 	"big_arrow": {"cd": 9.0, "color": SKY, "sound": "lance_loose",
 		"text": "Fire a huge, slow arrow up to 90 m. It stuns for 2 s and deals 250% weapon damage, doubled at 20 m and tripled at 40 m.",
@@ -120,6 +121,12 @@ const SKILLS := {
 	"summon_demon": {"cd": 24.0, "color": Color("ff4428"), "sound": "cinder_land",
 		"text": "Call forth a towering crimson Dreadlord demon wielding a blazing fire greatsword for 30 s. Cleaves enemies with hellfire arcs and infernal ground slams.",
 		"growth": "+4 s duration, +18% cleave damage, +15% health, and -0.8 s cooldown per level."},
+	"temporal_afterimage": {"cd": 10.0, "color": Color("82e8ff"), "sound": "ember_fold",
+		"text": "Leave a stationary ghostly clone of yourself for 6 s. Takes 300% increased damage, deals 25% damage, and fights with your normal attack plus one of your skills chosen at random.",
+		"growth": "+0.5 s duration and -0.4 s cooldown per level."},
+	"spectral_orbit": {"cd": 8.0, "color": Color("76eaff"), "sound": "swing_dagger",
+		"text": "Awaken a 12 s orbital resonance. Every attack, spell, and multishot projectile spawns a piercing spectral weapon on a tilted 3D orbital plane expanding outward like electron shells, shredding both ground and aerial foes.",
+		"growth": "+1 s resonance duration, +0.25 s blade orbit lifetime, +4% weapon damage, and -0.25 s cooldown per level."},
 }
 
 # Keep old bindings playable without offering them to new loadouts.
@@ -127,7 +134,7 @@ static var lectern_ids: Array[String] = []
 
 static func _static_init() -> void:
 	for id: String in IDS:
-		if id not in ["shield_ricochet", "arrow_rain", "barrage", "fireball", "fire_ray", "bone_spear", "summon_demon"]:
+		if id not in ["shield_ricochet", "arrow_rain", "barrage", "fireball", "fire_ray", "bone_spear", "summon_demon", "temporal_afterimage", "spectral_orbit"]:
 			lectern_ids.append(id)
 	lectern_ids.make_read_only()
 
@@ -156,7 +163,9 @@ static func cooldown(id: String, rank := 1) -> float:
 		"avatar": reduction = 0.6
 		"bone_spear": reduction = 0.14
 		"summon_demon": reduction = 0.8
-	var floor_cd := 0.85 if id == "bone_spear" else (8.0 if id == "summon_demon" else 0.0)
+		"temporal_afterimage": reduction = 0.4
+		"spectral_orbit": reduction = 0.25
+	var floor_cd := 0.85 if id == "bone_spear" else (8.0 if id == "summon_demon" else (4.0 if id in ["temporal_afterimage", "spectral_orbit"] else 0.0))
 	return maxf(floor_cd, float(SKILLS[id].cd) - reduction * float(maxi(0, rank - 1)))
 
 static func level(actor) -> int:

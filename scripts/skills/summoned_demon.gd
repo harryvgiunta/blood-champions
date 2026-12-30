@@ -10,6 +10,7 @@ const State = preload("res://scripts/player_state.gd")
 const Elements = preload("res://scripts/elements.gd")
 const Feedback = preload("res://scripts/skills/skill_feedback.gd")
 const ProcFx = preload("res://scripts/roguelite/proc_fx.gd")
+const MinionImmolation = preload("res://scripts/skills/minion_immolation.gd")
 const Sfx = preload("res://scripts/audio/sfx.gd")
 
 const KEY := &"summoned_demon"
@@ -84,6 +85,7 @@ static func deploy(skill_cast, lifetime: float) -> Node3D:
 	demon.global_position = spawn_at
 	demon.look_at(spawn_at + fwd, Vector3.UP)
 	demon._update_timer_label()
+	MinionImmolation.sync(demon, owner_body, MinionImmolation.DEMON_BASE_RADIUS, DEMON_SCALE)
 	Feedback.emit(skill_cast.get_parent(), "fire_nova", "ring", spawn_at + Vector3.UP * 0.25, Vector3.UP, 3.4, 0.45)
 	Feedback.emit(skill_cast.get_parent(), "meteor", "impact", spawn_at + Vector3.UP * 0.85, Vector3.UP, 1.8, 0.50)
 	if is_instance_valid(skill_cast.get_parent()):
@@ -572,6 +574,7 @@ func step_demon(dt: float) -> bool:
 		return true
 	_update_timer_label()
 	_anim_t += dt
+	MinionImmolation.step_minion(self, caster, dt, MinionImmolation.DEMON_BASE_RADIUS, DEMON_SCALE)
 
 	_scan_cd -= dt
 	if _scan_cd <= 0.0:
@@ -706,6 +709,7 @@ func _dismiss() -> void:
 	if is_queued_for_deletion():
 		return
 	alive = false
+	MinionImmolation.clear(self)
 	if is_instance_valid(caster) and caster.has_meta(KEY) and caster.get_meta(KEY) == self:
 		caster.remove_meta(KEY)
 	if cast != null and is_instance_valid(cast) and is_instance_valid(cast.get_parent()):

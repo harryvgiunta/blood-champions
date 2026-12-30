@@ -1781,6 +1781,15 @@ func _try_interact(off_hand: bool = false) -> void:
 		return
 	if actor.get("floor_pending") == true:
 		return
+	# A ground drop directly under the crosshair outranks proximity-only props
+	# (such as a piece dropped right beside the Peddler), while a directly aimed
+	# prop specimen (e.g. a Fortune card seal) still keeps priority.
+	var aimed_prop: bool = roguelite != null and roguelite.is_running() and bool(roguelite.has_aimed_prop(actor))
+	if not aimed_prop:
+		var sighted := _sighted_pickup(actor)
+		if sighted != null:
+			_take_pickup(sighted)
+			return
 	# The island's own furniture outranks the wood's counters: a chest, a draft,
 	# a portal. A guest's press is a request the host answers.
 	if roguelite != null and roguelite.is_running() and roguelite.interact(actor):
@@ -1926,6 +1935,29 @@ func _loot_input_ready(actor) -> bool:
 	return not _reviving and _interaction_ready(actor)
 
 
+func _sighted_pickup(actor) -> WarbandPickup:
+	if loot_hand == null or not _loot_input_ready(actor) or not is_field_point(actor.global_position):
+		return null
+	var target := _click_target(actor)
+	if not bool(target.get("sighted", false)):
+		return null
+	var pickup: Variant = target.get("pickup")
+	return pickup as WarbandPickup if pickup is WarbandPickup and is_instance_valid(pickup) and not pickup.collected else null
+
+
+func _take_pickup(pickup: WarbandPickup) -> void:
+	if pickup == null or not is_instance_valid(pickup) or pickup.collected:
+		return
+	if _client:
+		controller.act("loot", {"kind": "quick", "id": pickup.drop_id})
+		if hud != null:
+			hud.set_status("Taking %s..." % str(pickup.label_text()), 1.5)
+		return
+	var taken := loot_for_peer(controller.local_peer_id, "quick", pickup.drop_id)
+	if hud != null:
+		hud.set_status("Collected %s." % pickup.label_text() if taken else "Cannot take that item.", 2.5)
+
+
 ## A guest's press is an intent: the piece is on the host's ground and the pool
 ## is the host's, so the host collects it for the player and tells everyone.
 func _try_loot() -> void:
@@ -1940,14 +1972,7 @@ func _try_loot() -> void:
 		if not _client:
 			_show_lodged_result(pulled)
 		return
-	if _client:
-		controller.act("loot", {"kind": "quick", "id": pickup.drop_id})
-		if hud != null:
-			hud.set_status("Taking %s..." % str(pickup.label_text()), 1.5)
-		return
-	var taken := loot_for_peer(controller.local_peer_id, "quick", pickup.drop_id)
-	if hud != null:
-		hud.set_status("Collected %s." % pickup.label_text() if taken else "Cannot take that item.", 2.5)
+	_take_pickup(pickup)
 
 
 ## Intercept X before the controller's shoulder swap only for a vote or a
@@ -2218,12 +2243,18 @@ func _update_prompt() -> void:
 			int(controller.player_of(fallen))).to_upper())
 		return
 	var armory_item_id := ""
+	var prop_active := false
+	var aimed_prop := false
+	var in_town := false
 	if roguelite != null and roguelite.is_running():
 		# The run plate owns the floor, encounter and purse. Only an action or
 		# a destination belongs beside the player; do not poll the full wire state
 		# just to repeat its counters over the fight.
 		text = str(roguelite.prompt_line(actor))
+		prop_active = roguelite.active_prop(actor) != null
+		aimed_prop = prop_active and bool(roguelite.has_aimed_prop(actor))
 	elif town != null and town.in_square(actor):
+		in_town = true
 		var service: String = town.service_at(actor.global_position, actor)
 		if service.begins_with("armory_item:"):
 			armory_item_id = service.trim_prefix("armory_item:")
@@ -2233,23 +2264,49 @@ func _update_prompt() -> void:
 			text = "The host tends the town's business."
 		elif not service.is_empty():
 			text = town.prompt_line(actor, service)
-	if text.is_empty() or not pickups.is_empty():
-		var ground := _ground_prompt(actor)
-		# Props still own R, but a replaced piece can land right at a counter.
-		if text.is_empty() and not ground.is_empty() and not (roguelite != null and roguelite.is_running() \
-				and roguelite.nearest_prop(actor.global_position, roguelite.INTERACT_REACH, actor) != null):
-			text = ground
-		else:
-			_focus_corpse = 0
-	if _focus_pickup != null and roguelite != null and not roguelite.has_gate_vote():
-		var price: int = roguelite.sale_price(_focus_pickup.rarity)
-		if price > 0:
-			if _sell_drop_id == _focus_pickup.drop_id:
-				text = "Selling %s  ·  %d gold\nHold X  ·  %d%%" % [_focus_pickup.label_text(), price,
-					floori(100.0 * _sell_elapsed / SELL_HOLD_SECONDS)]
-			else:
+	var ground_state := {}
+	if not in_town and (text.is_empty() or not prop_active or not pickups.is_empty()):
+		ground_state = _ground_prompt_state(actor)
+	var ground := str(ground_state.get("text", ""))
+	var ground_sighted := bool(ground_state.get("sighted", false))
+	var ground_rmb := bool(ground_state.get("rmb", false))
+	var ground_nearest := bool(ground_state.get("nearest", false))
+	# A directly sighted drop beats proximity-only props (such as a displaced
+	# piece lying right beside the Peddler), and any ground loot beats ambient
+	# floor reminders ("Choose a gate.") when no prop is in reach.
+	var ground_owns_r := not ground.is_empty() and ((ground_sighted and not aimed_prop) or not prop_active)
+	if ground_owns_r:
+		if ground_sighted and not aimed_prop and prop_active and roguelite != null:
+			roguelite.clear_item_focus()
+		text = ground
+	else:
+		_focus_corpse = 0
+	if _focus_pickup != null:
+		var price := 0
+		if roguelite != null and not roguelite.has_gate_vote():
+			price = roguelite.sale_price(_focus_pickup.rarity)
+		if price > 0 and _sell_drop_id == _focus_pickup.drop_id:
+			text = "Selling %s  ·  %d gold\nHold X  ·  %d%%" % [_focus_pickup.label_text(), price,
+				floori(100.0 * _sell_elapsed / SELL_HOLD_SECONDS)]
+		elif ground_owns_r:
+			if price > 0:
 				var hint := "Hold X · Sell for %d gold" % price
 				text = text + "\n" + hint if not text.is_empty() else hint
+		else:
+			# A prop still owns R (e.g. Peddler & Forge), so advertise the
+			# ground drop's pickup keys (RMB / K) alongside Hold X to sell.
+			var drop_actions := PackedStringArray()
+			if ground_rmb and ground_nearest:
+				drop_actions.append("RMB / K · Take")
+			elif ground_rmb:
+				drop_actions.append("RMB · Gather")
+			elif ground_nearest:
+				drop_actions.append("K · Take")
+			if price > 0:
+				drop_actions.append("Hold X · Sell for %d gold" % price)
+			if not drop_actions.is_empty():
+				var drop_line := "%s  ·  %s" % [_focus_pickup.label_text(), "   ".join(drop_actions)]
+				text = text + "\n" + drop_line if not text.is_empty() else drop_line
 	var cmp := {}
 	var ground_visible := _ground_pickup_highlighted
 	if not ground_visible and _focus_pickup != null and is_instance_valid(camera):
@@ -2264,15 +2321,20 @@ func _update_prompt() -> void:
 	_write_prompt(text)
 
 
-## RMB resolves at the reticle. R searches at the feet (corpse first); K takes
-## just the nearest loose piece. Offer a verb only for the object it would act on.
+## RMB resolves at the reticle. R takes a directly sighted drop or searches at
+## the feet (corpse first); K takes the nearest loose piece. Offer a verb only
+## for the object it would act on.
 func _ground_prompt(actor) -> String:
+	return str(_ground_prompt_state(actor).get("text", ""))
+
+
+func _ground_prompt_state(actor) -> Dictionary:
 	if loot_hand == null or not is_field_point(actor.global_position):
-		return ""
+		return {}
 	var near_drop: WarbandPickup = _nearest_pickup()
 	var near_corpse: int = loot.corpse_at(actor.global_position, LOOT_REACH)
 	if near_drop == null and near_corpse == 0:
-		return ""
+		return {}
 	var target := _click_target(actor)
 	var actions := PackedStringArray()
 	if not target.is_empty():
@@ -2282,17 +2344,27 @@ func _ground_prompt(actor) -> String:
 		_focus_corpse = corpse_id
 		if corpse_id == near_corpse:
 			actions.append("R · Search")
-		return "Remains of %s\n%s" % [loot.corpse_label(corpse_id), "   ".join(actions)]
+		return {"text": "Remains of %s\n%s" % [loot.corpse_label(corpse_id), "   ".join(actions)]}
 	_focus_pickup = target.get("pickup", near_drop)
-	_ground_pickup_highlighted = _focus_pickup != null and (bool(target.get("sighted", false)) or target.get("pickup") == _focus_pickup)
-	if _focus_pickup == near_drop:
+	var sighted := bool(target.get("sighted", false))
+	_ground_pickup_highlighted = _focus_pickup != null and (sighted or target.get("pickup") == _focus_pickup)
+	var is_nearest := _focus_pickup == near_drop
+	if is_nearest:
 		actions.append("R / K · Take" if near_corpse == 0 else "K · Take")
-	if not target.get("sighted", false):
-		return "   ".join(actions) # Still in reach, but no item detail behind the player's back.
-	var detail := str(State.ITEMS.get(_focus_pickup.item_id, {}).get("summary", ""))
-	if _focus_pickup.pickup_kind in ["ability", "mod"]:
-		detail = "Ability rank" if _focus_pickup.pickup_kind == "ability" else "Upgrade rank"
-	return "%s  ·  %s\n%s" % [_focus_pickup.label_text(), detail, "   ".join(actions)]
+	elif sighted:
+		actions.append("R · Take")
+	var text := "   ".join(actions)
+	if sighted:
+		var detail := str(State.ITEMS.get(_focus_pickup.item_id, {}).get("summary", ""))
+		if _focus_pickup.pickup_kind in ["ability", "mod"]:
+			detail = "Ability rank" if _focus_pickup.pickup_kind == "ability" else "Upgrade rank"
+		text = "%s  ·  %s\n%s" % [_focus_pickup.label_text(), detail, text]
+	return {
+		"text": text,
+		"sighted": sighted,
+		"rmb": not target.is_empty(),
+		"nearest": is_nearest,
+	}
 
 
 ## The one line under the crosshair. Only the prompt is written: it is the world

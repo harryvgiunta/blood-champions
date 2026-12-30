@@ -25,10 +25,11 @@ extends RefCounted
 ## the annointment catalog and the item card all read it, and it preloads nothing
 ## back - no catalog, no rig, no scene.
 
-## Blade span index in `Archer.SWORD_DATA` of the makeshift blunt tier: the club
-## at 3 and the whole tree limb at 4. Named, never a floor: the axe is a later
-## profile and is edged, so `index >= 3` would class it as wood.
-const BLUNT_INDEXES := [3, 4]
+## Blade span index in `Archer.SWORD_DATA` of the blunt tier: the club at 3,
+## the whole tree limb at 4, and the two-handed spiked maces at 8 and 9. Named,
+## never a floor: the axe is a later profile and is edged, so `index >= 3` would
+## class it as wood.
+const BLUNT_INDEXES := [3, 4, 8, 9]
 ## The profile index of the two-handed sword, which fights as its own class: its
 ## second click is a cut off the first one's momentum.
 const TWO_HAND_INDEX := 2

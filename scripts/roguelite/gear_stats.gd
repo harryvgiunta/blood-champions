@@ -17,6 +17,8 @@ extends RefCounted
 
 const JEWELRY := {"ring": "ring_blood", "neck": "neck_ember"}
 const WEAPON_SLOT := "main"
+const SHIELD_SLOT := "off"
+const SHIELD_IDS := ["shield_buckler", "shield_kite", "shield_tower"]
 const MAX_UPGRADE := 5
 const UPGRADE_COSTS := [45, 75, 120, 185, 275]
 const REFORGE_BASE := 45
@@ -40,12 +42,18 @@ const ITEM_ARCHETYPE := {
 	"sword_short": "melee",
 	"sword_arming": "melee",
 	"sword_great": "melee",
+	"mace_iron": "melee",
+	"mace_maul": "melee",
 	"hatchet_makeshift": "melee",
 	"throwing_axe": "melee",
 	"javelin_iron": "melee",
 	"dagger_iron": "dagger",
 	"dagger_ironwood": "dagger",
 	"dagger_throwing": "dagger",
+	"shield_wood": "shield",
+	"shield_buckler": "shield",
+	"shield_kite": "shield",
+	"shield_tower": "shield",
 }
 
 const ARCHETYPE_LABELS := {
@@ -54,6 +62,7 @@ const ARCHETYPE_LABELS := {
 	"xbow": "CROSSBOW",
 	"melee": "MELEE",
 	"dagger": "DAGGER",
+	"shield": "SHIELD",
 }
 
 ## Archetype-specific affix & skill-bonus pools (zero dead cross-archetype rolls!).
@@ -114,32 +123,40 @@ const BASE := {
 	"head": "max_hp_flat", "chest": "damage_taken_flat", "hands": "power",
 	"legs": "stamina", "feet": "move_mult", "ring": "power", "neck": "crit_chance",
 }
+const SHIELD_BASE := "passive_block_chance"
 const SPECIALTIES := {
 	"head": ["damage_taken_mult", "stamina_regen", "stamina", "flat_heal_on_kill", "max_stamina_mult", "minion_life_mult", "luck"],
 	"chest": ["max_hp_flat", "damage_taken_mult", "stamina", "flat_heal_on_kill", "max_stamina_mult", "max_hp_mult", "minion_life_mult"],
 	"hands": ["attack_mult", "crit_chance", "damage_fresh", "damage_on_kill", "melee_damage_mult", "melee_splash_pct", "offhand_damage_mult", "cast_speed_mult", "minion_damage_mult", "trigger_fan_knives_on_hit"],
 	"legs": ["damage_moving", "damage_fresh", "power", "damage_wounded", "arrow_damage_mult", "dodge_chance", "trigger_earthquake_on_hit"],
 	"feet": ["stamina_regen", "stamina_on_kill", "stamina", "damage_taken_mult", "luck", "air_jumps", "trigger_fly_on_jump"],
-	"ring": ["damage_wounded", "damage_on_kill", "crit_chance", "attack_mult", "fire_damage_mult", "minion_damage_mult", "trigger_fireball_on_crit", "trigger_corpse_explosion_on_kill", "luck", "chest_chance"],
-	"neck": ["crit_mult_flat", "damage_fresh", "damage_wounded", "damage_mult", "spell_damage_mult", "minion_duration_mult", "trigger_meteor_on_crit", "trigger_fire_nova_on_hit", "luck", "currency_mult"],
+	"ring": ["damage_wounded", "damage_on_kill", "crit_chance", "attack_mult", "fire_damage_mult", "dot_damage_mult", "minion_damage_mult", "minion_life_mult", "trigger_fireball_on_crit", "trigger_corpse_explosion_on_kill", "luck", "chest_chance"],
+	"neck": ["crit_mult_flat", "damage_fresh", "damage_wounded", "damage_mult", "spell_damage_mult", "ability_radius", "minion_duration_mult", "minion_life_mult", "trigger_meteor_on_crit", "trigger_fire_nova_on_hit", "luck", "currency_mult"],
+	"off": ["shield_thorns", "damage_taken_flat", "damage_taken_mult", "max_hp_flat", "max_hp_mult", "shield_damage_mult", "block_heal_flat", "trigger_shield_ricochet_on_block"],
 }
+const SHIELD_EXTRA := ["max_hp_flat", "max_hp_mult", "damage_taken_flat", "damage_taken_mult",
+	"shield_thorns", "block_heal_flat", "shield_damage_mult", "trigger_shield_ricochet_on_block",
+	"melee_damage_mult", "knockback_mult", "stamina", "stamina_regen", "flat_heal_on_kill", "luck"]
+const SHIELD_SKILL_POOL := ["shield_ricochet", "earthquake", "bladestorm", "earthsplitter", "avatar"]
 const EXTRA := ["max_hp_flat", "stamina", "move_mult", "stamina_regen", "damage_taken_mult",
 	"stamina_on_kill", "currency_mult", "max_stamina_mult", "luck", "chest_chance",
 	"fire_damage_mult", "spell_damage_mult", "melee_damage_mult", "arrow_damage_mult",
+	"dot_damage_mult", "ability_radius",
 	"minion_damage_mult", "minion_duration_mult", "minion_life_mult",
 	"cast_speed_mult", "extra_attack_chance", "flat_heal_on_kill", "dodge_chance", "skill_cd_mult"]
 
 const ARMOR_SKILL_POOL := [
 	"fireball", "fire_ray", "fire_nova", "meteor", "bone_spear", "raise_dead",
 	"soul_harvest", "corpse_explosion", "whirling_axe", "blade_dance", "earthquake",
-	"barrage", "arrow_rain", "big_arrow", "fan_of_knives", "fly", "the_boys",
+	"shield_ricochet", "barrage", "arrow_rain", "big_arrow", "fan_of_knives", "fly", "the_boys",
+	"temporal_afterimage", "spectral_orbit",
 ]
 
 ## Complete stat catalog (values stored in combat units: points for flat, signed fractions for %).
 const STATS := {
 	"max_hp_flat": {"label": "max life", "low": 8, "high": 24, "flat": true, "title": "Oakheart"},
 	"max_hp_mult": {"label": "max life", "low": 6, "high": 16, "title": "Titan's"},
-	"damage_taken_flat": {"label": "incoming damage per hit", "low": -1, "high": -4, "flat": true},
+	"damage_taken_flat": {"label": "incoming damage per hit", "low": -1, "high": -4, "flat": true, "title": "Bastion"},
 	"damage_taken_mult": {"label": "all damage taken", "low": -3, "high": -7, "title": "Ironbark"},
 	"stamina": {"label": "max stamina", "low": 80, "high": 220, "step": 10, "flat": true, "title": "Deepwell"},
 	"max_stamina_mult": {"label": "base max stamina", "low": 6, "high": 16, "title": "Tireless"},
@@ -191,6 +208,7 @@ const STATS := {
 	"minion_damage_mult": {"label": "minion damage", "format": "Minions deal %s more damage", "low": 14, "high": 38, "title": "Commander's"},
 	"minion_duration_mult": {"label": "minion duration", "format": "Minions last %s longer", "low": 15, "high": 40, "title": "Undying"},
 	"minion_life_mult": {"label": "minion life", "format": "Minions have %s more life", "low": 16, "high": 45, "title": "Ossuary"},
+	"minion_immolation": {"label": "minion immolation", "format": "Minions burn nearby foes for %s of max life/sec", "low": 20, "high": 20, "title": "Immolated"},
 	# Weapon class implicit & Dual Wield / Cleave Splash / Trigger-Skill modifiers.
 	"axe_throw_chance": {"label": "axe throw proc", "format": "%s chance on hit to throw axe at a random nearby foe", "low": 10, "high": 10, "title": "Hurler's"},
 	"melee_splash_pct": {"label": "melee cleave splash", "format": "Melee hits splash %s damage to nearby foes", "low": 25, "high": 65, "title": "Cleaving"},
@@ -211,6 +229,19 @@ const STATS := {
 	"trigger_raise_dead_on_kill": {"label": "Raise Dead on kill", "format": "%s chance on kill to Raise Dead (scales with skill)", "low": 10, "high": 22, "title": "Gravelord's"},
 	"trigger_ember_edge_on_crit": {"label": "Ember Edge on crit", "format": "%s chance on crit to ignite Ember Edge (scales with skill)", "low": 15, "high": 32, "title": "Kindled"},
 	"trigger_fly_on_jump": {"label": "Fly on jump", "format": "%s chance on jump to trigger Fly", "low": 5, "high": 10, "title": "Skyborn"},
+	# Shield / Bulwark modifiers (active while wielding a shield in Off-Hand).
+	"passive_block_chance": {"label": "passive block chance", "format": "%s passive block chance (with shield)", "low": 5, "high": 15, "title": "Bulwark"},
+	"shield_thorns": {"label": "block thorns", "format": "Blocking erupts %s thorns damage to nearby foes", "low": 14, "high": 38, "flat": true, "title": "Spiked"},
+	"block_heal_flat": {"label": "life on block", "format": "Restore %s life when blocking with a shield", "low": 2, "high": 7, "flat": true, "title": "Aegis"},
+	"shield_damage_mult": {"label": "damage with shield", "format": "%s damage while wielding a shield", "low": 10, "high": 26, "title": "Vanguard's"},
+	"trigger_shield_ricochet_on_block": {"label": "Shield Ricochet on block", "format": "%s chance on block to hurl Shield Ricochet (scales with skill)", "low": 15, "high": 35, "title": "Rebounding"},
+	"overheat_level": {"label": "Overheat rank", "format": "Overheat rank %s (+5%% atk spd/stack while Ember Edge active; explodes at max stacks)", "low": 1, "high": 1, "flat": true, "title": "Overheated"},
+	"screaming_meatball": {"label": "Screaming Meatball", "format": "2H Mace swings magnetically weld slain foes onto the head (+5%% size & +20%% blunt dmg/body, 20s meat-shield; scroll mid-swing to yeet into bone shrapnel)", "low": 1, "high": 1, "flat": true, "title": "Gravemaw"},
+	"a10_warthog": {"label": "A-10 Warthog", "format": "Bow shots blast massive backward recoil, infuse fire & scale damage directly with movement speed; scroll for Full-Auto Mag Dump (20 arrows/0.5s + 2s near-zero gravity)", "low": 1, "high": 1, "flat": true, "title": "Afterburner"},
+	"ossuary_chain_cap": {"label": "Ossuary corpse chains", "format": "Chain-hook up to %s slain ragdoll corpses (+10%% spell & necromancy dmg each while tethered)", "low": 1, "high": 1, "flat": true, "title": "Ossuary"},
+	"mace_launch_chance": {"label": "2H Mace ragdoll launch chance", "format": "%s chance on 2H Mace kill to launch slain foes as frictionless glowing ragdoll corpses (collisions deal weapon dmg)", "low": 6, "high": 30, "title": "Kinetic"},
+	"mace_knockback_build": {"label": "Grand Slam", "format": "2H Mace attack speed massively multiplies knockback & frictionless glowing ragdoll launch speed; flying corpses slam other foes for weapon dmg", "low": 1, "high": 1, "flat": true, "title": "Cometbreaker"},
+	"liar_growth": {"label": "Uncapped Blade Growth", "format": "Uncapped Blade Growth: Every consecutive hit adds +3%% weapon length, +3%% bleed, and +3%% cleave force for the rest of the wave (no cap)", "low": 1, "high": 1, "flat": true, "title": "The Liar"},
 }
 
 
@@ -234,13 +265,15 @@ static func roll_into(piece: Dictionary, rng: RandomNumberGenerator, rank: int, 
 	var options: Array = arch_cfg.bone_specialties if (weapon and item_id == "staff_bone" and arch_cfg.has("bone_specialties")) \
 		else (arch_cfg.specialties if weapon else SPECIALTIES[piece.slot])
 	var signature: String = str(options[rng.randi_range(0, options.size() - 1)])
-	var keys: Array = [signature] if weapon else [BASE[piece.slot], signature]
+	var base_key: String = SHIELD_BASE if str(piece.slot) == SHIELD_SLOT else str(BASE.get(piece.slot, "max_hp_flat"))
+	var keys: Array = [signature] if weapon else [base_key, signature]
 	# Legendary boots can roll the signature Fly-on-jump proc; 2H melee rolls 2H Whirlwind procs.
 	if not weapon and str(piece.slot) == "feet" and count >= 5 and not keys.has("trigger_fly_on_jump"):
 		keys.append("trigger_fly_on_jump")
 	if count > keys.size():
-		var pool: Array = (arch_cfg.extras if weapon else EXTRA).duplicate()
-		if weapon and item_id in ["sword_great", "branch_heavy", "javelin_iron"]:
+		var is_shield := str(piece.slot) == SHIELD_SLOT
+		var pool: Array = (arch_cfg.extras if weapon else (SHIELD_EXTRA if is_shield else EXTRA)).duplicate()
+		if weapon and item_id in ["sword_great", "branch_heavy", "javelin_iron", "mace_iron", "mace_maul"]:
 			pool.append("two_hand_ww_chance")
 		for key in keys:
 			pool.erase(key)
@@ -265,7 +298,7 @@ static func roll_into(piece: Dictionary, rng: RandomNumberGenerator, rank: int, 
 	# Roll smart skill bonuses on 3+ affix pieces (never dead cross-archetype skills!).
 	var skill_chance := (0.60 if count >= 4 else 0.38) if weapon else (0.35 if count >= 4 else 0.18)
 	if count >= 3 and rng.randf() < skill_chance:
-		var s_pool: Array = arch_cfg.skills if weapon else ARMOR_SKILL_POOL
+		var s_pool: Array = arch_cfg.skills if weapon else (SHIELD_SKILL_POOL if str(piece.slot) == SHIELD_SLOT else ARMOR_SKILL_POOL)
 		if weapon and item_id == "staff_fire":
 			s_pool = arch_cfg.fire_skills
 		elif weapon and item_id == "staff_bone":
@@ -273,7 +306,7 @@ static func roll_into(piece: Dictionary, rng: RandomNumberGenerator, rank: int, 
 		var bonus_skill := str(s_pool[rng.randi_range(0, s_pool.size() - 1)])
 		piece["skill_bonus"] = {bonus_skill: 2 if count >= 4 and rng.randf() < 0.40 else 1}
 	piece["base_name"] = str(piece.get("base_name", piece.name))
-	piece["name"] = "%s %s" % [STATS[signature].title, str(piece["base_name"])]
+	piece["name"] = "%s %s" % [str(STATS[signature].get("title", "Forged")), str(piece["base_name"])]
 	piece["stats"] = stats
 	piece["tier"] = clampi(1 + int((int(piece.level) - 1) / 8), 1, 4)
 
@@ -456,7 +489,8 @@ static func lines(stats: Dictionary, piece: Dictionary = {}) -> PackedStringArra
 			number = "%+d%%" % roundi(value * 100.0)
 		var tag := " (local)" if row.get("local", false) else ""
 		if row.has("format"):
-			out.append(str(row.format) % [number])
+			var fmt := str(row.format)
+			out.append((fmt % [number]) if "%s" in fmt else fmt.replace("%%", "%"))
 		else:
 			out.append("%s %s%s" % [number, row.label, tag])
 	return out

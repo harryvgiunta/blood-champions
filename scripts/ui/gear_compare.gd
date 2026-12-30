@@ -52,6 +52,11 @@ static func equipped_for_slot(slot: String, runner, warband, player_id: int) -> 
 			var wp: Dictionary = runner.ensure_weapon_piece() if runner.has_method("ensure_weapon_piece") else runner.get("weapon_piece")
 			var wid := str(wp.get("item_id", runner.get("weapon_id")))
 			return {"item_id": wid, "piece": wp if wp is Dictionary else {}}
+		if slot == GearStats.SHIELD_SLOT:
+			var op: Variant = runner.get("off_weapon_piece")
+			if op is Dictionary and not (op as Dictionary).is_empty():
+				return {"item_id": str((op as Dictionary).get("item_id", "")), "piece": op}
+			return {"item_id": "", "piece": {}}
 		var run_armor: Variant = runner.get("armor")
 		if run_armor is Dictionary and (run_armor as Dictionary).has(slot):
 			var ap: Dictionary = (run_armor as Dictionary)[slot]

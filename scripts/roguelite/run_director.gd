@@ -2,6 +2,9 @@ class_name RunDirector
 extends Node
 const SkillRules = preload("res://scripts/skills/skill_rules.gd")
 const SkillFeedback = preload("res://scripts/skills/skill_feedback.gd")
+const ScreamingMeatball = preload("res://scripts/skills/screaming_meatball.gd")
+const WarthogRecoil = preload("res://scripts/skills/warthog_recoil.gd")
+const MaceKnockback = preload("res://scripts/skills/mace_knockback.gd")
 const MobSenses = preload("res://scripts/mob_senses.gd")
 ## The run director owns the expedition through Forest, Cave and Sanctuary, from the
 ## Start Run Portal to victory or a party wipe, with host-authoritative rewards.
@@ -360,6 +363,8 @@ var _variations: Dictionary = {}
 ## `stage_index * LEVELS_PER_ISLAND + wave`.
 var wave := 0
 var level := 0
+## Endless ascension loop counter (0 = initial Floors 1..30 run; 1+ = Loop N).
+var loop_count := 0
 var wave_active := false
 ## The level has been fought out and its rewards stand on the dirt.
 var level_cleared := false
@@ -656,6 +661,9 @@ func _request_door(biome: String, chosen_seed: int, index: int, target: int,
 		plan["market"] = true
 	if bool(contract.get("blood_arena", false)):
 		plan["blood_arena"] = true
+	if bool(contract.get("loop_advance", false)):
+		plan["loop_advance"] = true
+		plan["target_loop"] = int(contract.get("target_loop", loop_count + 1))
 	_broadcast(plan)
 	_prepare(plan, contract)
 
@@ -689,7 +697,8 @@ func _prepare(plan: Dictionary, contract: Dictionary = {}) -> void:
 	var party := _collect_party()
 	var market: bool = bool(plan.get("market", false))
 	var blood_arena: bool = bool(plan.get("blood_arena", false))
-	var starting: bool = plan.level == 1 and not market and not blood_arena
+	var loop_advance: bool = bool(plan.get("loop_advance", false))
+	var starting: bool = plan.level == 1 and not market and not blood_arena and not loop_advance
 	var stale := party.is_empty() or (starting and run_active)
 	if not stale:
 		if market:
@@ -699,6 +708,10 @@ func _prepare(plan: Dictionary, contract: Dictionary = {}) -> void:
 		elif blood_arena:
 			stale = not run_active or biome_id == "arena" or level != int(plan.level) \
 				or run_seed != plan.seed or not (level_cleared or shop_level) or not _opened.has("chest")
+		elif loop_advance:
+			stale = not run_active or level != FINAL_LEVEL or not boss_level or not _boss_fell \
+				or not level_cleared or not _opened.has("chest") or not _owed_chests.is_empty() \
+				or run_seed != plan.seed
 		elif not starting:
 			stale = not run_active or level + 1 != plan.level or run_seed != plan.seed \
 				or not (level_cleared or shop_level) or not _opened.has("chest")
@@ -731,22 +744,24 @@ func _prepare_crowd(plan: Dictionary, contract: Dictionary, job: GatePreparation
 		return
 	var dice := RandomNumberGenerator.new()
 	var rites := RandomNumberGenerator.new()
-	if plan.level == 1:
+	var is_loop_advance: bool = bool(plan.get("loop_advance", false))
+	var target_loop: int = int(plan.get("target_loop", loop_count + 1 if is_loop_advance else loop_count))
+	if plan.level == 1 and not is_loop_advance:
 		dice.seed = plan.seed
 		rites.seed = plan.seed ^ RITE_SALT
 	else:
 		dice.state = _rng.state
 		rites.state = _rite_rng.state
 	var params: Dictionary = contract.get("trial_params", {})
-	var budget := _budget_at(plan.index, step, float(params.get("budget_mult", 1.0)))
+	var budget := _budget_at(plan.index, step, float(params.get("budget_mult", 1.0)), target_loop)
 	var party := _collect_party()
 	var skip := job.stage.entry_posts(party.size())
 	_opening = {"dice": dice.state, "rites": rites.state, "budget": budget, "trial": params, "skip": skip}
-	var rolls := _roll_wave(plan.level, plan.biome, budget, params, dice, rites)
-	var opening := _opening_pack(rolls, plan.biome)
+	var rolls := _roll_wave(plan.level, plan.biome, budget, params, dice, rites, target_loop)
+	var opening := _opening_pack(rolls, plan.biome, target_loop)
 	var posts := _crowd_posts(job.stage, plan.seed, plan.level, opening, skip)
 	_opening.merge({"rolls": rolls, "after_dice": dice.state, "after_rites": rites.state, "posts": posts})
-	var serial := 0 if plan.level == 1 else _mob_serial
+	var serial := 0 if (plan.level == 1 and not is_loop_advance) else _mob_serial
 	job.phase = "Mustering"
 	await job._next_frame()
 	for i in posts.size():
@@ -895,7 +910,9 @@ func _process(_delta: float) -> void:
 	if _client and _built and _held.is_empty() and Time.get_ticks_msec() >= _hint_expires:
 		_cancel_door()
 		return
-	_loading.text = "%s  ·  %s" % [floor_name(_door.biome),
+	var door_title := ("LOOP %d  ·  %s" % [int(_door.get("target_loop", loop_count + 1)), floor_name(_door.biome)]) \
+		if bool(_door.get("loop_advance", false)) else floor_name(_door.biome)
+	_loading.text = "%s  ·  %s" % [door_title,
 		"Waiting for the gate" if _client and _built and not _guest_assembling else _work.phase]
 
 func _start(live: bool) -> Dictionary:
@@ -935,6 +952,7 @@ func _open_run(chosen_seed: int, built: Array, prepared: RogueliteStage) -> void
 	_variations.clear()
 	wave = 1
 	level = 1
+	loop_count = 0
 	level_cleared = false
 	shop_level = false
 	market_level = false
@@ -1104,16 +1122,23 @@ func _begin_level() -> void:
 	# Don't keep a stale opening faction tally beside the actual total.
 	var order := "Sweep the ground and its nests."
 	if _risk_shrine_active:
-		order = "%d× RISK LEVEL  ·  %d× MONSTERS, ELITES & BOSSES  ·  %s CHEST ON CLEAR!" % [
-			_risk_mult, _risk_mult, _risk_reward_tier.to_upper()]
+		var loop_prefix := ("LOOP %d  ·  " % loop_count) if loop_count > 0 else ""
+		order = "%s%d× RISK LEVEL  ·  %d× MONSTERS, ELITES & BOSSES  ·  %s CHEST ON CLEAR!" % [
+			loop_prefix, _risk_mult, _risk_mult, _risk_reward_tier.to_upper()]
 	elif biome_id == "arena":
-		order = "THE BLOOD ARENA  ·  2× KILL GOLD & CHAMPION'S HOARD  ·  HOLD THE PIT!"
+		order = ("LOOP %d  ·  THE BLOOD ARENA  ·  %.1f× SWARMS & CHAMPION CLONES!" % [loop_count, loop_swarm_mult()]) \
+			if loop_count > 0 else "THE BLOOD ARENA  ·  2× KILL GOLD & CHAMPION'S HOARD  ·  HOLD THE PIT!"
+	elif loop_count > 0:
+		order = "LOOP %d  ·  FLOOR %d  ·  %.1f× SWARMS & TAGGED CHAMPION HORDE!" % [loop_count, level, loop_swarm_mult()]
 	elif not stands_whole_map():
 		order = "Defeat the incoming waves and clear the nests."
 	if boss_level and not _risk_shrine_active:
-		_status("Defeat the faction boss for its hoard and Key chest.")
+		if loop_count > 0:
+			_status("LOOP %d BOSS FLOOR  ·  %d BOSSES & CHAMPION ESCORT AWAIT!" % [loop_count, loop_boss_count()], 5.0)
+		else:
+			_status("Defeat the faction boss for its hoard and Key chest.")
 	else:
-		_status(order, 5.0 if _risk_shrine_active else 3.5)
+		_status(order, 5.0 if (_risk_shrine_active or loop_count > 0) else 3.5)
 	_broadcast_state()
 
 
@@ -1122,15 +1147,16 @@ func _begin_level() -> void:
 # A Risk Shrine multiplier (2x..5x) literally multiplies the entire level's
 # monsters, flyers, elites, and bosses by rolling N full level copies.
 func _roll_wave(at_level: int, biome: String, budget: float, params: Dictionary,
-		dice: RandomNumberGenerator, rites: RandomNumberGenerator) -> Array[Dictionary]:
+		dice: RandomNumberGenerator, rites: RandomNumberGenerator, at_loop: int = -1) -> Array[Dictionary]:
+	var eff_loop := loop_count if at_loop < 0 else at_loop
 	var risk_mult := clampi(int(params.get("risk_mult", 1)), 1, 5)
-	if risk_mult <= 1:
-		return _roll_single_wave(at_level, biome, budget, params, dice, rites)
+	if risk_mult <= 1 and eff_loop <= 0:
+		return _roll_single_wave(at_level, biome, budget, params, dice, rites, eff_loop)
 	var bosses_list: Array[Dictionary] = []
 	var elites_list: Array[Dictionary] = []
 	var regulars_list: Array[Dictionary] = []
 	for _copy in risk_mult:
-		for spec: Dictionary in _roll_single_wave(at_level, biome, budget, params, dice, rites):
+		for spec: Dictionary in _roll_single_wave(at_level, biome, budget, params, dice, rites, eff_loop):
 			if bool(spec.get("boss", false)):
 				bosses_list.append(spec)
 			elif bool(spec.get("elite", false)):
@@ -1145,7 +1171,9 @@ func _roll_wave(at_level: int, biome: String, budget: float, params: Dictionary,
 
 
 func _roll_single_wave(at_level: int, biome: String, budget: float, params: Dictionary,
-		dice: RandomNumberGenerator, rites: RandomNumberGenerator) -> Array[Dictionary]:
+		dice: RandomNumberGenerator, rites: RandomNumberGenerator, at_loop: int = -1) -> Array[Dictionary]:
+	var eff_loop := loop_count if at_loop < 0 else at_loop
+	var eff_lvl := effective_level(at_level, eff_loop)
 	var rolled: Array[Dictionary] = []
 	var extra := int(params.get("extra_elites", 0))
 	var step := posmod(at_level - 1, LEVELS_PER_ISLAND) + 1
@@ -1155,43 +1183,47 @@ func _roll_single_wave(at_level: int, biome: String, budget: float, params: Dict
 	var is_blood_arena := bool(params.get("blood_arena", false))
 	if step == BOSS_EVERY and not is_blood_arena:
 		var pool: Array = BOSSES[faction]
-		var boss: Dictionary = pool[dice.randi_range(0, pool.size() - 1)].duplicate(true)
-		rolled.append(_draw_rite(boss, at_level, rites))
+		var num_bosses := loop_boss_count(eff_loop)
+		for b_idx in num_bosses:
+			var boss: Dictionary = pool[dice.randi_range(0, pool.size() - 1)].duplicate(true)
+			if eff_loop > 0 and (b_idx > 0 or (eff_loop >= 2 and dice.randf() < 0.65)):
+				boss["archetype"] = MobArchetypes.roll_tagged(dice)
+			rolled.append(_draw_rite(boss, eff_lvl, rites))
 		budget -= BOSS_COST
 	elif biome == "arena" or is_blood_arena:
 		# Blood Arena fields full-kit red clones (cost 14 each). Early floors (1-4)
 		# keep the pit to regular clones so early builds aren't flattened by elite/tagged
 		# clones; champions ramp in cleanly from mid-game onward!
-		if at_level >= 24:
+		if eff_lvl >= 24:
 			extra += 3
-		elif at_level >= 16:
+		elif eff_lvl >= 16:
 			extra += 2
-		elif at_level >= 5:
+		elif eff_lvl >= 5:
 			extra += 1
-		elif int(params.get("risk_mult", 1)) >= 2 and at_level >= 4:
+		elif int(params.get("risk_mult", 1)) >= 2 and eff_lvl >= 4:
 			extra += 1
-	elif step >= 2 or int(params.get("risk_mult", 1)) >= 2:
+	elif step >= 2 or int(params.get("risk_mult", 1)) >= 2 or eff_loop > 0:
 		extra += 1
-		if at_level >= 3 and step != BOSS_EVERY:
+		if eff_lvl >= 3 and step != BOSS_EVERY:
 			extra += 1
-		if at_level >= 11 and step != BOSS_EVERY:
+		if eff_lvl >= 11 and step != BOSS_EVERY:
 			extra += 1
 	# Reserve the normal flyer slots before charging the guaranteed elite.
 	# On a small floor the elite can be the last spend across the budget,
 	# rather than a costly elite randomly removing the first flying threat.
 	var elite_cost := 0.0
 	for _i in extra:
-		var elite := _draw_spec(true, at_level, biome, dice, rites)
+		var elite := _draw_spec(true, eff_lvl, biome, dice, rites, true, eff_loop)
 		if not elite.is_empty():
 			rolled.append(elite)
 			elite_cost += float(elite.cost)
 	# Elites can fill a flying slot; a faction boss is a separate objective.
 	# A full global allotment would spend the Sanctuary opener on seven
 	# gargoyles before a single ram or salamander could take the field.
-	var flying_left := ceili(float(step if sanctuary else at_level) / float(FLYING_LEVEL_STEP))
+	var flying_left := ceili(float(step if sanctuary else at_level) / float(FLYING_LEVEL_STEP)) + eff_loop
 	var ground_slot := 0
 	# A full flying group would consume the entire reduced Forest wave.
-	if at_level >= LIGHT_FOREST_START and at_level <= LEVELS_PER_ISLAND:
+	if eff_loop <= 0 and at_level >= LIGHT_FOREST_START and at_level <= LEVELS_PER_ISLAND:
 		flying_left = ceili(flying_left * LIGHT_FOREST_SCALE)
 	for spec in rolled:
 		if spec.kind == "flying" and not spec.get("boss", false):
@@ -1205,18 +1237,23 @@ func _roll_single_wave(at_level: int, biome: String, budget: float, params: Dict
 		for row: Dictionary in escort:
 			if flying_left <= 0:
 				break
-			if row.kind != "flying" or at_level < int(row.get("min_level", 0)):
+			if row.kind != "flying" or eff_lvl < int(row.get("min_level", 0)):
 				continue
 			var cost := float(row.cost)
 			if budget < cost:
 				continue
-			rolled.append(row.duplicate(true))
+			var f_spec: Dictionary = row.duplicate(true)
+			if eff_loop > 0 and dice.randf() < loop_champion_chance(eff_loop):
+				f_spec["elite"] = true
+				f_spec["archetype"] = MobArchetypes.roll_tagged(dice)
+			rolled.append(f_spec)
 			budget -= cost
 			flying_left -= 1
 			added_flying = true
 		if not added_flying:
 			break
 	budget -= elite_cost
+	var champ_chance := loop_champion_chance(eff_loop)
 	# A ram leads each clutch. Don't let a lucky draw fill the entire
 	# pentagram with crossing lanes or remove the swarm on a solo run.
 	while budget > 0.0:
@@ -1225,21 +1262,29 @@ func _roll_single_wave(at_level: int, biome: String, budget: float, params: Dict
 			spec = (Sanctuary.RAM if ground_slot % 5 == 0 else Sanctuary.SALAMANDER).duplicate()
 			ground_slot += 1
 		else:
-			spec = _draw_spec(false, at_level, biome, dice, rites, false)
+			spec = _draw_spec(false, eff_lvl, biome, dice, rites, false, eff_loop)
 		if spec.is_empty():
 			break
+		if champ_chance > 0.0 and spec.get("can_elite", true) and spec.get("kind", "") != Brood.KIND \
+				and not bool(spec.get("elite", false)) and dice.randf() < champ_chance:
+			spec["elite"] = true
+			spec["archetype"] = MobArchetypes.roll_tagged(dice)
 		rolled.append(spec)
 		budget -= maxf(0.5, float(spec.cost))
 	# An advertised addition must not consume the ordinary roster's budget
 	# or flyer slots. This same roll is used by private staging and live entry.
-	for _i in int(params.get("bonus_elites", 0)):
-		rolled.append(_draw_spec(true, at_level, biome, dice, rites))
+	for _i in int(params.get("bonus_elites", 0)) + loop_extra_elites(eff_loop):
+		var bonus_elite := _draw_spec(true, eff_lvl, biome, dice, rites, true, eff_loop)
+		if not bonus_elite.is_empty():
+			rolled.append(bonus_elite)
 	if params.has("champion"):
 		var champion: Dictionary = params.champion.duplicate()
 		champion["elite"] = true
+		if eff_loop > 0 and not champion.has("archetype"):
+			champion["archetype"] = MobArchetypes.roll_tagged(dice)
 		if champion.get("veteran", false):
-			champion["depth"] = 2 + int((at_level - 1) / LEVELS_PER_ISLAND)
-		rolled.append(_draw_rite(champion, at_level, rites))
+			champion["depth"] = 2 + int((at_level - 1) / LEVELS_PER_ISLAND) + eff_loop
+		rolled.append(_draw_rite(champion, eff_lvl, rites))
 	return rolled
 
 
@@ -1257,14 +1302,14 @@ func _prepare_brood() -> void:
 		for slot in 3:
 			fixtures.append(stage.gate_point(slot, GATE_FAN, GATE_REACH))
 		fixtures.append_array(stage.entry_posts(maxi(1, players.size())))
-	var seed_value := (run_seed ^ (level * 104729) ^ biome_id.hash()) & 0x7fffffff
-	_brood = Brood.new(seed_value, level, boss_level, shop_level, _party_ground(), fixtures)
+	var seed_value := (run_seed ^ (effective_level() * 104729) ^ biome_id.hash()) & 0x7fffffff
+	_brood = Brood.new(seed_value, effective_level(), boss_level, shop_level, _party_ground(), fixtures)
 	var population := _floor_population(level) * _party_multiplier(0.5)
 	_brood.total = roundi(_brood.total * population)
 	if biome_id == "caves" and wave_active and not boss_level:
 		_brood.interval = CAVE_HATCH_SECONDS
 		_brood.clock = _brood.interval
-	var early_pace := early_spawn_interval_mult(level)
+	var early_pace := 1.0 if loop_count > 0 else early_spawn_interval_mult(level)
 	if early_pace > 1.0 and not shop_level:
 		_brood.interval *= early_pace
 		_brood.clock = _brood.interval
@@ -1273,12 +1318,17 @@ func _prepare_brood() -> void:
 	# Fewer at once in the opening; larger parties get more packs, not an
 	# unbounded number of live bodies around the shop or boss.
 	_brood.cap = mini(_brood.cap, roundi(_brood.cap * population))
+	if loop_count > 0:
+		_brood.total = roundi(float(_brood.total) * (1.0 + 0.75 * float(loop_count)))
+		_brood.cap = mini(roundi(float(_brood.cap) * (1.0 + 0.5 * float(loop_count))), 24)
+		_brood.interval /= minf(2.5, 1.0 + 0.45 * float(loop_count))
+		_brood.clock = minf(_brood.clock, _brood.interval)
 	if _trial.get("id") == "tide":
 		_brood.total += int(_brood.total / 2)
 		_brood.cap += 4
 	if _risk_shrine_active and _risk_mult >= 2:
 		_brood.total *= _risk_mult
-		_brood.cap = mini(_brood.cap * _risk_mult, 18)
+		_brood.cap = mini(_brood.cap * _risk_mult, 24)
 
 
 func stands_whole_map() -> bool:
@@ -1287,12 +1337,14 @@ func stands_whole_map() -> bool:
 
 ## The roll reserves flyers first. Taking a simple prefix would still open with
 ## a flock. Select one special and a few ground troops without rerolling either.
-## For huge 3x-5x risk floors on whole-map biomes, cap the initial simultaneous
-## burst at MAX_INITIAL_CROWD (keeping all bosses & elites upfront) and stream
-## remaining reinforcements smoothly via _tick_spawn.
-func _opening_pack(rolls: Array[Dictionary], biome: String) -> Array[Dictionary]:
+## For huge 3x-5x risk or Loop floors on whole-map biomes, cap the initial
+## simultaneous burst (keeping all bosses & elites upfront) and stream remaining
+## reinforcements smoothly via _tick_spawn.
+func _opening_pack(rolls: Array[Dictionary], biome: String, at_loop: int = -1) -> Array[Dictionary]:
+	var eff_loop := loop_count if at_loop < 0 else at_loop
 	if biome != "caves":
-		return rolls if rolls.size() <= MAX_INITIAL_CROWD else rolls.slice(0, MAX_INITIAL_CROWD)
+		var crowd_cap := MAX_INITIAL_CROWD + mini(12, 6 * maxi(0, eff_loop))
+		return rolls if rolls.size() <= crowd_cap else rolls.slice(0, crowd_cap)
 	var pack: Array[Dictionary] = []
 	var ground := CAVE_OPENING_GROUND + party_size() - 1
 	var special_available := true
@@ -1646,8 +1698,7 @@ func _dress_weapon(body, player_id: int, weapon_id: String) -> bool:
 		gear = world.warband.roster.equipped_of(player_id)
 	var off_id := str(gear.get("off", ""))
 	var run = player_for(body)
-	if is_instance_valid(run) and run.can_dual_wield() and not run.off_weapon_id.is_empty() \
-			and PlayerScript.is_one_hand_melee_id(weapon_id) and PlayerScript.is_one_hand_melee_id(run.off_weapon_id):
+	if is_instance_valid(run) and run.has_active_offhand():
 		off_id = run.off_weapon_id
 	var pieces := {}
 	var starter_mask := 0
@@ -1712,6 +1763,14 @@ func inventory_action(peer: int, verb: String, kind: String, key: String, expect
 				if expected != current_wep_id and expected != run.weapon_id and not (expected.is_empty() and run.weapon_id.is_empty()):
 					return refused
 				run.equip_packed(key)
+			elif slot == GearStats.SHIELD_SLOT and PlayerScript.is_shield_id(str(piece.get("item_id", ""))):
+				var cur_off_id := str(run.off_weapon_piece.get("uid", str(world.warband.roster.equipped_of(run.player_id).get("off", ""))))
+				if not expected.is_empty() and expected != cur_off_id and expected != run.off_weapon_id:
+					return refused
+				var sh_res: Dictionary = run.equip_shield_piece(piece, true, false)
+				if not bool(sh_res.get("ok", false)):
+					return sh_res
+				result["message"] = str(sh_res.get("message", "Equipped shield."))
 			else:
 				var current_id := str(run.armor_piece(slot).get("uid", permanent))
 				if expected != current_id and not (expected.is_empty() and run.armor_piece(slot).is_empty() and GearRules.bare_garment(permanent)):
@@ -1791,6 +1850,16 @@ func collect_inventory_drop(peer: int, item_id: String, payload: Dictionary) -> 
 					result.armor_drop = run.weapon_piece.duplicate(true)
 				run.equip_packed(piece.uid, false)
 				result.message = "Equipped %s." % GearStats.display_name(piece)
+				_publish_inventory(run)
+				return result
+			if slot == GearStats.SHIELD_SLOT and PlayerScript.is_shield_id(item_id):
+				if PlayerScript.is_one_hand_melee_id(run.weapon_id):
+					if not run.off_weapon_piece.is_empty() and not str(run.off_weapon_piece.get("uid", "")).is_empty():
+						result.armor_drop = run.off_weapon_piece.duplicate(true)
+					run.equip_shield_piece(piece, false, true)
+					result.message = "Equipped %s." % GearStats.display_name(piece)
+				else:
+					result.message = "Packed %s (equip a 1H weapon to wield it)." % GearStats.display_name(piece)
 				_publish_inventory(run)
 				return result
 			if run.armor.has(slot): result.armor_drop = run.armor[slot]
@@ -2096,31 +2165,92 @@ static func early_spawn_interval_mult(at_level: int) -> float:
 	return 1.0
 
 
-func _floor_population(at_level: int) -> float:
+func effective_level(at_level: int = -1, at_loop: int = -1) -> int:
+	var lv := level if at_level < 0 else at_level
+	var lp := loop_count if at_loop < 0 else at_loop
+	return maxi(0, lp) * FINAL_LEVEL + maxi(1, lv)
+
+
+func loop_swarm_mult(at_loop: int = -1) -> float:
+	var lp := loop_count if at_loop < 0 else at_loop
+	if lp <= 0:
+		return 1.0
+	return minf(7.5, 3.2 + 1.4 * float(lp - 1))
+
+
+func loop_health_mult(at_loop: int = -1) -> float:
+	var lp := loop_count if at_loop < 0 else at_loop
+	return 1.0 if lp <= 0 else pow(1.75, float(lp))
+
+
+func loop_damage_mult(at_loop: int = -1) -> float:
+	var lp := loop_count if at_loop < 0 else at_loop
+	return 1.0 if lp <= 0 else pow(1.35, float(lp))
+
+
+func loop_rate_mult(at_loop: int = -1) -> float:
+	var lp := loop_count if at_loop < 0 else at_loop
+	return 1.0 if lp <= 0 else minf(2.0, 1.0 + 0.16 * float(lp))
+
+
+func loop_speed_mult(at_loop: int = -1) -> float:
+	var lp := loop_count if at_loop < 0 else at_loop
+	return 1.0 if lp <= 0 else minf(1.45, 1.0 + 0.10 * float(lp))
+
+
+func loop_gold_mult(at_loop: int = -1) -> float:
+	var lp := loop_count if at_loop < 0 else at_loop
+	return 1.0 if lp <= 0 else 1.0 + 0.85 * float(lp)
+
+
+func loop_champion_chance(at_loop: int = -1) -> float:
+	var lp := loop_count if at_loop < 0 else at_loop
+	if lp <= 0:
+		return 0.0
+	return minf(0.55, 0.24 + 0.12 * float(lp - 1))
+
+
+func loop_extra_elites(at_loop: int = -1) -> int:
+	var lp := loop_count if at_loop < 0 else at_loop
+	return 0 if lp <= 0 else 3 + 2 * lp
+
+
+func loop_boss_count(at_loop: int = -1) -> int:
+	var lp := loop_count if at_loop < 0 else at_loop
+	return 1 if lp <= 0 else 1 + mini(lp, 3)
+
+
+func _floor_population(at_level: int, at_loop: int = -1) -> float:
+	var lp := loop_count if at_loop < 0 else at_loop
+	if lp > 0:
+		return ENEMY_COUNT_SCALE * loop_swarm_mult(lp)
 	var opening := 1.0 if at_level >= LIGHT_FOREST_START else OPENING_SPAWN_SCALE
 	return opening * ENEMY_COUNT_SCALE
 
 
 func wave_budget() -> float:
-	return _budget_at(stage_index, wave, float(_trial.get("budget_mult", 1.0)))
+	return _budget_at(stage_index, wave, float(_trial.get("budget_mult", 1.0)), loop_count)
 
 
-func _budget_at(index: int, step: int, trial_mult: float) -> float:
+func _budget_at(index: int, step: int, trial_mult: float, at_loop: int = -1) -> float:
+	var lp := loop_count if at_loop < 0 else at_loop
 	var base := LEVEL_BUDGET * pow(ISLAND_GROWTH, float(maxi(0, index)))
 	var growth := pow(WAVE_GROWTH, float(maxi(0, step - 1)))
 	# Reserve the Forest boss before thinning its escort. The Cave keeps its
 	# original budget, including its party and trial multipliers.
 	var fixed := BOSS_COST if index == 0 and step == BOSS_EVERY else 0.0
-	var population := _floor_population(index * LEVELS_PER_ISLAND + step) * _party_multiplier(0.5)
+	var population := _floor_population(index * LEVELS_PER_ISLAND + step, lp) * _party_multiplier(0.5)
 	return fixed + (base * growth - fixed) * population * (1.0 + _party_stat("enemy_count_mult")) * trial_mult
 
 
 func _pick_spec(force_elite: bool) -> Dictionary:
-	return _draw_spec(force_elite, level, biome_id, _rng, _rite_rng)
+	return _draw_spec(force_elite, effective_level(), biome_id, _rng, _rite_rng, true, loop_count)
 
 
 func _draw_spec(force_elite: bool, at_level: int, biome: String,
-		dice: RandomNumberGenerator, rites: RandomNumberGenerator, allow_flying: bool = true) -> Dictionary:
+		dice: RandomNumberGenerator, rites: RandomNumberGenerator, allow_flying: bool = true,
+		at_loop: int = -1) -> Dictionary:
+	var eff_loop := loop_count if at_loop < 0 else at_loop
 	var faction := str(StageScript.biome(biome).faction)
 	var pool: Array = FACTIONS.get(faction, FACTIONS["watchers"])
 	var rows: Array[Dictionary] = []
@@ -2152,7 +2282,7 @@ func _draw_spec(force_elite: bool, at_level: int, biome: String,
 		chosen["elite"] = true
 		chosen["cost"] = float(chosen.get("cost", 2.0)) * 1.6
 		if not chosen.has("archetype"):
-			var arch := MobArchetypes.roll_for_elite(dice, at_level, biome == "arena")
+			var arch := MobArchetypes.roll_for_elite(dice, at_level, biome == "arena", eff_loop)
 			if not arch.is_empty():
 				chosen["archetype"] = arch
 	return _draw_rite(chosen, at_level, rites)
@@ -2203,8 +2333,9 @@ func _live_cap() -> int:
 ## What this level means to press with, before the frame is asked (`_live_cap`).
 func _depth_cap() -> int:
 	var risk_add := 4 * maxi(0, _risk_mult - 1) if _risk_shrine_active else 0
+	var loop_add := mini(24, 8 * maxi(0, loop_count))
 	return LIVE_CAP_BASE + LIVE_CAP_PER_ISLAND * maxi(0, stage_index) \
-		+ LIVE_CAP_PER_PLAYER * maxi(0, party_size() - 1) + int(_trial.get("live_cap_add", 0)) + risk_add
+		+ LIVE_CAP_PER_PLAYER * maxi(0, party_size() - 1) + int(_trial.get("live_cap_add", 0)) + risk_add + loop_add
 
 
 ## The frame's own say in the crowd above. `TIME_PROCESS` is the last drawn frame
@@ -2238,14 +2369,15 @@ func _tick_budget(delta: float) -> void:
 ## Index zero sets the initial delay. After that the Pit ramps up while a
 ## Hollow floor keeps a steady reinforcement interval.
 func spawn_interval(index: int) -> float:
-	var early := early_spawn_interval_mult(level)
+	var early := 1.0 if loop_count > 0 else early_spawn_interval_mult(level)
+	var loop_pace := 1.0 / minf(2.6, 1.0 + 0.55 * float(loop_count)) if loop_count > 0 else 1.0
 	# Keep the initial wait even in co-op. Only subsequent arrivals
 	# speed up to account for the extra players' larger roster.
 	if index > 0 and biome_id == "caves":
-		return CAVE_ARRIVAL_SECONDS * early / _party_multiplier(0.5)
+		return CAVE_ARRIVAL_SECONDS * early * loop_pace / _party_multiplier(0.5)
 	var tuned := float(SPAWN_STEPS[index]) if index >= 0 and index < SPAWN_STEPS.size() \
 		else float(SPAWN_STEPS[SPAWN_STEPS.size() - 1])
-	return tuned * LEVEL_LENGTH * early
+	return tuned * LEVEL_LENGTH * early * loop_pace
 
 
 func queue_clear() -> void:
@@ -2421,6 +2553,8 @@ func _clear_wave() -> void:
 ## and never from `wave`: the ramp belongs to the opening island, not to the first
 ## level of every island.
 func opening_health_scale() -> float:
+	if loop_count > 0:
+		return 1.0
 	var played := float(maxi(0, level - 1)) / float(maxi(1, LEVELS_PER_ISLAND - 1))
 	return lerpf(OPENING_HEALTH_SCALE, 1.0, clampf(played, 0.0, 1.0))
 
@@ -2437,6 +2571,8 @@ func faction_tuning() -> Dictionary:
 ## `opening_health_scale`, so the ramp belongs to the opening island and not to the
 ## first level of every island.
 func faction_opening_ramp() -> float:
+	if loop_count > 0:
+		return 1.0
 	return clampf(float(maxi(0, level - 1)) / float(maxi(1, LEVELS_PER_ISLAND - 1)),
 		0.0, 1.0)
 
@@ -2458,15 +2594,17 @@ func faction_scale(key: String) -> float:
 
 ## Smooth, strictly monotonic depth health curve across Floors 1..30 (no Floor 11 dip!):
 ## F1=0.72x, F5=1.22x, F10=2.07x, F11=2.27x, F20=4.52x, F30=7.97x.
+## On Loop 1+, continues scaling from effective depth with heavy exponential Loop multipliers.
 func depth_health() -> float:
-	var t := float(maxi(0, level - 1))
-	return OPENING_HEALTH_SCALE + 0.105 * t + 0.0050 * t * t
+	var t := float(maxi(0, effective_level() - 1))
+	return (OPENING_HEALTH_SCALE + 0.105 * t + 0.0050 * t * t) * loop_health_mult()
 
 
-## Smooth enemy damage curve: gentler opening (0.85x on Floor 1) climbing to 1.85x at Floor 30.
+## Smooth enemy damage curve: gentler opening (0.85x on Floor 1) climbing to 1.85x at Floor 30,
+## escalating steeply on Loop 1+.
 func depth_damage() -> float:
-	var t := float(maxi(0, level - 1))
-	return 0.85 + 0.0345 * t
+	var t := float(maxi(0, effective_level() - 1))
+	return (0.85 + 0.0345 * t) * loop_damage_mult()
 
 
 func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
@@ -2481,7 +2619,7 @@ func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 	var is_elite := bool(spec.get("elite", false)) or not arch_row.is_empty()
 	var life := depth_health() * faction_scale("health")
 	var rate := (1.0 + 0.05 * float(stage_index) + 0.02 * float(wave)) \
-		* faction_scale("rate")
+		* faction_scale("rate") * loop_rate_mult()
 	if is_boss:
 		# Meaty multi-phase boss pools: 10.5x Forest -> 12.75x Caves -> 15.0x Sanctuary
 		life *= 10.5 + 2.25 * float(mini(2, stage_index))
@@ -2519,7 +2657,8 @@ func _spawn_spec(spec: Dictionary, at: Vector3) -> void:
 	if is_elite:
 		life *= float(_trial.get("elite_life", 1.0))
 	var speed := float(_trial.get("speed", 1.0)) * float(spec.get("speed", 1.0)) \
-		* (float(arch_row.get("speed_mult", 1.0)) if not arch_row.is_empty() else 1.0)
+		* (float(arch_row.get("speed_mult", 1.0)) if not arch_row.is_empty() else 1.0) \
+		* loop_speed_mult()
 	# The post-rank damage factor covers clones and elite spells as well as
 	# regular attacks. Applying it to the faction profile too would double it.
 	var damage := _party_multiplier(0.25) * float(_trial.get("damage", 1.0)) * float(spec.get("damage", 1.0))
@@ -2999,9 +3138,11 @@ func _mark_elite(mob, boss: bool, archetype: String = "") -> void:
 		mob.apply_rank(boss)
 	var label := Label3D.new()
 	label.name = CorpseHold.RANK_TAG
-	var tag_text := "THE LICH" if mob is LichScript else ("MAW MATRIARCH" if mob is BloodSpawn and mob.matriarch else ("BOSS" if boss else (MobArchetypes.label_of(archetype) if has_arch else "ELITE")))
-	var tag_color: Color = Color(0.32, 0.98, 0.78) if mob is LichScript else (Color(1.0, 0.42, 0.26) if boss else (MobArchetypes.color_of(archetype) if has_arch else Color(1.0, 0.78, 0.35)))
-	var glow_color: Color = Color(0.18, 0.94, 0.70) if mob is LichScript else (Color(1.0, 0.4, 0.2) if boss else (MobArchetypes.light_of(archetype) if has_arch else Color(1.0, 0.4, 0.2)))
+	var base_boss_tag := "THE LICH" if mob is LichScript else ("MAW MATRIARCH" if mob is BloodSpawn and mob.matriarch else "BOSS")
+	var tag_text := (("%s %s" % [MobArchetypes.label_of(archetype), base_boss_tag]) if has_arch else base_boss_tag) if boss \
+		else (MobArchetypes.label_of(archetype) if has_arch else "ELITE")
+	var tag_color: Color = MobArchetypes.color_of(archetype) if has_arch else (Color(0.32, 0.98, 0.78) if mob is LichScript else (Color(1.0, 0.42, 0.26) if boss else Color(1.0, 0.78, 0.35)))
+	var glow_color: Color = MobArchetypes.light_of(archetype) if has_arch else (Color(0.18, 0.94, 0.70) if mob is LichScript else Color(1.0, 0.4, 0.2))
 	label.text = tag_text
 	label.font_size = 64 if boss else 44
 	label.pixel_size = 0.006
@@ -3191,6 +3332,8 @@ func _on_enemy_defeated(enemy, reward: int) -> void:
 		var risk_bonus := maxf(0.0, _party_stat("portal_risk_gold_mult"))
 		if risk_bonus > 0.0:
 			gain = roundi(float(gain) * (1.0 + risk_bonus))
+	if loop_count > 0 and gain > 0:
+		gain = roundi(float(gain) * loop_gold_mult())
 	_earn_gold(gain, killer, GoldReceipt.CASUALTY)
 	if bool(spec.get("elite", false)) or bool(spec.get("boss", false)):
 		# An elite or a boss comes apart in a way a runt does not: a low ring, a
@@ -3300,7 +3443,7 @@ func gold() -> int:
 
 
 func sale_price(rarity: String) -> int:
-	return Mods.sell_price(rarity, level if run_active else 1)
+	return Mods.sell_price(rarity, effective_level() if run_active else 1)
 
 
 ## The world matched the sender's reach against this exact physical copy.
@@ -3580,7 +3723,7 @@ func effective_blood_arena_chance() -> float:
 
 
 func _roll_risk_shrine_offer(at_level: int = -1) -> Dictionary:
-	var cur_lvl := level if at_level < 0 else at_level
+	var cur_lvl := effective_level() if at_level < 0 else at_level
 	var next_lvl := cur_lvl + 1
 	var next_island := int(maxi(0, next_lvl - 1) / LEVELS_PER_ISLAND)
 	var high_weight_mult := 1.0 + maxf(0.0, _party_stat("portal_high_risk_weight"))
@@ -3723,12 +3866,13 @@ func _gear_offers(peer: int, tier: String, risk_bonus: bool = false) -> Dictiona
 	var run = players.get(peer)
 	if not is_instance_valid(run):
 		return {}
-	var island := stage_index + 1
+	var eff_lvl := effective_level()
+	var island := stage_index + 1 + loop_count * 2
 	var worn := _worn_armor(run)
 	var luck := int(run.luck())
 	var tier_idx := maxi(0, Mods.STANDARD_TIERS.find(tier))
-	var rank := 2 if tier_idx >= 4 else (1 if tier_idx >= 2 else 0)
-	var high_tier := tier_idx >= 2
+	var rank := 2 if (tier_idx >= 4 or loop_count >= 2) else (1 if (tier_idx >= 2 or loop_count >= 1) else 0)
+	var high_tier := tier_idx >= 2 or loop_count >= 1
 	var slots := ArmorData.SLOTS.duplicate()
 	_fisher_yates(slots)
 	var jewels := ArmorLoot.GearStats.JEWELRY.keys()
@@ -3740,14 +3884,14 @@ func _gear_offers(peer: int, tier: String, risk_bonus: bool = false) -> Dictiona
 	var wep: Dictionary
 	if want_pivot_spike:
 		var force_high := (risk_bonus and high_tier) or boss_level or _floors_since_pivot >= 3 \
-			or (level >= 3 and _rng.randf() < 0.42 + 0.05 * float(island - 1))
-		wep = ArmorLoot.roll_pivot_weapon(_rng, level, island, str(run.weapon_id), force_high, luck)
+			or (eff_lvl >= 3 and _rng.randf() < 0.42 + 0.05 * float(island - 1))
+		wep = ArmorLoot.roll_pivot_weapon(_rng, eff_lvl, island, str(run.weapon_id), force_high, luck)
 		if str(wep.get("rarity", "common")) in [Mods.RARITY_EPIC, Mods.RARITY_LEGENDARY, GearStats.RARITY_UNIQUE]:
 			_floors_since_pivot = 0
 		else:
 			_floors_since_pivot += 1
 	else:
-		wep = ArmorLoot.roll_weapon(_rng, level, island, "", rank, level >= 3, luck)
+		wep = ArmorLoot.roll_weapon(_rng, eff_lvl, island, "", rank, eff_lvl >= 3, luck)
 		_floors_since_pivot += 1
 	if risk_bonus:
 		_clamp_piece_rarity(wep, tier)
@@ -3759,7 +3903,7 @@ func _gear_offers(peer: int, tier: String, risk_bonus: bool = false) -> Dictiona
 	wep["uid"] = "%d:%d" % [run_seed, _piece_serial]
 	descriptors[wep.uid] = wep
 
-	var arm := ArmorLoot.roll(_rng, level, island, worn, luck, rank, str(slots[0]))
+	var arm := ArmorLoot.roll(_rng, eff_lvl, island, worn, luck, rank, str(slots[0]))
 	if risk_bonus:
 		_clamp_piece_rarity(arm, tier)
 	_piece_serial += 1
@@ -3769,7 +3913,7 @@ func _gear_offers(peer: int, tier: String, risk_bonus: bool = false) -> Dictiona
 	var piece3: Dictionary
 	if ((risk_bonus and high_tier) or boss_level or island >= 2) and _rng.randf() < clampf(0.10 + 0.04 * float(luck), 0.10, 0.25):
 		# Roll Unique Avarice Signet ring!
-		piece3 = ArmorLoot.roll_unique(_rng, level, "", false)
+		piece3 = ArmorLoot.roll_unique(_rng, eff_lvl, "", false)
 		for u in ArmorLoot.UNIQUES:
 			if str(u.id) == "avarice_signet":
 				piece3["unique_id"] = "avarice_signet"
@@ -3783,8 +3927,9 @@ func _gear_offers(peer: int, tier: String, risk_bonus: bool = false) -> Dictiona
 				piece3.erase("skill_bonus")
 				break
 	else:
-		var extra_slot: String = jewel_slot if _rng.randf() < 0.65 else str(slots[1])
-		piece3 = ArmorLoot.roll(_rng, level, island, worn, luck, rank, extra_slot)
+		var roll_p3 := _rng.randf()
+		var extra_slot: String = GearStats.SHIELD_SLOT if roll_p3 < 0.24 else (jewel_slot if roll_p3 < 0.72 else str(slots[1]))
+		piece3 = ArmorLoot.roll(_rng, eff_lvl, island, worn, luck, rank, extra_slot)
 	if risk_bonus:
 		_clamp_piece_rarity(piece3, tier)
 	_piece_serial += 1
@@ -3882,15 +4027,19 @@ func _stand_chests(_include_party_key: bool = false, extra_caches: int = 0, forc
 		_floors_without_gear_chest = 0
 		boxes.append({"payout": Mods.PAYOUT_GEAR, "tier": Mods.RARITY_LEGENDARY,
 			"style": "elite", "label": "WARDEN'S HOARD", "contract": active_contract})
+		if loop_count > 0:
+			boxes.append({"payout": Mods.PAYOUT_GEAR, "tier": Mods.RARITY_LEGENDARY,
+				"style": "elite", "label": "LOOP %d CHAMPION HOARD" % loop_count, "contract": active_contract})
 	elif include_floor and is_arena:
 		_floors_without_gear_chest = 0
 		boxes.append({"payout": Mods.PAYOUT_GEAR,
-			"tier": Mods.RARITY_LEGENDARY if stage_index >= 1 else Mods.RARITY_EPIC,
+			"tier": Mods.RARITY_LEGENDARY if (stage_index >= 1 or loop_count > 0) else Mods.RARITY_EPIC,
 			"style": "elite", "arena_hoard": true, "label": "BLOOD ARENA HOARD", "contract": active_contract})
 	elif milestone:
 		_floors_without_gear_chest = 0
+		var floor_tier := Mods.RARITY_EPIC if loop_count >= 2 else (Mods.RARITY_RARE if loop_count >= 1 else (Mods.RARITY_UNCOMMON if stage_index >= 1 else Mods.RARITY_COMMON))
 		boxes.append({"payout": Mods.PAYOUT_GEAR,
-			"tier": Mods.RARITY_UNCOMMON if stage_index >= 1 else Mods.RARITY_COMMON,
+			"tier": floor_tier,
 			"style": "chest", "label": "REWARD CHEST", "contract": active_contract})
 	if _risk_shrine_active and not _risk_chest_stood:
 		_risk_chest_stood = true
@@ -4022,6 +4171,8 @@ func _clear_level() -> void:
 			clear_gold = roundi(float(clear_gold) * arena_clear_mult)
 		elif portal_clear_bonus > 0.0:
 			clear_gold = roundi(float(clear_gold) * (1.0 + portal_clear_bonus))
+		if loop_count > 0:
+			clear_gold = roundi(float(clear_gold) * loop_gold_mult())
 		var paid_clear := _earn_gold(clear_gold)
 		var extra_caches := 0
 		if boss_level or biome_id == "arena" or is_reward_chest_level(level):
@@ -4069,7 +4220,9 @@ func _reveal_gates_if_ready() -> bool:
 		return false
 	_opened["chest"] = true
 	if level == FINAL_LEVEL:
-		_finish_run(true)
+		_spawn_final_gates()
+		_broadcast({"t": "unseal", "field": _floor_serial, "seed": run_seed})
+		_status("BLACK SANCTUARY CONQUERED!  Step through CLAIM VICTORY or BEGIN LOOP %d!" % (loop_count + 1), 6.5)
 		return true
 	var gates := _spawn_gates(level + 1)
 	_broadcast({"t": "unseal", "field": _floor_serial, "seed": run_seed})
@@ -4126,6 +4279,66 @@ func _on_reward_owner_left(peer_id: int) -> void:
 func _spawn_gates(next_level: int) -> int:
 	_board_contracts = _gate_contracts(next_level)
 	return _stand_gates(_board_contracts)
+
+
+## After conquering Floor 30 (Black Sanctuary), offer two dramatic portals:
+##   - Left (slot 0):  CLAIM VICTORY — settle the expedition and return to Hearthstead.
+##   - Right (slot 2): LOOP N — replay from The Briarwood Floor 1 with huge swarms,
+##     heavy multipliers on everything, and packs of special tagged champion mobs.
+func _spawn_final_gates() -> int:
+	var next_loop := loop_count + 1
+	var victory_contract := {
+		"kind": "victory",
+		"biome": "wilderness",
+		"faction": "watchers",
+		"trial": TRIAL_OPEN,
+		"trial_params": {},
+		"chest": {"surface": "", "tier": Mods.RARITY_LEGENDARY, "mult": 1, "payout": Mods.PAYOUT_GEAR},
+		"label": "RETURN TO HEARTHSTEAD" if loop_count == 0 else "LOOP %d CONQUERED  ·  RETURN HOME" % loop_count,
+		"victory": true,
+	}
+	var loop_contract := {
+		"kind": "combat",
+		"biome": "wilderness",
+		"faction": str(StageScript.biome("wilderness").faction),
+		"trial": TRIAL_OPEN,
+		"trial_params": {},
+		"chest": {"surface": "", "tier": Mods.RARITY_RARE if next_loop == 1 else Mods.RARITY_EPIC, "mult": 1, "payout": Mods.PAYOUT_GEAR},
+		"label": "LOOP %d  ·  %.1f× SWARMS  ·  CHAMPION HORDE" % [next_loop, loop_swarm_mult(next_loop)],
+		"next_level": 1,
+		"loop_advance": true,
+		"target_loop": next_loop,
+	}
+	_board_contracts = [victory_contract, loop_contract]
+	var victory_payload := {
+		"kind": "victory",
+		"biome": "wilderness",
+		"faction": "watchers",
+		"title": "CLAIM VICTORY",
+		"label": str(victory_contract.label),
+		"name": "CLAIM VICTORY  ·  RETURN TO HEARTHSTEAD",
+		"contract": victory_contract,
+		"victory": true,
+		"yaw": stage.gate_yaw(0),
+	}
+	var loop_payload := {
+		"next_level": 1,
+		"kind": "combat",
+		"biome": "wilderness",
+		"faction": str(StageScript.biome("wilderness").faction),
+		"title": "BEGIN LOOP %d" % next_loop,
+		"label": "%.1f× SWARMS  ·  TAGGED CHAMPIONS  ·  HEAVY MULTIPLIERS" % loop_swarm_mult(next_loop),
+		"name": "LOOP %d  ·  THE BRIARWOOD" % next_loop,
+		"contract": loop_contract,
+		"loop_advance": true,
+		"target_loop": next_loop,
+		"yaw": stage.gate_yaw(2),
+	}
+	var v_portal := _spawn_prop("portal", stage.gate_point(0, GATE_FAN, GATE_REACH), victory_payload)
+	_broadcast_prop(v_portal, "portal", victory_payload)
+	var l_portal := _spawn_prop("portal", stage.gate_point(2, GATE_FAN, GATE_REACH), loop_payload)
+	_broadcast_prop(l_portal, "portal", loop_payload)
+	return 2
 
 
 ## Stand the forward portal (center Gate1) and any optional Blood Arena portal (flank Gate2).
@@ -4243,10 +4456,12 @@ func _offers_for(serial: int, peer_id: int) -> Array:
 
 func _shop_wares(run) -> Array[Dictionary]:
 	var rolls: Vector2i = _shop_rolls.get(run.player_id, Vector2i.ZERO)
+	var eff_lvl := effective_level()
+	var eff_island := stage_index + 1 + loop_count * 2
 	var out: Array[Dictionary] = []
-	out.append_array(ShopStock.weapons(run, level, stage_index + 1, _floor_serial, rolls.y))
-	out.append_array(ShopStock.gear(run, level, _floor_serial, rolls.y, stage_index + 1))
-	out.append_array(ShopStock.supplies(run, level))
+	out.append_array(ShopStock.weapons(run, eff_lvl, eff_island, _floor_serial, rolls.y))
+	out.append_array(ShopStock.gear(run, eff_lvl, _floor_serial, rolls.y, eff_island))
+	out.append_array(ShopStock.supplies(run, eff_lvl))
 	return out
 
 
@@ -4303,6 +4518,20 @@ func nearest_prop(at: Vector3, reach: float = INTERACT_REACH, actor = null) -> N
 	return _resolve_prop(at, reach, actor, null, false)
 
 
+func active_prop(actor) -> Node3D:
+	return _local_prop(actor, false)
+
+
+## True when the local crosshair directly sights an in-reach prop specimen
+## (such as a Fortune card seal) rather than falling back to proximity.
+func has_aimed_prop(actor) -> bool:
+	if not run_active or _props.is_empty() or not is_instance_valid(actor) or not actor.alive or actor.downed \
+			or not is_instance_valid(world) or not is_instance_valid(world.controller) \
+			or world.controller.active_body() != actor:
+		return false
+	return bool(_resolve_prop_state(actor.global_position, INTERACT_REACH, actor, get_viewport().get_camera_3d(), false).aimed)
+
+
 func clear_item_focus() -> void:
 	if is_instance_valid(_focused_detail):
 		_focused_detail.hide()
@@ -4322,6 +4551,10 @@ func _local_prop(actor, present: bool) -> Node3D:
 
 
 func _resolve_prop(at: Vector3, reach: float, actor, camera: Camera3D, present: bool) -> Node3D:
+	return _resolve_prop_state(at, reach, actor, camera, present).prop
+
+
+func _resolve_prop_state(at: Vector3, reach: float, actor, camera: Camera3D, present: bool) -> Dictionary:
 	var closest: Node3D
 	var closest_sq := reach * reach
 	var closest_reserved := false
@@ -4380,7 +4613,7 @@ func _resolve_prop(at: Vector3, reach: float, actor, camera: Camera3D, present: 
 		_focused_detail = detail
 		if detail != null:
 			detail.reveal()
-	return aimed if aimed != null else closest
+	return {"prop": aimed if aimed != null else closest, "aimed": aimed != null}
 
 
 ## `R` on the island. True when the press belonged to the arena; the world's own
@@ -4501,6 +4734,12 @@ func prompt_line(actor) -> String:
 			if not _owed_chests.is_empty():
 				return "GATE SEALED  ·  CLAIM YOUR CHEST FIRST"
 			var payload := Props.payload_of(prop)
+			if bool(payload.get("victory", false)):
+				return "R  ·  CLAIM VICTORY  ·  RETURN TO HEARTHSTEAD"
+			if bool(payload.get("loop_advance", false)):
+				var t_loop := int(payload.get("target_loop", loop_count + 1))
+				return "R  ·  BEGIN LOOP %d  ·  THE BRIARWOOD  (%.1f× SWARMS · TAGGED CHAMPIONS · HEAVY MULTIPLIERS)" % [
+					t_loop, loop_swarm_mult(t_loop)]
 			var risk_suffix := ("  ·  %d× RISK (%s CHEST)" % [_pending_risk_mult, _pending_risk_tier.to_upper()]) if _pending_risk_mult >= 2 else ""
 			if bool(payload.get("blood_arena", false)):
 				return "R  ·  ENTER BLOOD ARENA  (OPTIONAL BONUS · 2× GOLD)%s" % risk_suffix
@@ -4570,6 +4809,8 @@ func _open_chest(serial: int, actor) -> void:
 		if is_arena_hoard:
 			var arena_hoard_mult := BLOOD_ARENA_CHEST_GOLD_MULT * (1.0 + maxf(0.0, _party_stat("portal_arena_gold_mult")))
 			paid_gold = roundi(float(paid_gold) * arena_hoard_mult)
+		if loop_count > 0:
+			paid_gold = roundi(float(paid_gold) * loop_gold_mult())
 		_earn_gold(paid_gold, run)
 		var supply_notes: Array[String] = ["+%dg" % paid_gold]
 		if world != null and world.get("warband") != null:
@@ -4610,7 +4851,7 @@ func _open_chest(serial: int, actor) -> void:
 
 ## Each roll owns its own uid, including two rolls of the same catalog item.
 func _roll_and_pack_armor(run, prop: Node3D, peer: int) -> Dictionary:
-	var piece := ArmorLoot.roll(_rng, level, stage_index + 1, _worn_armor(run), int(run.luck()))
+	var piece := ArmorLoot.roll(_rng, effective_level(), stage_index + 1 + loop_count * 2, _worn_armor(run), int(run.luck()))
 	_piece_serial += 1
 	piece["uid"] = "%d:%d" % [run_seed, _piece_serial]
 	run.pack_armor(piece)
@@ -4744,6 +4985,17 @@ func _take_gear(peer: int, serial: int, prop: Node3D, picked: String, to_offhand
 		var wmsg := "%s  ·  Equipped" % str(piece.name)
 		_notice_peer(peer, wmsg, 4.0)
 		return {"ok": true, "id": picked, "message": wmsg}
+	if str(piece.get("slot", "")) == GearStats.SHIELD_SLOT and PlayerScript.is_shield_id(str(piece.get("item_id", ""))):
+		var sh_res: Dictionary = run.equip_shield_piece(piece, true, true)
+		if not bool(sh_res.get("ok", false)):
+			return {"ok": false, "message": str(sh_res.get("message", "Could not equip that shield.")), "offers": _offers_for(serial, peer)}
+		_claim_use(serial, peer)
+		_pop_armor(piece, prop.global_position, run)
+		_publish_inventory(run)
+		_release_if_spent(serial, "chest", prop)
+		var smsg := "%s  ·  %s" % [str(piece.name), "Packed (needs 1H)" if bool(sh_res.get("packed", false)) else "Equipped"]
+		_notice_peer(peer, smsg, 4.0)
+		return {"ok": true, "id": picked, "message": smsg}
 	var payload := {"kind":"run_armor", "piece":piece}
 	var result: Dictionary = world.loot.receive_item(peer, piece.item_id, run.body.global_position, payload)
 	if not result.ok:
@@ -5060,9 +5312,11 @@ func reroll(serial: int, peer: int, quote: Dictionary) -> Dictionary:
 	var rolls: Vector2i = _shop_rolls.get(run.player_id, Vector2i.ZERO)
 	rolls.y += 1
 	var fresh: Array[Dictionary] = []
-	fresh.append_array(ShopStock.weapons(run, level, stage_index + 1, _floor_serial, rolls.y))
-	fresh.append_array(ShopStock.gear(run, level, _floor_serial, rolls.y, stage_index + 1))
-	fresh.append_array(ShopStock.supplies(run, level))
+	var eff_lvl := effective_level()
+	var eff_island := stage_index + 1 + loop_count * 2
+	fresh.append_array(ShopStock.weapons(run, eff_lvl, eff_island, _floor_serial, rolls.y))
+	fresh.append_array(ShopStock.gear(run, eff_lvl, _floor_serial, rolls.y, eff_island))
+	fresh.append_array(ShopStock.supplies(run, eff_lvl))
 	var stock_serial := _stock_serial(serial)
 	_shop_rolls[run.player_id] = rolls
 	shop_wares[stock_serial][peer] = fresh
@@ -5178,8 +5432,11 @@ func _purchase(run, ware: Dictionary) -> Dictionary:
 		result = {"ok": true, "message": "Equipped %s!" % GearStats.display_name(wpiece)}
 	elif wkind == "gear":
 		var piece: Dictionary = ware.piece
-		result = world.loot.receive_item(run.peer_id, piece.item_id, run.body.global_position,
-			{"kind":"run_armor", "piece":piece})
+		if str(piece.get("slot", "")) == GearStats.SHIELD_SLOT and PlayerScript.is_shield_id(str(piece.get("item_id", ""))):
+			result = run.equip_shield_piece(piece, true, true)
+		else:
+			result = world.loot.receive_item(run.peer_id, piece.item_id, run.body.global_position,
+				{"kind":"run_armor", "piece":piece})
 	elif wkind == "supply":
 		var sk := str(ware.get("supply", ""))
 		if sk == "heal_full":
@@ -5241,6 +5498,9 @@ func _take_portal(serial: int, actor) -> void:
 	if not level_cleared and not shop_level:
 		return
 	var payload := Props.payload_of(prop)
+	if bool(payload.get("victory", false)):
+		_finish_run(true)
+		return
 	if bool(payload.get("market", false)):
 		_request_market_door()
 		return
@@ -5269,20 +5529,49 @@ func advance_level(chosen_biome: String = "") -> void:
 	_advance(chosen_biome, {}, false)
 
 
+## Claim final victory from the standing Floor 30 Victory portal.
+func claim_victory() -> bool:
+	if not run_active or _client or is_preparing():
+		return false
+	for prop in _props:
+		if Props.prop_kind(prop) == "portal" and bool(Props.payload_of(prop).get("victory", false)):
+			_finish_run(true)
+			return not run_active
+	return false
+
+
+## Enter the next difficulty loop from the standing Floor 30 Loop portal.
+func begin_next_loop(live: bool = false) -> bool:
+	if not run_active or _client or is_preparing():
+		return false
+	for prop in _props:
+		if Props.prop_kind(prop) != "portal":
+			continue
+		var payload := Props.payload_of(prop)
+		if bool(payload.get("loop_advance", false)):
+			var before_loop := loop_count
+			_advance(str(payload.get("biome", "wilderness")), payload.get("contract", {}), live)
+			return is_preparing() if live else (loop_count == before_loop + 1 and level == 1)
+	return false
+
+
 func _advance(chosen_biome: String, contract: Dictionary, live: bool) -> void:
 	if not run_active or _client or is_preparing():
 		return
 	if not (level_cleared or shop_level) or not _opened.has("chest") or not _owed_chests.is_empty():
-		return
-	if level >= FINAL_LEVEL:
 		return
 	var selected: Dictionary = {}
 	for prop in _props:
 		if Props.prop_kind(prop) != "portal":
 			continue
 		var offered: Dictionary = Props.payload_of(prop).get("contract", {})
+		if bool(offered.get("victory", false)):
+			continue
+		var is_loop_opt := bool(offered.get("loop_advance", false))
 		var is_arena_opt := bool(offered.get("blood_arena", false))
-		var expected_lvl := maxi(1, level) if is_arena_opt else level + 1
+		if level >= FINAL_LEVEL and not is_loop_opt:
+			continue
+		var expected_lvl := 1 if is_loop_opt else (maxi(1, level) if is_arena_opt else level + 1)
 		if int(offered.get("next_level", 0)) != expected_lvl:
 			continue
 		if not chosen_biome.is_empty() and str(offered.get("biome", "")) != chosen_biome:
@@ -5297,14 +5586,15 @@ func _advance(chosen_biome: String, contract: Dictionary, live: bool) -> void:
 	if selected.is_empty():
 		return
 	selected = selected.duplicate(true)
-	if _pending_risk_mult >= 2:
+	if _pending_risk_mult >= 2 and not bool(selected.get("loop_advance", false)):
 		var tp: Dictionary = (selected.get("trial_params", {}) as Dictionary).duplicate(true)
 		tp["risk_mult"] = _pending_risk_mult
 		tp["risk_tier"] = _pending_risk_tier
 		selected["trial_params"] = tp
+	var is_loop_advance := bool(selected.get("loop_advance", false))
 	var is_blood_arena := bool(selected.get("blood_arena", false))
-	var next := maxi(1, level) if is_blood_arena else level + 1
-	var next_island := stage_index if is_blood_arena else int((next - 1) / LEVELS_PER_ISLAND)
+	var next := 1 if is_loop_advance else (maxi(1, level) if is_blood_arena else level + 1)
+	var next_island := 0 if is_loop_advance else (stage_index if is_blood_arena else int((next - 1) / LEVELS_PER_ISLAND))
 	var target := str(selected.biome)
 	if live:
 		_request_door(target, run_seed, next_island, next, _next_variation(target, next), selected)
@@ -5314,8 +5604,24 @@ func _advance(chosen_biome: String, contract: Dictionary, live: bool) -> void:
 
 func _enter_level(next: int, next_island: int, target: String, contract: Dictionary,
 		prepared: RogueliteStage) -> void:
+	if bool(contract.get("loop_advance", false)):
+		loop_count = maxi(loop_count + 1, int(contract.get("target_loop", loop_count + 1)))
+		_gate_salt += 1
+		_variations.clear()
+		for peer in players:
+			var run = players[peer]
+			if is_instance_valid(run) and is_instance_valid(run.body) and run.body.alive:
+				run.heal(float(run.body.max_health))
+				run.body.stamina = run.body.max_stamina
 	active_contract = contract
 	_board_contracts.clear()
+	for peer in players:
+		var p_run = players[peer]
+		if is_instance_valid(p_run) and p_run.has_method("clear_ossuary_chains"):
+			p_run.clear_ossuary_chains()
+		if is_instance_valid(p_run) and p_run.has_method("reset_liar_growth"):
+			p_run.reset_liar_growth()
+	MaceKnockback.clear_all(self)
 	wave = int((next - 1) % LEVELS_PER_ISLAND) + 1
 	stage_index = next_island
 	run_biome_id = RUN_BIOMES[next_island]
@@ -5333,7 +5639,8 @@ func _finish_run(won: bool = false) -> void:
 	if won and (level != FINAL_LEVEL or not boss_level or not _boss_fell or not level_cleared or not _owed_chests.is_empty()):
 		return
 	var receipt := {"t": "end", "reason": "victory" if won else "wipe", "seed": run_seed,
-		"level": level, "biome": biome_id, "kills": total_kills,
+		"level": level, "loop": loop_count, "effective_level": effective_level(),
+		"biome": biome_id, "kills": total_kills,
 		"keys_earned": keys_earned, "gold": gold()}
 	_broadcast(receipt)
 	_settle_wipe(receipt)
@@ -5346,7 +5653,7 @@ func _settle_wipe(receipt: Dictionary) -> void:
 	if meta != null:
 		previous_best = int(meta.best_level)
 		banked_keys = int(meta.keys)
-		meta.note_run(int(receipt.level), int(receipt.kills))
+		meta.note_run(int(receipt.get("effective_level", receipt.level)), int(receipt.kills))
 	# Keys and gold were paid during play. Acknowledging the page has no
 	# economic or world-side effect, and cannot hold the other seats here.
 	Perf.begin("wipe.restore")
@@ -5378,6 +5685,7 @@ func _close_run() -> void:
 	boss_level = false
 	level = 0
 	wave = 0
+	loop_count = 0
 	_pending_risk_mult = 0
 	_pending_risk_tier = ""
 	_risk_shrine_active = false
@@ -5498,6 +5806,8 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 	var rig = actor.rig
 	var profile: Dictionary = run.active_profile()
 	var primary := _shot_damage(rig, charge, plan, profile)
+	if is_instance_valid(actor) and actor.has_meta(&"copy_damage_dealt_mult"):
+		primary *= float(actor.get_meta(&"copy_damage_dealt_mult"))
 	var shots := maxi(1, int(plan.get("shots", 1)))
 	var split_shots := maxi(0, int(plan.get("split_shots", 0)))
 	var arrow_split := maxi(0, int(plan.get("arrow_split", 0)))
@@ -5512,6 +5822,9 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 	var size := float(plan.get("size", 1.0))
 	var travel := maxf(0.2, float(plan.get("speed", 1.0)))
 	var fall := maxf(0.0, float(plan.get("drop", 1.0)))
+	var warthog_shot := bool(plan.get("warthog", false))
+	var wh_fire_share := float(plan.get("fire_share", 0.0)) if warthog_shot else 0.0
+	var wh_fire_mult := (1.0 + maxf(0.0, float(run.engine.stat("fire_damage_mult")))) if warthog_shot else 1.0
 	for index in shots:
 		var angle := 0.0
 		if shots > 1:
@@ -5528,6 +5841,8 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 		elif index > 0:
 			factor = 0.5
 		var damage := primary * factor * float(rig.last_arrow_damage_scale)
+		if warthog_shot and wh_fire_share > 0.0:
+			damage *= (1.0 - wh_fire_share) + wh_fire_share * wh_fire_mult
 		var arrow := ArrowScript.new()
 		arrow.source_id = int(actor.slot)
 		arrow.shooter = actor
@@ -5549,7 +5864,8 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 			* float(profile.get("gore", 1.0)))
 		arrow.homing_provider = Callable(self, "nearest_enemy")
 		arrow.bounce_provider = Callable(self, "bounce_target")
-		arrow.on_hit = run.hit_hook(profile, Elements.PHYSICAL, 0.0, Elements.LIFE, 0.0, "ranged", actor)
+		arrow.on_hit = run.hit_hook(profile, Elements.FIRE if warthog_shot else Elements.PHYSICAL,
+			0.0, Elements.LIFE, 0.0, "ranged", actor)
 		# A shaft that burns out without a body is the miss Hot Streak counts.
 		if not is_copy and not arrow.impacted.is_connected(run.note_shot_impact):
 			arrow.impacted.connect(run.note_shot_impact)
@@ -5563,9 +5879,85 @@ func fire(actor, origin: Vector3, direction: Vector3, speed: float, charge: floa
 			world._projectile_exclude(actor), rig.last_arrow_visual_origin,
 			int(plan.get("pierce", 0)))
 		world._keep_projectile(arrow)
+	if warthog_shot and not is_copy and actor.has_method("apply_recoil_impulse"):
+		var impulse := WarthogRecoil.shot_recoil_vector(direction, shots)
+		actor.apply_recoil_impulse(impulse)
+		WarthogRecoil.spawn_afterburner_fx(stage if is_instance_valid(stage) else world, origin, direction, shots > 1)
+		_broadcast_fx("warthog_recoil", origin, [origin + direction * 2.0], {}, {"strong": shots > 1})
+	if not is_copy and run.has_method("proc_spectral_orbit"):
+		run.proc_spectral_orbit(shots)
 	if shots > 1 or bool(plan.get("scatter", false)):
 		ProcFx.flare(stage, origin, Color(0.85, 0.9, 1.0), 0.2)
 		CombatReceipts.record_fx("flare", origin, [Color(0.85, 0.9, 1.0), 0.2])
+	return true
+
+
+## Full-Auto Mag Dump rotary-cannon arrow (20 arrows in 0.5s with near-zero gravity).
+func fire_warthog_mag_arrow(actor, run, aim_point: Vector3, shot_index: int = 1) -> bool:
+	if _client or not is_instance_valid(actor) or not is_instance_valid(run) or not is_instance_valid(world):
+		return false
+	if run.is_downed():
+		return false
+	var rig = actor.rig
+	if not is_instance_valid(rig):
+		return false
+	var origin: Vector3 = rig.get_arrow_origin()
+	if not origin.is_finite():
+		origin = actor.global_position + Vector3.UP * 1.35
+	var dir := aim_point - origin
+	if dir.length_squared() < 0.001:
+		dir = -rig.global_basis.z
+	dir = dir.normalized()
+	# Tight A-10 rotary-cannon spread (+/- 3.5 deg)
+	var yaw_jit := deg_to_rad(_rng.randf_range(-3.5, 3.5))
+	var pitch_jit := deg_to_rad(_rng.randf_range(-2.2, 2.2))
+	var right_axis := dir.cross(Vector3.UP)
+	if right_axis.length_squared() < 0.001:
+		right_axis = Vector3.RIGHT
+	var shot_dir := dir.rotated(Vector3.UP, yaw_jit).rotated(right_axis.normalized(), pitch_jit).normalized()
+	var plan: Dictionary = run.fire_plan(origin, shot_dir, false, true)
+	if plan.is_empty():
+		return false
+	var profile: Dictionary = run.active_profile()
+	var primary := _shot_damage(rig, 1.0, plan, profile) * 0.72
+	var wh_fire_share := 0.45
+	var wh_fire_mult := 1.0 + maxf(0.0, float(run.engine.stat("fire_damage_mult")))
+	var damage := primary * ((1.0 - wh_fire_share) + wh_fire_share * wh_fire_mult)
+	var travel := maxf(0.4, float(plan.get("speed", 1.0))) * 1.18
+	var base_speed := float(rig.bow_speed()) if rig.has_method("bow_speed") else 78.0
+	var arrow := ArrowScript.new()
+	arrow.source_id = int(actor.slot)
+	arrow.shooter = actor
+	arrow.hit_mask = 1 | 2
+	arrow.authoritative_damage = true
+	arrow.heal_on_hit = rig.bow_heal_on_hit()
+	arrow.crit = bool(plan.get("crit", false))
+	arrow.proc_coeff = float(plan.get("proc", 1.0)) * 0.65
+	arrow.pierce_growth = run.engine.stat("pierce_growth")
+	arrow.gravity_scale = maxf(0.0, float(plan.get("drop", 1.0)) * 0.45)
+	arrow.damage_filter = run.damage_filter()
+	arrow.bounces = int(plan.get("ricochet", 0))
+	arrow.bounce_scale = run.engine.hop_scale()
+	arrow.homing = float(plan.get("homing", 0.0))
+	arrow.spiral = float(plan.get("spiral", 0.0))
+	arrow.impact_scale = maxf(0.0, float(plan.get("knockback", 1.0)) * float(profile.get("gore", 1.0)))
+	arrow.homing_provider = Callable(self, "nearest_enemy")
+	arrow.bounce_provider = Callable(self, "bounce_target")
+	arrow.on_hit = run.hit_hook(profile, Elements.FIRE, 0.0, Elements.LIFE, 0.0, "ranged", actor)
+	world._arm_projectile(arrow, actor)
+	world.add_child(arrow)
+	arrow.launch(origin, shot_dir, base_speed * travel, damage,
+		world._projectile_exclude(actor), origin, int(plan.get("pierce", 0)))
+	world._keep_projectile(arrow)
+	# Apply rapid rotary-cannon backward recoil on every mag-dump arrow!
+	if actor.has_method("apply_recoil_impulse"):
+		actor.apply_recoil_impulse(WarthogRecoil.shot_recoil_vector(shot_dir, 1, WarthogRecoil.MAG_DUMP_ARROW_RECOIL))
+	if run.has_method("proc_spectral_orbit"):
+		run.proc_spectral_orbit(1)
+	if shot_index % 3 == 1:
+		var fx_host: Node3D = stage if is_instance_valid(stage) else world
+		WarthogRecoil.spawn_afterburner_fx(fx_host, origin, shot_dir, shot_index == 1)
+		_broadcast_fx("warthog_recoil", origin, [origin + shot_dir * 2.0], {}, {"strong": shot_index == 1})
 	return true
 
 
@@ -5666,6 +6058,108 @@ func melee_cleave_splash(run, struck: Node3D, at: Vector3, splash_damage: float)
 			if mob.get("alive") == false:
 				run.proc_hit(mob, true, paid)
 	return hits
+
+
+## Shield Block Thorns: blocking a melee or ranged blow with a shield erupts a
+## steel retaliation shockwave damaging nearby enemies (and the attacker if close).
+func shield_block_thorns(run, thorns_damage: float, attacker = null) -> int:
+	if _client or run == null or not is_instance_valid(run) or not is_instance_valid(run.body):
+		return 0
+	if thorns_damage <= 0.0 or not is_instance_valid(stage):
+		return 0
+	var at: Vector3 = run.body.global_position
+	var radius: float = 3.5 * (1.0 + maxf(0.0, float(run.engine.stat("ability_radius"))))
+	var hits := 0
+	var seen := {}
+	var source_slot := int(run.body.get("slot"))
+	for mob in _mobs.duplicate():
+		if not is_instance_valid(mob) or not (mob is Node3D):
+			continue
+		if not _flag(mob, "alive", true) or _flag(mob, "replica", false):
+			continue
+		if (mob as Node3D).global_position.distance_to(at) > radius:
+			continue
+		if mob.has_method("take_damage"):
+			seen[mob.get_instance_id()] = true
+			var paid := thorns_damage * Elements.multiplier(mob, Elements.PHYSICAL, run.body)
+			mob.take_damage(paid, source_slot, false)
+			hits += 1
+			if is_instance_valid(mob) and mob.get("alive") == false:
+				run.proc_hit(mob, true, paid)
+	if is_instance_valid(attacker) and attacker is Node3D and not seen.has(attacker.get_instance_id()) \
+			and attacker != run.body and _flag(attacker, "alive", true) and not _flag(attacker, "replica", false) \
+			and attacker.has_method("take_damage") and (attacker as Node3D).global_position.distance_to(at) <= maxf(radius, 4.8):
+		var paid_a := thorns_damage * Elements.multiplier(attacker, Elements.PHYSICAL, run.body)
+		attacker.take_damage(paid_a, source_slot, false)
+		hits += 1
+		if is_instance_valid(attacker) and attacker.get("alive") == false:
+			run.proc_hit(attacker, true, paid_a)
+	ProcFx.ring(stage, at, Color("94ccff"), radius)
+	return hits
+
+
+## Overheat supernova detonation: huge fire AoE around the player scaling with
+## AoE radius & fire damage, outward knockback, burn application, kill credit,
+## and multi-layered supernova visuals broadcast to all peers.
+func overheat_explosion(run, base_damage: float, base_radius: float = 8.5) -> int:
+	if _client or run == null or not is_instance_valid(run) or not is_instance_valid(run.body):
+		return 0
+	if base_damage <= 0.0 or not is_instance_valid(stage):
+		return 0
+	var at: Vector3 = run.body.global_position
+	var floor_at := _ground(at)
+	var radius: float = maxf(3.0, base_radius) * (1.0 + maxf(0.0, float(run.engine.stat("ability_radius"))))
+	var hits := 0
+	var source_slot := int(run.body.get("slot"))
+	for mob in _mobs.duplicate():
+		if not is_instance_valid(mob) or not (mob is Node3D):
+			continue
+		if not _flag(mob, "alive", true) or _flag(mob, "replica", false):
+			continue
+		var diff: Vector3 = (mob as Node3D).global_position - at
+		if Vector2(diff.x, diff.z).length() > radius or absf(diff.y) > maxf(4.0, radius * 0.6):
+			continue
+		if mob.has_method("take_damage"):
+			var amount := base_damage * Elements.multiplier(mob, Elements.FIRE, run.body)
+			if mob.has_method("note_attacker"):
+				mob.note_attacker(run.body)
+			var before: float = float(mob.get("health"))
+			mob.take_damage(amount, source_slot, false)
+			if not is_instance_valid(mob):
+				hits += 1
+				continue
+			var paid := clampf(before - float(mob.get("health")), 0.0, before)
+			if paid > 0.0:
+				hits += 1
+				run.skill_hit(mob, paid, Elements.FIRE, false, false)
+			if mob.get("alive") == true and mob is CharacterBody3D \
+					and mob.get("boss") != true and mob.get("matriarch") != true:
+				var away := Vector3(diff.x, 0.0, diff.z)
+				var push_dir := away.normalized() if away.length_squared() > 0.001 else Vector3.FORWARD
+				(mob as CharacterBody3D).velocity += push_dir * 9.5 + Vector3.UP * 2.8
+	ProcFx.overheat_explosion(stage, floor_at, radius)
+	Sfx.play("cinder_land", at + Vector3.UP * 1.2)
+	Sfx.play("ember_fold", at + Vector3.UP * 1.2)
+	_broadcast_fx("overheat", floor_at, [], {}, {"radius": radius})
+	return hits
+
+
+## Launch a rolling Screaming Meatball Katamari bowling ball along `aim_point`,
+## flattening every enemy in a straight line before detonating into bone shrapnel.
+func yeet_meatball_boulder(run, aim_point: Vector3, payload: Dictionary,
+		weapon_dmg: float, ability_radius_bonus: float = 0.0, bone_shrapnel_rank: int = 0) -> Node3D:
+	if _client or run == null or not is_instance_valid(run) or not is_instance_valid(run.body):
+		return null
+	var host: Node3D = stage if is_instance_valid(stage) else world
+	if not is_instance_valid(host):
+		return null
+	var boulder: Node3D = ScreamingMeatball.launch_boulder(
+		host, run.body, run, self, aim_point, payload, weapon_dmg,
+		ability_radius_bonus, bone_shrapnel_rank, false)
+	if boulder != null:
+		_broadcast_fx("meatball_yeet", boulder.global_position, [aim_point], {},
+			{"count": int(payload.get("count", 1)), "radius": ability_radius_bonus, "rank": bone_shrapnel_rank})
+	return boulder
 
 
 ## Axe implicit proc: hurl the equipped axe at a random nearby opponent using the
@@ -6382,7 +6876,7 @@ func _send_to(peer_id: int, event: Dictionary) -> void:
 
 func _build_state_event(full_inventory: bool = false) -> Dictionary:
 	var event := {"t": "state", "seed": run_seed, "island": stage_index + 1,
-		"stage": stage_index + 1, "level": level, "wave": wave,
+		"stage": stage_index + 1, "level": level, "loop": loop_count, "wave": wave,
 		"levels_per_island": LEVELS_PER_ISLAND, "biome": biome_id,
 		"faction": str(StageScript.biome(biome_id).faction),
 		"active": wave_active, "cleared": level_cleared,
@@ -6489,7 +6983,10 @@ func interact_gate_vote(peer_id: int, serial: int = 0) -> void:
 		var prop: Node3D = _props_by_serial.get(serial)
 		if prop != null:
 			var payload := Props.payload_of(prop)
-			label = str(payload.get("label", floor_name(str(payload.get("biome", biome_id)))))
+			if bool(payload.get("victory", false)) or bool(payload.get("loop_advance", false)):
+				label = str(payload.get("name", payload.get("title", "THE BRIARWOOD")))
+			else:
+				label = str(payload.get("label", floor_name(str(payload.get("biome", biome_id)))))
 	var ready := {}
 	ready[peer_id] = true
 	_gate_vote = {"serial": serial, "label": label, "left": GATE_VOTE_SECONDS,
@@ -7041,6 +7538,7 @@ func _apply_state(event: Dictionary, prepared: RogueliteStage = null) -> void:
 	for kit: Dictionary in event.get("kits", []):
 		_receive_inventory(kit)
 	level = new_level
+	loop_count = int(event.get("loop", 0))
 	wave = int(event.get("wave", wave))
 	wave_active = bool(event.get("active", false))
 	if not wave_active: _blasts.clear()
@@ -7185,6 +7683,18 @@ func _apply_fx(event: Dictionary) -> void:
 		"blast":
 			ProcFx.blast_front(world, at, radius, _proc_colour(effect,
 				ProcFx.SPARK))
+		"overheat":
+			ProcFx.overheat_explosion(stage if is_instance_valid(stage) else world, at, radius)
+		"meatball_yeet":
+			var mb_host: Node3D = stage if is_instance_valid(stage) else world
+			if is_instance_valid(mb_host) and not points.is_empty():
+				var mb_payload := {"count": maxi(1, int(event.get("count", 1))), "origin": at, "total_hp": 40.0, "tints": []}
+				ScreamingMeatball.launch_boulder(mb_host, mb_host, null, null, points[0] as Vector3,
+					mb_payload, 40.0, float(event.get("radius", 0.0)), int(event.get("rank", 0)), true)
+		"warthog_recoil":
+			var wh_host: Node3D = stage if is_instance_valid(stage) else world
+			var wh_dir: Vector3 = ((points[0] as Vector3) - at) if not points.is_empty() else Vector3.FORWARD
+			WarthogRecoil.spawn_afterburner_fx(wh_host, at, wh_dir, bool(event.get("strong", false)))
 		"splash":
 			ProcFx.splash_gout(world, at, radius, _proc_colour(effect,
 				ProcFx.SPARK))

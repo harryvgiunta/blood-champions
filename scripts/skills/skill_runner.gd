@@ -10,6 +10,8 @@ const Fields = preload("res://scripts/skills/skill_fields.gd")
 const Necromancy = preload("res://scripts/skills/skill_necromancy.gd")
 const Effects = preload("res://scripts/skills/skill_effects.gd")
 const Boys = preload("res://scripts/skills/the_boys.gd")
+const TemporalAfterimage = preload("res://scripts/skills/temporal_afterimage.gd")
+const SpectralOrbit = preload("res://scripts/skills/spectral_orbit.gd")
 const Pyromancer = preload("res://scripts/skills/pyromancer.gd")
 const Spells = preload("res://scripts/skills/skill_spells.gd")
 const Stamina = preload("res://scripts/stamina.gd")
@@ -23,7 +25,7 @@ static func launch_slot(world: Node3D, actor, slot_key: String, point: Vector3, 
 	if not actor.authoritative or not actor.alive or actor.downed or actor.floor_pending: return false
 	var id: String = actor.skill_for_slot(slot_key) if actor.has_method("skill_for_slot") else actor.skill_for(slot_key == "g")
 	if id.is_empty(): return false
-	if actor.is_boy and id in ["the_boys", "summon_demon", "raise_dead"]: return false
+	if actor.is_boy and id in ["the_boys", "summon_demon", "raise_dead", "temporal_afterimage", "spectral_orbit"]: return false
 	var run = actor.bonus_run() if actor.has_method("bonus_run") else actor.roguelite
 	var stage: Node3D = world
 	if actor.is_boy and is_instance_valid(actor.get_parent()) and actor.get_parent().get_parent() is Node3D:
@@ -77,8 +79,17 @@ static func launch_slot(world: Node3D, actor, slot_key: String, point: Vector3, 
 			actor.skill_effects.activate(actor, id)
 			Feedback.emit(stage, id, "storm" if id == "fly" else "ring", actor.global_position, -actor.rig.global_basis.z, 1.35, 0.58)
 			return true
+		"spectral_orbit":
+			SpectralOrbit.activate(actor, rank, run, run.director if is_instance_valid(run) else null)
+			return true
 		"the_boys":
 			Boys.summon(world, stage, actor, rank)
+			return true
+		"temporal_afterimage":
+			TemporalAfterimage.summon(world, stage, actor, rank)
+			return true
+		"spectral_orbit":
+			SpectralOrbit.activate(actor, rank, run, run.director if is_instance_valid(run) else null)
 			return true
 		"pyromancer":
 			actor.skill_effects.root_left = Pyromancer.CHANNEL
@@ -126,7 +137,7 @@ static func trigger_skill(world: Node3D, actor, id: String, point: Vector3, min_
 		return false
 	if id.is_empty():
 		return false
-	if bool(actor.get("is_boy")) and id in ["the_boys", "summon_demon", "raise_dead"]:
+	if bool(actor.get("is_boy")) and id in ["the_boys", "summon_demon", "raise_dead", "temporal_afterimage", "spectral_orbit"]:
 		return false
 	var run = actor.bonus_run() if actor.has_method("bonus_run") else actor.roguelite
 	var stage: Node3D = world
@@ -164,6 +175,9 @@ static func trigger_skill(world: Node3D, actor, id: String, point: Vector3, min_
 		"ambush", "fly", "avatar":
 			actor.skill_effects.activate(actor, id)
 			Feedback.emit(stage, id, "storm" if id == "fly" else "ring", actor.global_position, -actor.rig.global_basis.z, 1.35, 0.58)
+			return true
+		"spectral_orbit":
+			SpectralOrbit.activate(actor, rank, run, run.director if is_instance_valid(run) else null)
 			return true
 		"fan_of_knives", "whirling_axe", "impale", "shield_ricochet", "barrage", "bone_shrapnel", "big_arrow":
 			handler = Projectiles

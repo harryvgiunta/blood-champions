@@ -37,6 +37,8 @@ func setup(biome_id: String, colour: Color, reward: String, kind: String) -> voi
 	var instance: Node = SCENE.instantiate()
 	# Both infernal destinations use the horned arch and its matching seal.
 	var frame := "caves" if biome == "sanctuary" else biome
+	if not VARIANTS.has(frame):
+		frame = "wilderness"
 	var wanted := str(VARIANTS[frame])
 	var chosen: Node3D = null
 	for child in instance.get_children():

@@ -76,11 +76,18 @@ func _check_tree_integrity() -> void:
 		and LecternTree.NODES["summon_demon"].kind == "skill" and LecternTree.NODES["summon_demon"].branch == "necromancy",
 		"Summon Demon is a Necromancy Keystone active skill")
 	for notable_id in ["martial_sunder", "martial_2h_whirlwind", "mark_spellshot", "pyro_meteor_proc", "necro_corpse_proc", "vit_sky_leap",
+			"necro_marrow_vessel", "necro_flesh_craft", "immolated_creations",
+			"shield_wall", "shield_ricochet", "shield_thorns_notable", "ks_aegis_juggernaut",
+			"pyro_overheat",
 			"peddler_haggle", "peddler_reroll_cut", "peddler_more_gear", "peddler_more_weapons", "peddler_fine_armor", "peddler_free_roll",
 			"ks_guild_charter", "ks_royal_vault", "ks_golden_anvil",
 			"portal_totem_call", "portal_arena_call", "portal_escalate", "portal_chest_grade", "portal_extra_chest",
 			"ks_shrine_keeper", "ks_rift_overlord", "ks_blood_sovereign"]:
 		_check(LecternTree.NODES.has(notable_id), "power-spike/peddler/portals node %s exists in tree" % notable_id)
+	_check(LecternTree.NODES["immolated_creations"].branch == "necromancy"
+		and LecternTree.NODES["immolated_creations"].shape == "keystone"
+		and is_equal_approx(float(LecternTree.NODES["immolated_creations"].per_rank.get("minion_immolation", 0.0)), 0.20),
+		"Immolated Creations is a Necromancy Keystone granting 20% minion health/s burn")
 	# Knee-diminishing-return curve: exact linear below knee, smoothly bounded above knee.
 	_check(is_equal_approx(ProcEngine.diminish(0.50, 0.65, 1.25), 0.50),
 		"ProcEngine.diminish is 100%% linear below the knee")
@@ -114,8 +121,9 @@ func _check_archetype_smart_rolls_and_uniques() -> void:
 	var unique_ids: Array[String] = []
 	for urow in ArmorLoot.UNIQUES:
 		unique_ids.append(str(urow.id))
-	_check("skyborn_striders" in unique_ids and "emberdraw" in unique_ids and "cyclone_cleaver" in unique_ids,
-		"Skyborn Striders, Emberdraw, and Cyclone Cleaver Uniques exist")
+	_check("skyborn_striders" in unique_ids and "emberdraw" in unique_ids and "cyclone_cleaver" in unique_ids
+		and "pyre_reliquary" in unique_ids and "aegis_bastion" in unique_ids and "ricochet_buckler" in unique_ids,
+		"Skyborn Striders, Emberdraw, Cyclone Cleaver, Pyre Reliquary, and Chase Unique Shields exist")
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 2026
 	# Legendary boots guarantee trigger_fly_on_jump in their rolled stats.
@@ -399,4 +407,215 @@ func _check_run_player_integration() -> void:
 		and is_equal_approx(rp.engine.stat("minion_duration_mult"), 0.40)
 		and is_equal_approx(rp.engine.stat("minion_life_mult"), 0.65),
 		"ProcEngine sums minion damage, duration, and life modifiers across gear and Lectern passives")
+	# Minion-life stacking path & Immolated Creations prereq chain + ProcEngine stats
+	var immo_ranks := {}
+	_check(not LecternTree.can_buy("immolated_creations", immo_ranks), "Immolated Creations locked without prereq path")
+	immo_ranks["necro_marrow_vessel"] = 1
+	_check(LecternTree.can_buy("necro_flesh_craft", immo_ranks), "Undying Vessels unlocks Ossuary Fleshcraft")
+	immo_ranks["necro_flesh_craft"] = 1
+	_check(LecternTree.can_buy("immolated_creations", immo_ranks), "Ossuary Fleshcraft unlocks Immolated Creations")
+	immo_ranks["immolated_creations"] = 1
+	rp.lectern_ranks = immo_ranks.duplicate()
+	rp.engine.set_lectern(LecternTree.stat_totals(rp.lectern_ranks))
+	rp.engine.set_worn({})
+	rp.apply_stats()
+	_check(is_equal_approx(rp.engine.stat("minion_immolation"), 0.20)
+		and is_equal_approx(rp.engine.stat("minion_life_mult"), 0.18 + 0.25)
+		and is_equal_approx(rp.engine.stat("minion_duration_mult"), 0.10),
+		"Minion-life build path feeds minion_immolation, minion_life_mult, and minion_duration_mult into ProcEngine")
+	var immo_fmt := "\n".join(GearStats.lines({"minion_immolation": 0.20}))
+	_check("20%" in immo_fmt and "max life/sec" in immo_fmt,
+		"GearStats formats minion_immolation cleanly (%s)" % immo_fmt)
+	# Shield build path, shield implicits, shield rolling, and passive block capping
+	var sh_ranks := {}
+	_check(not LecternTree.can_buy("shield_ricochet", sh_ranks), "Shield Ricochet locked without Bulwark Stance")
+	sh_ranks["shield_wall"] = 2
+	_check(LecternTree.can_buy("shield_ricochet", sh_ranks), "Bulwark Stance unlocks Shield Ricochet")
+	sh_ranks["shield_ricochet"] = 1
+	_check(LecternTree.can_buy("shield_thorns_notable", sh_ranks), "Shield Ricochet unlocks Spiked Boss")
+	sh_ranks["shield_thorns_notable"] = 2
+	_check(LecternTree.can_buy("ks_aegis_juggernaut", sh_ranks), "Spiked Boss unlocks Living Fortress")
+	sh_ranks["ks_aegis_juggernaut"] = 1
+	var sh_rng := RandomNumberGenerator.new()
+	sh_rng.seed = 7771
+	var rolled_shield := ArmorLoot.roll_shield(sh_rng, 5, 2, "shield_kite", 1, 2)
+	_check(str(rolled_shield.slot) == GearStats.SHIELD_SLOT and str(rolled_shield.item_id) == "shield_kite"
+		and float(rolled_shield.stats.get("passive_block_chance", 0.0)) >= 0.23,
+		"roll_shield produces an off-hand shield combining implicit + rolled passive_block_chance")
+	rp.weapon_id = "sword_short"
+	rp.weapon_piece = {"slot": GearStats.WEAPON_SLOT, "item_id": "sword_short", "stats": {}}
+	rp.off_weapon_id = "shield_kite"
+	rp.off_weapon_piece = rolled_shield
+	rp.lectern_ranks = sh_ranks.duplicate()
+	rp.engine.set_lectern(LecternTree.stat_totals(rp.lectern_ranks))
+	rp.engine.set_worn(rp.worn_all())
+	rp.apply_stats()
+	_check(rp.has_shield_equipped() and rp.has_active_offhand()
+		and rp.engine.stat("passive_block_chance") >= 0.55 and rp.engine.stat("passive_block_chance") <= 0.75
+		and rp.engine.stat("shield_thorns") >= 89.0
+		and rp.engine.stat("block_heal_flat") >= 6.0
+		and rp.engine.stat("shield_damage_mult") >= 0.50,
+		"Shield + Martial Bulwark path sums passive block (capped <=75%%), thorns, block heal, and shield damage")
+	# Overheat upgrade after Ember Edge: prereq, 10 max ranks, 5 + 2*(lv-1) top stacks
+	_check(not LecternTree.can_buy("pyro_overheat", {}), "Overheat locked without Ember Edge")
+	_check(LecternTree.can_buy("pyro_overheat", {"ember_edge": 1})
+		and int(LecternTree.NODES["pyro_overheat"].max_rank) == 10
+		and str(LecternTree.NODES["pyro_overheat"].branch) == "pyromancy",
+		"Overheat unlocks directly after Ember Edge on Pyromancy with 10 total ranks")
+	rp.lectern_ranks = {"ember_edge": 1, "pyro_overheat": 1}
+	rp.engine.set_lectern(LecternTree.stat_totals(rp.lectern_ranks))
+	rp.apply_stats()
+	_check(rp.overheat_level() == 1 and rp.overheat_max_stacks() == 5,
+		"Overheat Lv1 starts with 5 max stacks (got %d)" % rp.overheat_max_stacks())
+	rp.lectern_ranks["pyro_overheat"] = 3
+	rp.engine.set_lectern(LecternTree.stat_totals(rp.lectern_ranks))
+	rp.apply_stats()
+	_check(rp.overheat_level() == 3 and rp.overheat_max_stacks() == 9,
+		"Overheat Lv3 adds +2 top stacks per level -> 9 max stacks (got %d)" % rp.overheat_max_stacks())
+	rp.lectern_ranks["pyro_overheat"] = 10
+	rp.engine.set_lectern(LecternTree.stat_totals(rp.lectern_ranks))
+	rp.apply_stats()
+	_check(rp.overheat_level() == 10 and rp.overheat_max_stacks() == 23,
+		"Overheat Lv10 reaches 23 max stacks (got %d)" % rp.overheat_max_stacks())
+
+	# 2H Spiked Maces + The Screaming Meatball Keystone + Chase Unique "The Gravemaw"
+	const WeaponArt = preload("res://scripts/weapon_art.gd")
+	const ArmoryExhibits = preload("res://scripts/warband/armory_exhibits.gd")
+	const InventoryArt = preload("res://scripts/ui/inventory_art.gd")
+	const ItemPassives = preload("res://scripts/item_passives.gd")
+	const State = preload("res://scripts/player_state.gd")
+	for mace_id: String in ["mace_iron", "mace_maul"]:
+		_check(State.ITEMS.has(mace_id) and str(State.ITEMS[mace_id].category) == "2h",
+			"%s registered as a two-handed weapon in catalog" % mace_id)
+		_check(ItemPassives.class_of(State.ITEMS[mace_id]) == "blunt",
+			"%s resolves to blunt weapon class" % mace_id)
+		_check(GearStats.archetype_of(mace_id) == "melee" and ArmorLoot.WEAPON_POOL.has(mace_id),
+			"%s is in melee archetype and weapon loot pool" % mace_id)
+		var m_mesh := WeaponArt.model(mace_id)
+		_check(m_mesh != null and m_mesh.get_surface_count() >= 3 and m_mesh.get_aabb().position.z < -1.1,
+			"%s synthesizes 3D spiked mace mesh extending along -Z" % mace_id)
+		var m_hand := ArmoryExhibits.build_hand(mace_id, State.ITEMS[mace_id], false)
+		_check(m_hand != null, "%s builds display/pickup hand specimen cleanly" % mace_id)
+		if m_hand != null: m_hand.free()
+		var m_icon := InventoryArt.item_icon(mace_id)
+		_check(m_icon != null and m_icon.get_width() == 64 and m_icon.get_height() == 64,
+			"%s renders procedural 64x64 mace icon" % mace_id)
+	_check(not LecternTree.can_buy("screaming_meatball", {}), "Screaming Meatball locked without Bone Shrapnel")
+	_check(LecternTree.can_buy("screaming_meatball", {"bone_shrapnel": 1})
+		and str(LecternTree.NODES["screaming_meatball"].branch) == "necromancy"
+		and str(LecternTree.NODES["screaming_meatball"].shape) == "keystone",
+		"Screaming Meatball is a Necromancy Keystone unlocked directly after Bone Shrapnel")
+	var found_gravemaw := false
+	for u: Dictionary in ArmorLoot.UNIQUES:
+		if str(u.id) == "gravemaw_maul":
+			found_gravemaw = str(u.item_id) == "mace_maul" and float((u.stats as Dictionary).get("screaming_meatball", 0.0)) >= 1.0
+	_check(found_gravemaw, "Chase Unique The Gravemaw exists on mace_maul with screaming_meatball")
+	rp.lectern_ranks = {"bone_shrapnel": 1, "screaming_meatball": 1}
+	rp.engine.set_lectern(LecternTree.stat_totals(rp.lectern_ranks))
+	rp.apply_stats()
+	_check(rp.has_screaming_meatball(), "Screaming Meatball keystone activates through ProcEngine")
+
+	# The Medieval A-10 Warthog (Bow + Recoil/Fire) Keystone + Chase Unique "Afterburner"
+	_check(not LecternTree.can_buy("a10_warthog", {}), "A-10 Warthog locked without Rapid Trigger")
+	_check(LecternTree.can_buy("a10_warthog", {"extra_arrow": 1})
+		and str(LecternTree.NODES["a10_warthog"].branch) == "marksman"
+		and str(LecternTree.NODES["a10_warthog"].shape) == "keystone",
+		"A-10 Warthog is a Marksman Keystone unlocked directly after Rapid Trigger")
+	var found_afterburner := false
+	for u: Dictionary in ArmorLoot.UNIQUES:
+		if str(u.id) == "warthog_bow":
+			found_afterburner = str(u.item_id) == "bow_short" and float((u.stats as Dictionary).get("a10_warthog", 0.0)) >= 1.0
+	_check(found_afterburner, "Chase Unique Afterburner exists on bow_short with a10_warthog")
+	rp.set_weapon("bow_short")
+	rp.weapon_piece = {"slot": GearStats.WEAPON_SLOT, "item_id": "bow_short", "stats": {}}
+	rp.lectern_ranks = {"ranged_power": 1, "extra_arrow": 1, "a10_warthog": 1}
+	rp.engine.set_lectern(LecternTree.stat_totals(rp.lectern_ranks))
+	rp.apply_stats()
+	_check(rp.has_warthog() and rp.warthog_active() and rp.engine.stat("fire_damage_mult") >= 0.15,
+		"A-10 Warthog keystone activates through ProcEngine with fire damage synergy")
+
+	# Temporal Afterimage & Spectral Orbit skills (SkillRules, SkillIcons, LecternTree)
+	const SkillRules = preload("res://scripts/skills/skill_rules.gd")
+	const SkillIcons = preload("res://scripts/skills/skill_icons.gd")
+	for sk_id: String in ["temporal_afterimage", "spectral_orbit"]:
+		_check(SkillRules.valid(sk_id) and SkillRules.IDS.has(sk_id),
+			"%s registered cleanly in SkillRules" % sk_id)
+		_check(LecternTree.NODES.has(sk_id) and str(LecternTree.NODES[sk_id].kind) == "skill",
+			"%s exists as an active skill node in LecternTree" % sk_id)
+		var sk_tex: Texture2D = SkillIcons.icon(sk_id)
+		_check(sk_tex != null, "%s builds custom procedural SVG icon" % sk_id)
+	_check(not LecternTree.can_buy("temporal_afterimage", {}) and LecternTree.can_buy("temporal_afterimage", {"cast_haste": 1}),
+		"Temporal Afterimage unlocks after Arcane Cadence on Vitality")
+	_check(not LecternTree.can_buy("spectral_orbit", {}) and LecternTree.can_buy("spectral_orbit", {"vit_second_wind": 1}),
+		"Spectral Orbit unlocks after Second Wind on Vitality")
+
+	# Ossuary Mastery (`bone_power`): +1 ragdoll corpse chain cap/rank, damage bonus strictly gated on attached corpses!
+	rp.lectern_ranks = {"bone_power": 4}
+	rp.engine.set_lectern(LecternTree.stat_totals(rp.lectern_ranks))
+	rp.apply_stats()
+	_check(rp.ossuary_chain_cap() == 4 and is_equal_approx(rp.ossuary_spell_damage_bonus(), 0.0)
+		and is_equal_approx(rp.engine.stat("spell_damage_mult"), 0.0),
+		"Ossuary Mastery Lv4 grants 4 corpse chain slots and 0%% passive spell dmg until corpses are attached")
+
+	# 2H Mace Knockback Ragdoll-Pinball Build (`mace_velocity` + `mace_grand_slam` + Unique `comet_maul`)
+	_check(not LecternTree.can_buy("mace_velocity", {}) and LecternTree.can_buy("mace_velocity", {"attack_haste": 1}),
+		"Kinetic Swing unlocks after Swift Steel on Martial")
+	_check(not LecternTree.can_buy("mace_grand_slam", {"attack_haste": 1})
+		and LecternTree.can_buy("mace_grand_slam", {"attack_haste": 1, "mace_velocity": 1})
+		and str(LecternTree.NODES["mace_grand_slam"].shape) == "keystone",
+		"Grand Slam is a Martial Keystone unlocked directly after Kinetic Swing")
+	var found_comet := false
+	for u: Dictionary in ArmorLoot.UNIQUES:
+		if str(u.id) == "comet_maul":
+			found_comet = str(u.item_id) == "mace_maul" and float((u.stats as Dictionary).get("mace_knockback_build", 0.0)) >= 1.0 \
+				and float((u.stats as Dictionary).get("mace_launch_chance", 0.0)) >= 0.30
+	_check(found_comet, "Chase Unique Cometbreaker exists on mace_maul with mace_launch_chance & mace_knockback_build")
+	rp.lectern_ranks = {"attack_haste": 2, "mace_velocity": 3, "mace_grand_slam": 1}
+	rp.engine.set_lectern(LecternTree.stat_totals(rp.lectern_ranks))
+	rp.set_weapon("sword_great")
+	rp.weapon_piece = {"slot": GearStats.WEAPON_SLOT, "item_id": "sword_great", "stats": {}}
+	rp.apply_stats()
+	_check(rp.has_mace_knockback_build() and not rp.mace_knockback_active(),
+		"Grand Slam knockback build does NOT activate on non-mace 2H Greatsword")
+	rp.set_weapon("mace_maul")
+	rp.weapon_piece = {"slot": GearStats.WEAPON_SLOT, "item_id": "mace_maul", "stats": {}}
+	rp.apply_stats()
+	var low_as_kb := float(rp.mace_knockback_speed_mult())
+	var low_as_spd := float(rp.mace_launch_speed())
+	rp.lectern_ranks = {"attack_haste": 10, "mace_velocity": 5, "mace_grand_slam": 1}
+	rp.engine.set_lectern(LecternTree.stat_totals(rp.lectern_ranks))
+	rp.apply_stats()
+	var high_as_kb := float(rp.mace_knockback_speed_mult())
+	var high_as_spd := float(rp.mace_launch_speed())
+	_check(rp.mace_knockback_active() and is_equal_approx(rp.mace_launch_chance(), 0.55)
+		and high_as_kb > low_as_kb + 0.8 and high_as_spd > low_as_spd + 12.0,
+		"2H Mace knockback build activates on mace_maul and scales knockback (%.2fx->%.2fx) & launch speed (%.1f->%.1f m/s) with attack speed" % [
+			low_as_kb, high_as_kb, low_as_spd, high_as_spd])
+
+	# Legendary Dagger "The Liar" — Uncapped Blade Growth (+3% length, bleed, cleave force per hit)
+	var found_liar := false
+	var liar_row: Dictionary = {}
+	for u: Dictionary in ArmorLoot.UNIQUES:
+		if str(u.id) == "the_liar":
+			liar_row = u
+			found_liar = str(u.name) == "The Liar" and str(u.item_id) == "dagger_iron" \
+				and float((u.stats as Dictionary).get("liar_growth", 0.0)) >= 1.0
+	_check(found_liar, "Legendary Dagger 'The Liar' exists in ArmorLoot.UNIQUES on dagger_iron with liar_growth")
+	var liar_txt := "\n".join(GearStats.lines(liar_row.get("stats", {}), liar_row))
+	_check("Uncapped Blade Growth" in liar_txt and "+3%" in liar_txt,
+		"GearStats formats The Liar's Uncapped Blade Growth cleanly (%s)" % liar_txt)
+	rp.set_weapon("dagger_iron")
+	rp.weapon_piece = {"slot": GearStats.WEAPON_SLOT, "item_id": "dagger_iron", "unique_id": "the_liar",
+		"stats": (liar_row.get("stats", {}) as Dictionary).duplicate()}
+	rp.reset_liar_growth()
+	for _h in 400:
+		rp.record_liar_hit("right")
+	_check(rp.hand_has_liar("right") and rp.liar_hits("right") == 400
+		and is_equal_approx(rp.liar_length_mult("right"), 13.0)
+		and is_equal_approx(rp.liar_bleed_bonus("right"), 12.0)
+		and is_equal_approx(rp.liar_cleave_force_mult("right"), 13.0),
+		"The Liar scales uncapped (+3%%/hit -> 400 hits = 13.0x length, +1200%% bleed, 13.0x cleave force)")
+	rp.reset_liar_growth()
+	_check(rp.liar_hits("right") == 0 and is_equal_approx(rp.liar_length_mult("right"), 1.0),
+		"The Liar resets cleanly back to 0 hits (1.0x length) at wave start")
 	rp.free()

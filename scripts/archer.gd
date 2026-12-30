@@ -107,6 +107,9 @@ const SWORD_DATA = [
 	# two-hander and thrown as a heavy spear.
 	{"name":"Iron javelin", "seconds":1.5, "length":1.30, "reach":2.4, "damage":24.0, "throw_speed":34.0, "two_handed":true},
 	{"name":"Makeshift sword", "seconds":1.0, "length":0.76, "reach":1.72, "damage":16.0, "throw_speed":25.0, "two_handed":false},
+	# Heavy spiked two-handed maces: crushing blunt swings with big spiked heads.
+	{"name":"Spiked morningstar", "seconds":2.2, "length":1.28, "reach":2.35, "damage":46.0, "throw_speed":22.0, "two_handed":true},
+	{"name":"Spiked war maul", "seconds":2.65, "length":1.42, "reach":2.55, "damage":58.0, "throw_speed":20.0, "two_handed":true},
 ]
 ## Dagger profiles in catalog `index` order: the forged iron blade, then the
 ## whittled ironwood shiv the makeshift tier fields.
@@ -150,7 +153,7 @@ const ABILITY_SHIELD_LEG_CLEAR := 0.60
 ## One entry per sword profile, in catalog order. The makeshift tier's club is
 ## the shortest cut and the limb the longest; a profile with no row of its own
 ## would index past the end of these tables.
-const DIAGONAL_SECONDS = [0.60,0.78,1.02,0.55,0.92,0.66,0.86,0.66]
+const DIAGONAL_SECONDS = [0.60,0.78,1.02,0.55,0.92,0.66,0.86,0.66,0.94,1.04]
 ## The swing runs on one clock for every weapon: the body loads through 30% of
 ## the clip, the hips and chest snap the strike through 30-45%, the blade
 ## overshoots and is cushioned through 45-65%, and the last third eases back
@@ -273,6 +276,8 @@ static var _profile: Dictionary = JSON.parse_string(FileAccess.get_file_as_strin
 
 var bow_index := 1
 var sword_index := 1
+var meatball_size_mult := 1.0
+var meatball_radius_bonus := 0.0
 ## Which dagger profile the rig is holding (see `DAGGER_DATA`). Replicas carry
 ## this as the packed dagger index, so two shivs are never the same weapon.
 var dagger_index := 0
@@ -1585,6 +1590,15 @@ func _sync_dagger_model() -> void:
 		_off_dagger.set_dagger_kind(off_weapon_index)
 
 
+func set_dagger_length_scale(hand: String, mult: float) -> void:
+	if hand == "left":
+		if is_instance_valid(_off_dagger) and _off_dagger.has_method("set_length_scale"):
+			_off_dagger.set_length_scale(mult)
+	else:
+		if is_instance_valid(active_dagger) and active_dagger.has_method("set_length_scale"):
+			active_dagger.set_length_scale(mult)
+
+
 ## The piece builders the sparse rig uses on demand: the same construction
 ## `_ready` uses for the hero rig's whole arsenal.
 static func create_bow(index: int) -> Bow:
@@ -2194,6 +2208,14 @@ func swings_two_handed() -> bool:
 	return weapon in ["sword", "dual"] and main_hand_kind == "sword" \
 		and bool(SWORD_DATA[clampi(sword_index, 0, SWORD_DATA.size() - 1)].get("two_handed", false))
 
+func is_spear() -> bool:
+	return weapon in ["sword", "dual"] and main_hand_kind == "sword" \
+		and not _staff_shown() and sword_index == 6
+
+func is_mace() -> bool:
+	return weapon in ["sword", "dual"] and main_hand_kind == "sword" \
+		and not _staff_shown() and sword_index in [8, 9]
+
 func can_equip_shield() -> bool:
 	# A free main hand needs no weapon to carry a shield. A bow, two-hander,
 	# staff or second blade still takes the shield's wrist.
@@ -2314,7 +2336,7 @@ func player_technique() -> String:
 	return "hewing_cut" if swings_two_handed() else "rising_return"
 
 func accepts_melee_variant(hand: String, variant: String) -> bool:
-	if player_hands and hand == "right" and variant == "stab" and (swings_two_handed() or _staff_shown()):
+	if player_hands and hand == "right" and variant == "stab" and ((swings_two_handed() and not is_spear()) or _staff_shown()):
 		return false
 	if variant in MELEE_VARIANTS:
 		return true
@@ -2609,7 +2631,10 @@ func melee_reach(hand: String = "") -> float:
 		return float(profile_for_hand(key).reach)
 	if _staff_shown():
 		return float(STAFF_REACH[staff_index])
-	return float(SWORD_DATA[sword_index].reach)
+	var base := float(SWORD_DATA[sword_index].reach)
+	if is_mace() and meatball_size_mult > 1.0:
+		base *= clampf(meatball_size_mult, 1.0, 2.2)
+	return base
 
 func melee_radius(hand: String = "") -> float:
 	var key := hand if hand in ["left","right"] else _melee_hand
@@ -2619,6 +2644,9 @@ func melee_radius(hand: String = "") -> float:
 		return 0.022
 	if _staff_shown():
 		return Staff.SHAFT_RADIUS*active_staff.global_basis.z.length()
+	if sword_index in [8, 9]:
+		var mace_base := 0.095 if sword_index == 8 else 0.115
+		return mace_base + maxf(0.0, meatball_radius_bonus)
 	return 0.035 + 0.011 * sword_index
 
 func begin_draw() -> void:
@@ -3917,7 +3945,7 @@ func _melee_window(hand: String = "") -> Vector2:
 		return Vector2(float(clip.strike_start),float(clip.strike_end)) \
 			* (hand_seconds/maxf(float(clip.duration),0.0001))
 	var duration := melee_seconds(key)
-	var cut_seconds := 0.22+0.04*sword_index
+	var cut_seconds := 0.22+0.04*mini(sword_index, 4)
 	# A staff's overhead contact was 0.30 of its 3.0 seconds. Scale the
 	# whole gesture, including contact, with the committed staff clock.
 	if _staff_shown():
@@ -5868,7 +5896,7 @@ func _diagonal_swing_timeline(hand: String) -> Dictionary:
 	var size := off_weapon_index if hand == "left" else sword_index
 	var dagger := off_weapon_kind != "sword" if hand == "left" else main_hand_kind == "dagger"
 	var spec: Dictionary = DIAGONAL_BLADE[
-		0 if dagger else clampi(size, 0, DIAGONAL_BLADE.size() - 1)]
+		0 if dagger else (4 if size in [8, 9] else clampi(size, 0, DIAGONAL_BLADE.size() - 1))]
 	# Every joint runs the same strike curve on its own clock offset, so the
 	# coil unwinds from the ground up and the blade arrives last.
 	var load := smoothstep(0.0,SWING_LOAD_END*0.92,progress)

@@ -8,6 +8,10 @@ const Silver = preload("res://scripts/skills/avatar.gdshader")
 const Grapple = preload("res://scripts/skills/grapple.gd")
 const FLIGHT := 3.0
 const AVATAR := 8.0
+const AVATAR_DAMAGE_MULT := 4.0 # +300% damage during uncontrolled Avatar rampage
+const AVATAR_ATTACK_RATE := 1.25 # +25% attack speed frenzy
+const AVATAR_MOVE_MULT := 1.35 # +35% move speed
+const AVATAR_SCAN_RANGE := 32.0
 const LIFT := 0.25
 
 class Strike:
@@ -37,6 +41,11 @@ var root_left := 0.0
 var grapple := Grapple.new()
 var remote_pull := false
 var _coated: Dictionary = {}
+var _avatar_target: Node3D = null
+var _avatar_scan_cd := 0.0
+var _avatar_swing_idx := 0
+var _avatar_query := PhysicsShapeQueryParameters3D.new()
+var _avatar_sphere := SphereShape3D.new()
 static var _silver: ShaderMaterial
 
 func activate(actor, id: String) -> void:
@@ -114,7 +123,7 @@ static func commit(actor, opening := true) -> Strike:
 		if is_instance_valid(boy_owner) and is_instance_valid(boy_owner.get("roguelite")):
 			boy_mult = maxf(0.1, 1.0 + float(boy_owner.roguelite.engine.stat("minion_damage_mult")))
 		strike.power *= boy_mult
-	if effects.avatar_left > 0.0: strike.power *= 3.0
+	if effects.avatar_left > 0.0: strike.power *= AVATAR_DAMAGE_MULT
 	if effects.hidden and opening:
 		strike.origin = actor.get_aim_position()
 		var sphere := SphereShape3D.new()
@@ -134,10 +143,15 @@ func _set_avatar(actor, seconds: float) -> void:
 	var was_active := avatar_left > 0.0
 	avatar_left = seconds
 	if was_active == (avatar_left > 0.0): return
-	actor.rig.avatar_rate = 0.5 if avatar_left > 0.0 else 1.0
+	actor.rig.avatar_rate = AVATAR_ATTACK_RATE if avatar_left > 0.0 else 1.0
 	# End a short hit flash before changing the overlay it will restore.
 	HitFeedback.stop(actor)
 	if was_active:
+		_avatar_target = null
+		_avatar_scan_cd = 0.0
+		if not actor.is_boy:
+			actor.move_direction = Vector2.ZERO
+			actor.run_requested = false
 		for mesh in _coated:
 			if is_instance_valid(mesh) and mesh.material_overlay == _silver:
 				mesh.material_overlay = _coated[mesh]
@@ -146,8 +160,132 @@ func _set_avatar(actor, seconds: float) -> void:
 	if _silver == null:
 		_silver = ShaderMaterial.new()
 		_silver.shader = Silver
+	if not actor.is_boy and actor.get("combat") != null:
+		actor.combat.stop_block()
+		actor.combat.stagger_time = 0.0
 	# Overlay only: the imported mesh, its textures, and other instances stay intact.
 	for mesh: MeshInstance3D in actor.rig.find_children("*", "MeshInstance3D", true, false):
 		if mesh.skin == null and mesh.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF: continue
 		_coated[mesh] = mesh.material_overlay
 		mesh.material_overlay = _silver
+
+
+## Autonomous Silver Avatar Berserker AI: takes complete control of the player's
+## character for the 8-second duration, charging relentlessly at the nearest
+## hostile and unleashing continuous weapon attacks!
+func drive_avatar_berserk(actor, dt: float) -> void:
+	if avatar_left <= 0.0 or not is_instance_valid(actor) or actor.is_boy:
+		return
+	if not actor.alive or actor.downed or actor.floor_pending:
+		return
+	var combat = actor.combat
+	var rig = actor.rig
+	if not is_instance_valid(combat) or not is_instance_valid(rig):
+		return
+	# Unstoppable silver juggernaut: immune to stagger & guard lock.
+	combat.stagger_time = 0.0
+	combat.stop_block()
+	actor.crouch.crouch_requested = false
+	actor.jump_requested = false
+
+	_avatar_scan_cd -= dt
+	if _avatar_scan_cd <= 0.0 or not _valid_avatar_target(actor, _avatar_target):
+		_avatar_scan_cd = 0.14
+		_avatar_target = _find_avatar_target(actor)
+
+	var aim: Vector3
+	var move_dir := Vector2.ZERO
+	var engage := false
+	var ranged: bool = rig.staff_active or rig.weapon == "bow"
+	var reach := 11.5 if ranged else clampf(float(rig.melee_reach("right")) * 0.85, 1.4, 3.2)
+
+	if _valid_avatar_target(actor, _avatar_target):
+		aim = _avatar_target.get_aim_position() if _avatar_target.has_method("get_aim_position") \
+			else _avatar_target.global_position + Vector3.UP * 0.9
+		var flat := Vector2(aim.x - actor.global_position.x, aim.z - actor.global_position.z)
+		var dist := flat.length()
+		if dist > reach:
+			move_dir = flat / dist
+		elif dist > 0.35 and not ranged:
+			move_dir = (flat / dist) * 0.45
+		engage = dist <= reach + 0.55
+	else:
+		# No visible target in range: rampage straight ahead looking for foes!
+		var fwd: Vector3 = -rig.global_basis.z
+		var flat_fwd := Vector2(fwd.x, fwd.z)
+		move_dir = flat_fwd.normalized() if flat_fwd.length_squared() > 0.001 else Vector2(0.0, -1.0)
+		aim = actor.global_position + Vector3(move_dir.x, 0.0, move_dir.y) * 8.0 + Vector3.UP * 1.1
+
+	actor.move_direction = move_dir
+	actor.run_requested = move_dir.length_squared() > 0.16
+	actor.input_age = 0.0
+	combat.set_aim(aim)
+
+	if not engage or actor.ability.active:
+		if rig.phase in ["DRAWING", "HOLDING"]:
+			rig.cancel_draw()
+		return
+
+	if rig.staff_active:
+		var sw: Node3D = actor.roguelite.director.world \
+			if (is_instance_valid(actor.roguelite) and is_instance_valid(actor.roguelite.director) and is_instance_valid(actor.roguelite.director.world)) \
+			else actor.get_parent() as Node3D
+		if not actor.cast_staff_primary(sw, aim) and not rig.has_melee("right"):
+			combat.begin_melee("right", "diagonal_right")
+	elif rig.weapon == "bow":
+		if rig.phase in ["DRAWING", "HOLDING"]:
+			if rig.draw_amount >= 0.85:
+				combat.release_draw()
+		else:
+			combat.begin_draw()
+	else:
+		if not rig.has_melee("right"):
+			var variants := ["diagonal_right", "diagonal_left", "overhead"]
+			var v: String = variants[_avatar_swing_idx % variants.size()]
+			_avatar_swing_idx += 1
+			combat.begin_melee("right", v)
+		if rig.weapon == "dual" and not rig.has_melee("left"):
+			combat.begin_melee("left", "diagonal_left")
+
+
+func _valid_avatar_target(actor, unit) -> bool:
+	if not is_instance_valid(unit) or unit == actor or unit.is_queued_for_deletion() or not unit.is_inside_tree():
+		return false
+	if unit.get("replica") == true:
+		return false
+	if unit.has_method("receive_training_hit"):
+		return true
+	return unit.get("alive") == true and unit.has_method("take_damage")
+
+
+func _find_avatar_target(actor) -> Node3D:
+	var best: Node3D = null
+	var best_d2 := AVATAR_SCAN_RANGE * AVATAR_SCAN_RANGE
+	var origin: Vector3 = actor.global_position
+	var run = actor.roguelite
+	if is_instance_valid(run) and is_instance_valid(run.director) and run.director.has_method("live_mobs"):
+		for mob in run.director.live_mobs():
+			if not _valid_avatar_target(actor, mob):
+				continue
+			var d2 := origin.distance_squared_to((mob as Node3D).global_position)
+			if d2 < best_d2:
+				best_d2 = d2
+				best = mob as Node3D
+		if best != null:
+			return best
+	if actor.is_inside_tree():
+		var space: PhysicsDirectSpaceState3D = actor.get_world_3d().direct_space_state
+		if space != null:
+			_avatar_sphere.radius = AVATAR_SCAN_RANGE
+			_avatar_query.shape = _avatar_sphere
+			_avatar_query.collision_mask = 2
+			_avatar_query.transform = Transform3D(Basis.IDENTITY, origin + Vector3.UP)
+			for entry in space.intersect_shape(_avatar_query, 128):
+				var unit = entry.get("collider")
+				if not _valid_avatar_target(actor, unit):
+					continue
+				var d2 := origin.distance_squared_to((unit as Node3D).global_position)
+				if d2 < best_d2:
+					best_d2 = d2
+					best = unit as Node3D
+	return best

@@ -309,6 +309,16 @@ func stats() -> Dictionary:
 		"windup_per_shot": 0.0, "windup_cap": 15.0, "streak_per_hit": 0.0,
 		"streak_cap": 12.0, "pierce_growth": 0.0,
 		"minion_damage_mult": 0.0, "minion_duration_mult": 0.0, "minion_life_mult": 0.0,
+		"minion_immolation": 0.0,
+		"passive_block_chance": 0.0, "shield_thorns": 0.0,
+		"block_heal_flat": 0.0, "shield_damage_mult": 0.0,
+		"overheat_level": 0.0,
+		"screaming_meatball": 0.0,
+		"a10_warthog": 0.0,
+		"ossuary_chain_cap": 0.0,
+		"mace_launch_chance": 0.0,
+		"mace_knockback_build": 0.0,
+		"liar_growth": 0.0,
 	}
 	# Chance stacks are counted first, then curved once. Ten copies of two
 	# different chance mods still land on the same cap for their own key.
@@ -360,6 +370,7 @@ func stats() -> Dictionary:
 	out["air_jumps"] = minf(float(out.get("air_jumps", 0.0)), 7.0)
 	out["split_shots"] = minf(float(out.get("split_shots", 0.0)), 5.0)
 	out["dodge_chance"] = clampf(float(out.get("dodge_chance", 0.0)), 0.0, 0.65)
+	out["passive_block_chance"] = clampf(float(out.get("passive_block_chance", 0.0)), 0.0, 0.75)
 	out["chest_chance"] = clampf(float(out.get("chest_chance", 0.0)), 0.0, 1.0)
 	# Only independent effects need the compact here. Broadhead is part of
 	# the shot's base, so the shot multiplier already covers those points.

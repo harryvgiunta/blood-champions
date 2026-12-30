@@ -27,6 +27,11 @@ const LecternTree = preload("res://scripts/roguelite/lectern_tree.gd")
 const ProcEngine = preload("res://scripts/roguelite/proc_engine.gd")
 const MobArchetypes = preload("res://scripts/roguelite/elites/mob_archetypes.gd")
 const CorpseHold = preload("res://scripts/corpse_hold.gd")
+const MinionImmolation = preload("res://scripts/skills/minion_immolation.gd")
+const SummonedDemon = preload("res://scripts/skills/summoned_demon.gd")
+const TheBoys = preload("res://scripts/skills/the_boys.gd")
+const RaisedSkeletons = preload("res://scripts/skills/raised_skeletons.gd")
+const SkillCast = preload("res://scripts/skills/skill_cast.gd")
 
 var failures := 0
 var checks := 0
@@ -1945,7 +1950,1606 @@ func _run() -> void:
 	BoysScript.clear(run.body)
 	d._dismiss_encounter()
 
+	# 5i. Ground item pickup near the Peddler and on cleared floors (R / K / RMB + prompt visibility)
+	d._enter_level(1, 0, "wilderness", {}, null)
+	d._free_mobs()
+	var peddler_drop: Node3D = null
+	for p in d._props:
+		if is_instance_valid(p) and Props.prop_kind(p) == Props.PEDDLER:
+			peddler_drop = p
+			break
+	_check(peddler_drop != null, "Peddler present on floor 1 for ground-loot pickup checks")
+	if peddler_drop != null:
+		world.clear_run_inventory_drops()
+		var p_pos := peddler_drop.global_position + Vector3(0.0, 0.0, 1.45)
+		if d.stage.has_method("ground_y"):
+			p_pos.y = float(d.stage.ground_y(p_pos.x, p_pos.z))
+		run.body.global_position = p_pos
+		run.body.floor_pending = false
+		run.body.downed = false
+		run.body.alive = true
+		world.controller.input_enabled = true
+		world.roguelite_hud.close_all()
+		var chest_a := {
+			"uid": "ped-chest-a", "slot": "chest", "item_id": "armor_mail_chest",
+			"set": int(root.get_node("PlayerState").ITEMS.armor_mail_chest.set), "level": 1,
+			"name": "Mail Hauberk", "rarity": "rare", "stats": {"max_hp_flat": 12.0},
+		}
+		var chest_b := {
+			"uid": "ped-chest-b", "slot": "chest", "item_id": "armor_plate_chest",
+			"set": int(root.get_node("PlayerState").ITEMS.armor_plate_chest.set), "level": 1,
+			"name": "Warden Cuirass", "rarity": "epic", "stats": {"max_hp_flat": 24.0},
+		}
+		run.armor["chest"] = chest_a
+		run.apply_stats()
+		var ped_drop_pos := p_pos + Vector3(0.55, 0.0, 0.25)
+		if d.stage.has_method("ground_y"):
+			ped_drop_pos.y = float(d.stage.ground_y(ped_drop_pos.x, ped_drop_pos.z))
+		var drop_b = world.spawn_pickup(chest_b.item_id, ped_drop_pos, false, chest_b.name, "run_armor", {"kind": "run_armor", "piece": chest_b})
+		drop_b.floor_bound = true
+		await physics_frame
+		var ped_cam: Camera3D = world.controller.camera_rig.camera
+		# Looking UP at the Peddler: R still opens Peddler, HUD also advertises K · Take + Hold X, and K picks up the drop!
+		ped_cam.look_at_from_position(p_pos + Vector3(0.0, 1.8, 2.2), peddler_drop.global_position + Vector3(0.0, 1.7, 0.0))
+		world._update_prompt()
+		var ped_hint: String = world.prompt_text()
+		_check(ped_hint.contains("PEDDLER & FORGE") and ped_hint.contains(chest_b.name)
+			and ped_hint.contains("Take") and ped_hint.contains("Hold X"),
+			"near Peddler while looking at Peddler, HUD shows both Peddler R prompt and drop Take/Sell hints (%s)" % ped_hint.replace("\n", " | "))
+		world._try_interact()
+		_check(world.roguelite_hud._shop_open and run.armor_piece("chest").uid == chest_a.uid,
+			"pressing R while looking at Peddler still opens Peddler & Forge")
+		world.roguelite_hud.close_all()
+		world._try_loot()
+		_check(run.armor_piece("chest").uid == chest_b.uid and drop_b.collected,
+			"pressing K beside the Peddler picks up the ground armor cleanly")
+		await physics_frame
+		# Looking DOWN at the displaced chest_a right beside the Peddler: R picks it up instead of opening Peddler!
+		var drop_a = null
+		for dp in world.pickups:
+			if is_instance_valid(dp) and dp.run_payload.get("piece", {}).get("uid", "") == chest_a.uid:
+				drop_a = dp
+				break
+		_check(drop_a != null, "swapping chest armor beside the Peddler dropped the previous piece")
+		if drop_a != null:
+			ped_cam.look_at_from_position(p_pos + Vector3(0.0, 2.0, 2.0), drop_a.global_position)
+			world._update_prompt()
+			var down_hint: String = world.prompt_text()
+			_check(down_hint.contains(chest_a.name) and down_hint.contains("R / K · Take")
+				and down_hint.contains("RMB · Gather") and down_hint.contains("Hold X")
+				and not down_hint.contains("PEDDLER & FORGE"),
+				"looking at a drop beside the Peddler shows pickup prompts instead of Peddler (%s)" % down_hint.replace("\n", " | "))
+			world._try_interact()
+			_check(not world.roguelite_hud._shop_open and run.armor_piece("chest").uid == chest_a.uid and drop_a.collected,
+				"pressing R while aiming at a drop beside the Peddler picks up the item instead of opening Peddler")
+		# Tiny jewelry drop (ring_blood) beside the Peddler: forgiving aim box lets slightly off-center aim pick it up with R!
+		world.clear_run_inventory_drops()
+		run.armor.erase("ring")
+		var ring_piece := {
+			"uid": "ped-ring-1", "slot": "ring", "item_id": "ring_blood",
+			"set": -1, "level": 1, "name": "Blood Signet", "rarity": "rare",
+			"stats": {"power": 6.0},
+		}
+		var ring_pos := p_pos + Vector3(-0.65, 0.0, 0.30)
+		if d.stage.has_method("ground_y"):
+			ring_pos.y = float(d.stage.ground_y(ring_pos.x, ring_pos.z))
+		var ring_drop = world.spawn_pickup(ring_piece.item_id, ring_pos, false, ring_piece.name, "run_armor", {"kind": "run_armor", "piece": ring_piece})
+		ring_drop.floor_bound = true
+		await physics_frame
+		ped_cam.look_at_from_position(p_pos + Vector3(-0.4, 2.0, 2.0), ring_drop.global_position + Vector3(0.11, 0.0, 0.05))
+		world._update_prompt()
+		_check(world.prompt_text().contains("Blood Signet") and world.prompt_text().contains("Take"),
+			"small ring drop beside Peddler is reliably sighted even slightly off-center")
+		world._try_interact()
+		_check(not world.roguelite_hud._shop_open and run.armor_piece("ring").uid == ring_piece.uid and ring_drop.collected,
+			"pressing R picks up a sighted ring drop right beside the Peddler")
+		# On a cleared floor away from props ("Choose a gate."), ground loot still shows full Take/Gather/Sell prompt!
+		world.clear_run_inventory_drops()
+		d.level_cleared = true
+		d._opened["chest"] = true
+		d._owed_chests.clear()
+		var gl_far_pos := p_pos + Vector3(14.0, 0.0, 12.0)
+		if d.stage.has_method("ground_y"):
+			gl_far_pos.y = float(d.stage.ground_y(gl_far_pos.x, gl_far_pos.z))
+		run.body.global_position = gl_far_pos
+		var gl_far_piece := {
+			"uid": "far-chest-1", "slot": "chest", "item_id": "armor_plate_chest",
+			"set": int(root.get_node("PlayerState").ITEMS.armor_plate_chest.set), "level": 1,
+			"name": "Warden Cuirass", "rarity": "rare", "stats": {"max_hp_flat": 18.0},
+		}
+		var gl_far_drop = world.spawn_pickup(gl_far_piece.item_id, gl_far_pos + Vector3(0.4, 0.0, 0.0), false, gl_far_piece.name, "run_armor", {"kind": "run_armor", "piece": gl_far_piece})
+		gl_far_drop.floor_bound = true
+		await physics_frame
+		ped_cam.look_at_from_position(gl_far_pos + Vector3(0.0, 2.0, 2.0), gl_far_drop.global_position)
+		world._update_prompt()
+		var gl_clear_hint: String = world.prompt_text()
+		_check(d.active_prop(run.body) == null and d.prompt_line(run.body) == "Choose a gate."
+			and gl_clear_hint.contains("Warden Cuirass") and gl_clear_hint.contains("R / K · Take")
+			and gl_clear_hint.contains("RMB · Gather") and gl_clear_hint.contains("Hold X"),
+			"cleared floor ground drop shows full pickup prompt instead of being hidden by 'Choose a gate.' (%s)" % gl_clear_hint.replace("\n", " | "))
+		world._try_interact()
+		_check(run.armor_piece("chest").uid == gl_far_piece.uid and gl_far_drop.collected,
+			"pressing R on a cleared floor picks up the ground drop")
+		world.clear_run_inventory_drops()
+
+	# 5j. Spear (javelin_iron) forward scroll thrusts forward ("stab") while back scroll swings overhead
+	run.equip_weapon_piece({
+		"uid": "spear-test-1", "slot": "main", "item_id": "javelin_iron", "level": 1,
+		"name": "Iron Javelin", "rarity": "rare", "stats": {"local_phys_flat": 8.0},
+	}, false)
+	run.apply_stats()
+	world.controller.cancel_attack()
+	run.body.combat.stop()
+	run.body.rig.advance_animation(2.0)
+	run.body.combat.advance(2.0)
+	run.body.stamina = run.body.max_stamina
+	var wheel_up := InputEventMouseButton.new()
+	wheel_up.button_index = MOUSE_BUTTON_WHEEL_UP
+	wheel_up.pressed = true
+	world.controller._unhandled_input(wheel_up)
+	_check(run.body.rig.is_spear() and run.body.rig.has_melee("right") and run.body.rig.melee_variant("right") == "stab",
+		"javelin_iron forward scroll commits a forward thrust ('stab') instead of overhead")
+	var stab_dur: float = run.body.rig.melee_seconds("right") + 0.05
+	run.body.rig.advance_animation(stab_dur)
+	run.body.combat.advance(stab_dur)
+	run.body.stamina = run.body.max_stamina
+	var wheel_down := InputEventMouseButton.new()
+	wheel_down.button_index = MOUSE_BUTTON_WHEEL_DOWN
+	wheel_down.pressed = true
+	world.controller._unhandled_input(wheel_down)
+	_check(run.body.rig.has_melee("right") and run.body.rig.melee_variant("right") == "overhead",
+		"javelin_iron back scroll still commits the overhead strike")
+	run.body.combat.stop()
+
+	# 5k. Endgame Loop option after killing the Floor 30 Boss:
+	#     Claim Victory vs Begin Loop N with huge swarms, lots of special tagged mobs,
+	#     heavy multipliers on everything, multi-boss floors, preserved kit, and HUD/guest sync.
+	var l0_f1_budget: float = d._budget_at(0, 1, 1.0, 0)
+	var l0_f1_dice := RandomNumberGenerator.new()
+	var l0_f1_rites := RandomNumberGenerator.new()
+	l0_f1_dice.seed = 4242
+	l0_f1_rites.seed = 4242 ^ 0x5bd1e995
+	var l0_f1_wave: Array[Dictionary] = d._roll_wave(1, "wilderness", l0_f1_budget, {}, l0_f1_dice, l0_f1_rites, 0)
+	d.admin_goto_level(Director.FINAL_LEVEL)
+	var f30_hp_l0: float = d.depth_health()
+	var f30_dmg_l0: float = d.depth_damage()
+	var saved_wep_uid := str(run.weapon_piece.get("uid", ""))
+	var saved_gold := int(world.warband.gold())
+	world.warband.add_supply("potion", 3)
+	var saved_potions := int(world.warband.supply_count("potion"))
+	run.lectern_ranks["pyro_ember_veins"] = 4
+	# Defeat the Floor 30 Sanctuary boss & clear owed chests -> Victory + Loop 1 portals stand!
+	d._boss_fell = true
+	d._dismiss_encounter()
+	d._clear_level()
+	d._owed_chests.clear()
+	d._reveal_gates_if_ready()
+	var v_gate: Node3D = null
+	var l_gate: Node3D = null
+	for p in d._props:
+		if is_instance_valid(p) and Props.prop_kind(p) == "portal":
+			var pp := Props.payload_of(p)
+			if bool(pp.get("victory", false)):
+				v_gate = p
+			elif bool(pp.get("loop_advance", false)):
+				l_gate = p
+	_check(d.run_active and v_gate != null and l_gate != null and int(Props.payload_of(l_gate).get("target_loop", 0)) == 1,
+		"Floor 30 boss clear opens both CLAIM VICTORY and BEGIN LOOP 1 portals")
+	if v_gate != null and l_gate != null:
+		run.body.global_position = v_gate.global_position
+		_check("CLAIM VICTORY" in d.prompt_line(run.body), "Victory portal prompt advertises CLAIM VICTORY")
+		run.body.global_position = l_gate.global_position
+		_check("BEGIN LOOP 1" in d.prompt_line(run.body) and "SWARMS" in d.prompt_line(run.body),
+			"Loop portal prompt advertises BEGIN LOOP 1 and swarms (%s)" % d.prompt_line(run.body))
+	# Enter Loop 1!
+	_check(d.begin_next_loop(false), "stepping into the Loop 1 portal starts Loop 1")
+	_check(d.run_active and d.loop_count == 1 and d.level == 1 and d.stage_index == 0
+		and d.biome_id == "wilderness" and d.effective_level() == 31,
+		"Loop 1 resets to Briarwood Floor 1 with loop_count=1 and effective_level=31")
+	_check(str(run.weapon_piece.get("uid", "")) == saved_wep_uid and int(world.warband.gold()) >= saved_gold
+		and int(world.warband.supply_count("potion")) == saved_potions and int(run.lectern_ranks.get("pyro_ember_veins", 0)) == 4,
+		"Looping preserves player weapon, gold, supplies, and Lectern ranks intact")
+	# Huge swarms & lots of special tagged champion mobs right on Loop 1 Floor 1!
+	var l1_f1_budget: float = d.wave_budget()
+	var l1_tagged := 0
+	var l1_elites := 0
+	for spec: Dictionary in d._roster:
+		if bool(spec.get("elite", false)):
+			l1_elites += 1
+		if not str(spec.get("archetype", "")).is_empty():
+			l1_tagged += 1
+	_check(l1_f1_budget > l0_f1_budget * 2.5 and d._roster.size() >= l0_f1_wave.size() * 2,
+		"Loop 1 Floor 1 fields huge swarms (budget %.1f vs %.1f, roster %d vs %d)" % [
+			l1_f1_budget, l0_f1_budget, d._roster.size(), l0_f1_wave.size()])
+	_check(l1_elites >= 6 and l1_tagged >= 5,
+		"Loop 1 Floor 1 packs heavy special tagged champion mobs (elites=%d tagged=%d)" % [l1_elites, l1_tagged])
+	var l1_hp_f1: float = d.depth_health()
+	# Heavy multipliers on HP, damage, rate, speed, and gold!
+	_check(l1_hp_f1 > f30_hp_l0 * 1.5 and d.depth_damage() > f30_dmg_l0 * 1.25
+		and d.loop_rate_mult() >= 1.15 and d.loop_speed_mult() >= 1.09 and d.loop_gold_mult() >= 1.80,
+		"Loop 1 applies heavy multipliers across HP (%.2f vs F30 %.2f), dmg (%.2f vs %.2f), rate, speed & gold" % [
+			l1_hp_f1, f30_hp_l0, d.depth_damage(), f30_dmg_l0])
+	# HUD & co-op state sync reflect Loop 1!
+	world.roguelite_hud._refresh_level()
+	_check("LOOP 1" in world.roguelite_hud._wave_label.text and "LOOP 1" in world.roguelite_hud._trial_label.text,
+		"combat HUD displays LOOP 1 banner and swarm badge (%s | %s)" % [
+			world.roguelite_hud._wave_label.text, world.roguelite_hud._trial_label.text])
+	var loop_state_pkt: Dictionary = d._build_state_event(false)
+	_check(int(loop_state_pkt.get("loop", 0)) == 1, "co-op state packet broadcasts loop=1")
+	# Multi-boss floor on Loop 1 Floor 10 (2 bosses, with tagged champion boss!)
+	d.admin_goto_level(10)
+	var l1_bosses := 0
+	var l1_tagged_bosses := 0
+	for spec: Dictionary in d._roster:
+		if bool(spec.get("boss", false)):
+			l1_bosses += 1
+			if not str(spec.get("archetype", "")).is_empty():
+				l1_tagged_bosses += 1
+	_check(l1_bosses == 2 and l1_tagged_bosses >= 1,
+		"Loop 1 boss floors spawn 2 bosses including a special tagged champion boss (bosses=%d tagged=%d)" % [l1_bosses, l1_tagged_bosses])
+	# Escalate Loop 1 Floor 30 -> Loop 2, verify even heavier multipliers, then Claim Victory!
+	d.admin_goto_level(Director.FINAL_LEVEL)
+	d._boss_fell = true
+	d._dismiss_encounter()
+	d._clear_level()
+	d._owed_chests.clear()
+	d._reveal_gates_if_ready()
+	_check(d.begin_next_loop(false) and d.loop_count == 2 and d.level == 1 and d.effective_level() == 61,
+		"Loop 1 Floor 30 advances cleanly into Loop 2 Floor 1 (effective_level=61)")
+	_check(d.depth_health() > l1_hp_f1 * 2.0 and d.loop_swarm_mult() > d.loop_swarm_mult(1) and d.loop_boss_count() == 3,
+		"Loop 2 scales even harder than Loop 1 (hp=%.1f, swarm=%.1fx, bosses=%d)" % [
+			d.depth_health(), d.loop_swarm_mult(), d.loop_boss_count()])
+	# Claim Victory at end of Loop 2!
+	d.admin_goto_level(Director.FINAL_LEVEL)
+	d._boss_fell = true
+	d._dismiss_encounter()
+	d._clear_level()
+	d._owed_chests.clear()
+	d._reveal_gates_if_ready()
+	var loop_victory_receipt := {}
+	d.run_wiped.connect(func(r: Dictionary, _prev: int, _keys: int) -> void:
+		loop_victory_receipt.merge(r, true), CONNECT_ONE_SHOT)
+	_check(d.claim_victory() and not d.run_active and loop_victory_receipt.get("reason") == "victory"
+		and int(loop_victory_receipt.get("loop", 0)) == 2 and int(loop_victory_receipt.get("effective_level", 0)) == 90,
+		"Claim Victory after Loop 2 settles victory with loop=2 and effective_level=90")
+	_check("Loop 2" in world.roguelite_hud._recap_title.text and "Depth 90" in world.roguelite_hud._recap_floor.text,
+		"Victory ledger displays Loop 2 and Depth 90 (%s | %s)" % [
+			world.roguelite_hud._recap_title.text, world.roguelite_hud._recap_floor.text])
+
+	# 5l. Immolated Creations build path: minion-life stacking, 20% max HP/s burn aura across
+	#     Demon, The Bois, and Skeletons, Fire + DoT damage scaling, AoE scaling, glowing
+	#     Ember-Edge visual look (including co-op wire replicas), and kill credit!
+	d.start_run()
+	run = d.players[1]
+	d._dismiss_encounter()
+	run.armor.clear()
+	run.weapon_piece = {
+		"slot": GearStats.WEAPON_SLOT, "item_id": "staff_bone", "level": 1,
+		"name": "Bone Staff", "stats": {}, "grants": {"bone_spear": 1, "raise_dead": 1},
+	}
+	run.weapon_id = "staff_bone"
+	run.lectern_ranks = {"summon_demon": 1, "the_boys": 1, "raise_dead": 1}
+	run.engine.replace_stacks({})
+	run.engine.set_worn(run.worn_all())
+	run.apply_stats()
+	var immo_origin := Vector3(0.0, float(d.stage.ground_y(0.0, 0.0)) if d.stage.has_method("ground_y") else 0.0, 0.0)
+	run.body.global_position = immo_origin
+	run.body.alive = true
+	run.body.downed = false
+	run.body.floor_pending = false
+	run.body.combat.damage_enabled = true
+	# Spawn a stationary high-HP enemy using the real run director mob pipeline.
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, immo_origin + Vector3(2.4, 0.0, 0.0))
+	var burn_foe = d._mobs[-1] if not d._mobs.is_empty() else null
+	_check(burn_foe != null and is_instance_valid(burn_foe), "spawned live mob for Immolated Creations tests")
+	if burn_foe != null:
+		burn_foe.max_health = 20000.0
+		burn_foe.health = 20000.0
+		burn_foe.set_physics_process(false)
+		await physics_frame
+		# 1) WITHOUT Immolated Creations: Demon has NO burn visual and deals NO burn damage.
+		_check(SkillRunner.trigger_skill(world, run.body, "summon_demon", immo_origin + Vector3(0, 1.0, -3.0), 1),
+			"trigger summon_demon without Immolated Creations")
+		var demon_cast: SkillCast = null
+		for ch in d.stage.get_children():
+			if ch is SkillCast and ch.id == "summon_demon" and not ch.is_queued_for_deletion():
+				demon_cast = ch
+				demon_cast.set_physics_process(false)
+		_check(demon_cast != null, "summon_demon creates a SkillCast")
+		if demon_cast != null:
+			demon_cast._physics_process(0.05)
+			var plain_demon = run.body.get_meta(SummonedDemon.KEY) if run.body.has_meta(SummonedDemon.KEY) else null
+			_check(plain_demon != null and plain_demon.get_node_or_null(NodePath(MinionImmolation.NODE_NAME)) == null,
+				"without Immolated Creations, Summoned Demon has no burn aura or fire visual")
+			var base_demon_hp: float = float(plain_demon.max_health) if plain_demon != null else 0.0
+			if plain_demon != null:
+				plain_demon.global_position = immo_origin
+				plain_demon._attack_cd = 99.0
+				var hp_no_immo: float = float(burn_foe.health)
+				for _k in 4:
+					demon_cast._physics_process(0.25)
+				_check(is_equal_approx(float(burn_foe.health), hp_no_immo),
+					"without Immolated Creations, Demon burn deals 0 passive aura damage")
+			demon_cast.free()
+			SummonedDemon.clear(run.body)
+			# 2) UNLOCK Minion-Life path + Immolated Creations -> Demon scales HP, glows on fire, burns for 20% max HP/s!
+			run.lectern_ranks["necro_marrow_vessel"] = 4  # +72% minion life
+			run.lectern_ranks["necro_flesh_craft"] = 1    # +25% minion life
+			run.lectern_ranks["immolated_creations"] = 1  # 20% max HP/s burn
+			run.apply_stats()
+			_check(SkillRunner.trigger_skill(world, run.body, "summon_demon", immo_origin + Vector3(0, 1.0, -3.0), 1),
+				"trigger summon_demon WITH Immolated Creations")
+			var fire_cast: SkillCast = null
+			for ch in d.stage.get_children():
+				if ch is SkillCast and ch.id == "summon_demon" and not ch.is_queued_for_deletion():
+					fire_cast = ch
+					fire_cast.set_physics_process(false)
+			if fire_cast != null:
+				fire_cast._physics_process(0.05)
+				var fire_demon = run.body.get_meta(SummonedDemon.KEY) if run.body.has_meta(SummonedDemon.KEY) else null
+				var dfx = fire_demon.get_node_or_null(NodePath(MinionImmolation.NODE_NAME)) if fire_demon != null else null
+				var has_glow := false
+				if fire_demon != null and is_instance_valid(fire_demon.rig):
+					for m in fire_demon.rig.find_children("*", "MeshInstance3D", true, false):
+						if (m as MeshInstance3D).material_overlay == MinionImmolation._glow_mat:
+							has_glow = true
+							break
+				_check(fire_demon != null and absf(float(fire_demon.max_health) - base_demon_hp * 1.97) < 0.5,
+					"minion-life stacking increases Demon max_health by +97%% (%.1f vs %.1f)" % [
+						float(fire_demon.max_health) if fire_demon != null else 0.0, base_demon_hp * 1.97])
+				_check(dfx != null and dfx.get_node_or_null("TorsoFlames") != null
+					and dfx.get_node_or_null("EmberHalo") != null
+					and dfx.get_node_or_null("ImmolationEmbers") != null
+					and dfx.get_node_or_null("BurnAuraRing") != null and has_glow,
+					"Immolated Demon has full Ember-Edge flame mantle, sparks, aura ring, and glowing shader overlay")
+				if fire_demon != null:
+					fire_demon.global_position = immo_origin
+					fire_demon._attack_cd = 99.0
+					burn_foe.global_position = immo_origin + Vector3(2.8, 0.0, 0.0)
+					burn_foe.health = 20000.0
+					await physics_frame
+					dfx._tick_clock = 0.0
+					for _k in 4:
+						fire_demon.step_demon(0.25)
+					var dealt_demon := 20000.0 - float(burn_foe.health)
+					var exp_demon := float(fire_demon.max_health) * 0.20
+					_check(absf(dealt_demon - exp_demon) < 0.5,
+						"Immolated Demon burns nearby foe for exact 20%% max HP/s (dealt %.2f, expected %.2f)" % [dealt_demon, exp_demon])
+				fire_cast.free()
+				SummonedDemon.clear(run.body)
+
+		# 3) THE BOIS: scales HP with minion_life_mult, glows on fire, burns for 20% max HP/s, replicates to guest!
+		TheBoys.summon(world, d.stage, run.body, 1)
+		var boys_crew = run.body.get_meta(TheBoys.KEY) if run.body.has_meta(TheBoys.KEY) else null
+		var boy = boys_crew.members[0] if boys_crew != null and not boys_crew.members.is_empty() else null
+		_check(boy != null and absf(float(boy.max_health) - float(run.body.max_health) * 1.97) < 0.5,
+			"The Bois scale max_health with minion_life_mult (+97%%)")
+		var bfx = boy.get_node_or_null(NodePath(MinionImmolation.NODE_NAME)) if boy != null else null
+		_check(bfx != null and bfx.get_node_or_null("TorsoFlames") != null,
+			"Immolated Boy spawns with glowing Ember-Edge fire visual")
+		if boy != null and bfx != null:
+			boy.global_position = immo_origin
+			burn_foe.global_position = immo_origin + Vector3(2.2, 0.0, 0.0)
+			burn_foe.health = 20000.0
+			await physics_frame
+			bfx._tick_clock = 0.0
+			bfx.advance_burn(1.0)
+			var dealt_boy := 20000.0 - float(burn_foe.health)
+			var exp_boy := float(boy.max_health) * 0.20
+			_check(absf(dealt_boy - exp_boy) < 0.5,
+				"Immolated Boy burns nearby foe for exact 20%% max HP/s (dealt %.2f, expected %.2f)" % [dealt_boy, exp_boy])
+			# Guest wire replication preserves burning visual state!
+			var guest_boy_owner = run.body.get_script().new()
+			d.stage.add_child(guest_boy_owner)
+			guest_boy_owner.authoritative = false
+			guest_boy_owner.alive = true
+			guest_boy_owner.downed = false
+			guest_boy_owner.floor_pending = false
+			TheBoys.receive(guest_boy_owner, TheBoys.pack(run.body), 1)
+			var b_mirrors = guest_boy_owner.get_meta(TheBoys.KEY) if guest_boy_owner.has_meta(TheBoys.KEY) else null
+			var b_mirror = b_mirrors.members[0] if b_mirrors != null and not b_mirrors.members.is_empty() else null
+			_check(b_mirror != null and b_mirror.get_node_or_null(NodePath(MinionImmolation.NODE_NAME)) != null,
+				"guest replica of The Bois mirrors the glowing Immolated Creations fire look")
+			TheBoys.clear(guest_boy_owner)
+			guest_boy_owner.free()
+		TheBoys.clear(run.body)
+
+		# 4) RAISED SKELETONS + Fire Damage, DoT Damage, AoE Radius scaling, extinguish, replica, and kill credit!
+		d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, immo_origin + Vector3(-1.5, 0.0, 0.0))
+		var skel_corpse = d._mobs[-1]
+		skel_corpse.take_damage(skel_corpse.health, 1)
+		skel_corpse.add_to_group(&"skill_corpses")
+		await physics_frame
+		_check(SkillRunner.trigger_skill(world, run.body, "raise_dead", immo_origin, 1),
+			"trigger raise_dead with Immolated Creations")
+		var skel_cast: SkillCast = null
+		for ch in d.stage.get_children():
+			if ch is SkillCast and ch.id == "raise_dead" and not ch.is_queued_for_deletion():
+				skel_cast = ch
+				skel_cast.set_physics_process(false)
+		if skel_cast != null:
+			skel_cast._physics_process(0.05)
+			var skel_crew = run.body.get_meta(RaisedSkeletons.KEY) if run.body.has_meta(RaisedSkeletons.KEY) else null
+			var skel = skel_crew.members[0] if skel_crew != null and not skel_crew.members.is_empty() else null
+			var sfx = skel.get_node_or_null(NodePath(MinionImmolation.NODE_NAME)) if skel != null else null
+			_check(skel != null and sfx != null and sfx.get_node_or_null("TorsoFlames") != null,
+				"Immolated Raised Skeleton spawns with glowing Ember-Edge fire visual")
+			if skel != null and sfx != null:
+				skel.global_position = immo_origin
+				burn_foe.global_position = immo_origin + Vector3(2.2, 0.0, 0.0)
+				burn_foe.health = 20000.0
+				await physics_frame
+				sfx._tick_clock = 0.0
+				sfx.advance_burn(1.0)
+				var base_skel_burn := 20000.0 - float(burn_foe.health)
+				var exp_skel := float(skel.max_health) * 0.20
+				_check(absf(base_skel_burn - exp_skel) < 0.5,
+					"Immolated Skeleton burns nearby foe for exact 20%% max HP/s (dealt %.2f, expected %.2f)" % [base_skel_burn, exp_skel])
+				# Fire Damage (+50% via Pyromancy Mastery Lv5) increases burn damage by 1.50x!
+				run.lectern_ranks["fire_power"] = 5
+				run.apply_stats()
+				burn_foe.health = 20000.0
+				sfx._tick_clock = 0.0
+				sfx.advance_burn(1.0)
+				var fire_skel_burn := 20000.0 - float(burn_foe.health)
+				_check(absf(fire_skel_burn - base_skel_burn * 1.50) < 0.5,
+					"Increases to Fire Damage (+50%%) scale Immolated Creations burn by 1.50x (%.2f vs %.2f)" % [fire_skel_burn, base_skel_burn * 1.50])
+				# Damage over Time (+48% via Charred Marrow Lv4) multiplies burn damage by 1.48x!
+				run.lectern_ranks["pyro_burn"] = 4
+				run.apply_stats()
+				burn_foe.health = 20000.0
+				sfx._tick_clock = 0.0
+				sfx.advance_burn(1.0)
+				var dot_skel_burn := 20000.0 - float(burn_foe.health)
+				_check(absf(dot_skel_burn - base_skel_burn * 1.50 * 1.48) < 0.6,
+					"Increases to DoT (+48%%) stack multiplicatively with Fire Damage (%.2f vs %.2f)" % [dot_skel_burn, base_skel_burn * 1.50 * 1.48])
+				# AoE Radius scaling: enemy at 4.2m is outside base 3.2m radius, then HIT after +50% AoE (4.8m)!
+				burn_foe.global_position = immo_origin + Vector3(4.2, 0.0, 0.0)
+				burn_foe.health = 20000.0
+				await physics_frame
+				sfx._tick_clock = 0.0
+				sfx.advance_burn(1.0)
+				_check(is_equal_approx(float(burn_foe.health), 20000.0)
+					and is_equal_approx(float(sfx.get_node("BurnAuraRing").scale.x), MinionImmolation.DEFAULT_BASE_RADIUS),
+					"enemy at 4.2m is untouched at base 3.2m AoE radius")
+				run.lectern_ranks["pyro_reach"] = 5  # +50% ability_radius -> 4.8m!
+				run.apply_stats()
+				sfx._tick_clock = 0.0
+				sfx.advance_burn(1.0)
+				var aoe_burn := 20000.0 - float(burn_foe.health)
+				_check(aoe_burn > base_skel_burn * 2.0
+					and is_equal_approx(float(sfx.get_node("BurnAuraRing").scale.x), MinionImmolation.DEFAULT_BASE_RADIUS * 1.50),
+					"Increases to AoE (+50%%) expand burn reach & visual ring to 4.8m and burn foe at 4.2m (dealt %.2f)" % aoe_burn)
+				# Guest replica mirrors skeleton burn visual over raised_skeletons_wire.gd!
+				var guest_sk_owner = run.body.get_script().new()
+				d.stage.add_child(guest_sk_owner)
+				guest_sk_owner.authoritative = false
+				guest_sk_owner.alive = true
+				guest_sk_owner.downed = false
+				guest_sk_owner.floor_pending = false
+				RaisedSkeletons.receive(guest_sk_owner, RaisedSkeletons.pack(run.body), 1)
+				var sk_mirrors = guest_sk_owner.get_meta(RaisedSkeletons.KEY) if guest_sk_owner.has_meta(RaisedSkeletons.KEY) else null
+				var sk_mirror = sk_mirrors.members[0] if sk_mirrors != null and not sk_mirrors.members.is_empty() else null
+				_check(sk_mirror != null and sk_mirror.get_node_or_null(NodePath(MinionImmolation.NODE_NAME)) != null,
+					"guest replica of Raised Skeleton mirrors the glowing Immolated Creations fire look")
+				RaisedSkeletons.clear(guest_sk_owner)
+				guest_sk_owner.free()
+				# Burn kill credits caster slot & increments run.kills!
+				var kills_before := int(run.kills)
+				burn_foe.health = 10.0
+				sfx._tick_clock = 0.0
+				sfx.advance_burn(0.25)
+				_check(burn_foe.alive == false and int(burn_foe.last_hitter) == int(run.body.slot) and int(run.kills) == kills_before + 1,
+					"Immolated Creations burn kill credits caster slot and increments run kills")
+				# Dynamic extinguish when Immolated Creations is refunded/removed!
+				run.lectern_ranks.erase("immolated_creations")
+				run.apply_stats()
+				MinionImmolation.step_minion(skel, run.body, 0.05)
+				await process_frame
+				_check(skel.get_node_or_null(NodePath(MinionImmolation.NODE_NAME)) == null,
+					"removing Immolated Creations cleanly extinguishes live minions")
+			skel_cast.free()
+			RaisedSkeletons.clear(run.body)
+	d._close_run()
+
+	# 5m. Shield Build: players don't start with a shield, can buy shields from the Peddler,
+	#     equip with any 1H weapon (or pack if holding 2H/bow/staff), get passive & active block,
+	#     block thorns retaliation, life on block, Shield Ricochet on block, and Boys inherit shields!
+	d.start_run()
+	run = d.players[1]
+	d._dismiss_encounter()
+	_check(not run.has_shield_equipped() and not run.body.rig.shield_equipped,
+		"players do not start a run with a shield equipped")
+	var sh_peddler: Node3D = null
+	var sh_ped_serial := 0
+	for p in d._props:
+		if is_instance_valid(p) and Props.prop_kind(p) == Props.PEDDLER:
+			sh_peddler = p
+			sh_ped_serial = int(p.get_meta("serial"))
+			break
+	_check(sh_peddler != null, "Peddler stands on Floor 1 to buy shields")
+	if sh_peddler != null:
+		run.body.global_position = sh_peddler.global_position + Vector3(0.0, 0.0, 1.1)
+		run.body.alive = true
+		run.body.downed = false
+		run.body.floor_pending = false
+		d._award_gold(2000, false)
+		var sh_wares: Array = d.shop_wares_for(sh_ped_serial, 1)
+		var shield_idx := -1
+		for idx in sh_wares.size():
+			var w: Dictionary = sh_wares[idx]
+			if str(w.get("tab", "")) == "gear" and w.has("piece") and str(w.piece.get("slot", "")) == GearStats.SHIELD_SLOT:
+				shield_idx = idx
+				break
+		_check(shield_idx >= 0, "Peddler Gear shelf always stocks a buyable Shield")
+		if shield_idx >= 0:
+			var s_ware: Dictionary = sh_wares[shield_idx]
+			var s_item_id := str(s_ware.piece.item_id)
+			var s_uid := str(s_ware.piece.uid)
+			# Equip a 2H bow first -> buying a shield packs it safely into packed_armor!
+			run.equip_weapon_piece({
+				"uid": "sh-bow-1", "slot": GearStats.WEAPON_SLOT, "item_id": "bow_short",
+				"name": "Shortbow", "level": 1, "stats": {},
+			}, false)
+			var pack_buy: Dictionary = d.buy(sh_ped_serial, shield_idx, 1, d.shop_quote(s_ware, 1))
+			_check(bool(pack_buy.ok) and run.packed_armor.has(s_uid) and not run.body.rig.shield_equipped,
+				"buying a shield while holding a bow packs it cleanly into inventory (%s)" % str(pack_buy.get("message", "")))
+			# Swap to a 1H sword and equip the packed shield through inventory_action!
+			run.equip_weapon_piece({
+				"uid": "sh-sw-1", "slot": GearStats.WEAPON_SLOT, "item_id": "sword_short",
+				"name": "Shortsword", "level": 1, "stats": {},
+			}, false)
+			var eq_packed: Dictionary = d.inventory_action(1, "equip", "run_pack", s_uid, "")
+			_check(bool(eq_packed.ok) and run.has_shield_equipped() and run.body.rig.shield_equipped
+				and run.body.rig.held_off_id == s_item_id and not run.packed_armor.has(s_uid),
+				"equipping a packed shield with a 1H sword mounts the 3D shield onto the player rig")
+			# Reroll Peddler and buy a fresh shield directly while holding a 1H sword -> immediately equips & stashes old!
+			var rq: Dictionary = d.reroll_quote(sh_ped_serial, 1, true)
+			d.reroll(sh_ped_serial, 1, rq)
+			var sh_wares2: Array = d.shop_wares_for(sh_ped_serial, 1)
+			var shield_idx2 := -1
+			for idx in sh_wares2.size():
+				var w: Dictionary = sh_wares2[idx]
+				if str(w.get("tab", "")) == "gear" and w.has("piece") and str(w.piece.get("slot", "")) == GearStats.SHIELD_SLOT:
+					shield_idx2 = idx
+					break
+			_check(shield_idx2 >= 0, "rerolled Peddler stocks a fresh Shield")
+			if shield_idx2 >= 0:
+				var s_ware2: Dictionary = sh_wares2[shield_idx2]
+				var cmp_sh: Dictionary = GearCompare.for_actor(str(s_ware2.piece.item_id), s_ware2.piece, run, world.warband, run.player_id)
+				_check(not cmp_sh.is_empty() and str(cmp_sh.slot) == GearStats.SHIELD_SLOT and not bool(cmp_sh.worn_empty),
+					"GearCompare compares Peddler shields directly against the currently worn Shield")
+				var direct_buy: Dictionary = d.buy(sh_ped_serial, shield_idx2, 1, d.shop_quote(s_ware2, 1))
+				_check(bool(direct_buy.ok) and run.has_shield_equipped() and run.body.rig.shield_equipped
+					and str(run.off_weapon_piece.get("uid", "")) == str(s_ware2.piece.uid)
+					and run.packed_armor.has(s_uid),
+					"buying a shield while holding a 1H sword immediately equips it and stashes the old shield")
+			# Refunding Dual Wield never unequips a worn shield!
+			run.lectern_ranks["dual_wield"] = 1
+			run.apply_stats()
+			run.refund_lectern_node("dual_wield")
+			_check(run.has_shield_equipped() and run.body.rig.shield_equipped,
+				"refunding Dual Wield preserves an equipped shield")
+			# Equipping a 2H Greatsword auto-stashes the shield and clears rig.shield_equipped!
+			var cur_sh_uid := str(run.off_weapon_piece.get("uid", ""))
+			run.equip_weapon_piece({
+				"uid": "sh-gs-1", "slot": GearStats.WEAPON_SLOT, "item_id": "sword_great",
+				"name": "Greatsword", "level": 1, "stats": {},
+			}, false)
+			_check(not run.has_shield_equipped() and not run.body.rig.shield_equipped and run.packed_armor.has(cur_sh_uid),
+				"equipping a 2H weapon auto-stashes the equipped shield into pack")
+			# Re-equip 1H sword + Unique Bastion of Ironwood + Shield Lectern nodes -> verify combat mechanics!
+			run.equip_weapon_piece({
+				"uid": "sh-sw-2", "slot": GearStats.WEAPON_SLOT, "item_id": "sword_arming",
+				"name": "Arming Sword", "level": 3, "stats": {},
+			}, false)
+			var bastion := {
+				"uid": "sh-bastion-1", "slot": GearStats.SHIELD_SLOT, "item_id": "shield_tower",
+				"name": "Bastion of Ironwood", "level": 5, "rarity": GearStats.RARITY_UNIQUE, "unique": true,
+				"stats": {
+					"passive_block_chance": 0.75, "shield_thorns": 60.0, "block_heal_flat": 12.0,
+					"shield_damage_mult": 0.40, "trigger_shield_ricochet_on_block": 1.0,
+				},
+				"grants": {"shield_ricochet": 2},
+			}
+			var eq_b: Dictionary = run.equip_shield_piece(bastion, false, false)
+			_check(bool(eq_b.ok) and run.has_shield_equipped() and run.body.rig.shield_equipped
+				and run.is_skill_unlocked("shield_ricochet") and run.effective_skill_level("shield_ricochet") >= 2,
+				"equipping Bastion of Ironwood mounts Tower Shield and grants Lv2 Shield Ricochet")
+			# shield_damage_mult increases melee swing scale while wielding a shield!
+			var sw_with_sh: Dictionary = run.melee_swing(Vector3.FORWARD, "right", true)
+			run.unequip_offhand(false)
+			var sw_no_sh: Dictionary = run.melee_swing(Vector3.FORWARD, "right", true)
+			_check(float(sw_with_sh.damage_scale) > float(sw_no_sh.damage_scale) * 1.25,
+				"shield_damage_mult boosts melee damage while wielding a shield (%.2f vs %.2f)" % [
+					float(sw_with_sh.damage_scale), float(sw_no_sh.damage_scale)])
+			run.equip_shield_piece(bastion, false, false)
+			# Passive block + Block Heal + Shield Thorns shockwave + Shield Ricochet proc on block!
+			var sh_origin := Vector3(0.0, float(d.stage.ground_y(0.0, 0.0)) if d.stage.has_method("ground_y") else 0.0, 0.0)
+			run.body.global_position = sh_origin
+			run.body.combat.damage_enabled = true
+			d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, sh_origin + Vector3(0.0, 0.0, -2.2))
+			var sh_foe = d._mobs[-1]
+			sh_foe.max_health = 5000.0
+			sh_foe.health = 5000.0
+			sh_foe.set_physics_process(false)
+			run.body.health = run.body.max_health - 30.0
+			var hp_pre_block := float(run.body.health)
+			# Active raised-shield block absorbs blow, heals life, erupts thorns, and launches Shield Ricochet!
+			run.body.stamina = run.body.max_stamina
+			run.body.set_block(true, Vector3.FORWARD)
+			var block_outcome: int = run.body.receive_melee(40.0, 999, sh_foe.global_position)
+			var saw_rico := false
+			for ch in d.stage.get_children():
+				if ch is SkillCast and ch.id == "shield_ricochet" and not ch.is_queued_for_deletion():
+					saw_rico = true
+			_check(block_outcome == run.body.Combat.DEFENSE_BLOCK
+				and float(run.body.health) > hp_pre_block + 10.0
+				and float(sh_foe.health) < 5000.0 - 50.0
+				and saw_rico,
+				"active shield block heals (+%.1f HP), erupts thorns (foe HP=%.1f), and triggers Shield Ricochet (%s)" % [
+					float(run.body.health) - hp_pre_block, float(sh_foe.health), str(saw_rico)])
+			run.body.set_block(false, Vector3.ZERO)
+			# Passive block roll succeeds with shield + passive_block_chance!
+			var passive_blocks := 0
+			for _attempt in 40:
+				if run.passive_block_roll():
+					passive_blocks += 1
+			_check(passive_blocks >= 15,
+				"passive_block_roll reads shield + Lectern passive_block_chance (blocked %d/40)" % passive_blocks)
+			# The Boys inherit the equipped 3D shield!
+			TheBoys.summon(world, d.stage, run.body, 1)
+			var sh_boys = run.body.get_meta(TheBoys.KEY) if run.body.has_meta(TheBoys.KEY) else null
+			var sh_boy = sh_boys.members[0] if sh_boys != null and not sh_boys.members.is_empty() else null
+			_check(sh_boy != null and sh_boy.rig.shield_equipped and sh_boy.rig.held_off_id == "shield_tower",
+				"The Boys inherit the player's equipped Tower Shield")
+			TheBoys.clear(run.body)
+	d._close_run()
+
+	# 5n. Overheat (upgrade after Ember Edge):
+	#     +5% attack speed per attack while Ember Edge is active, 20s stack duration,
+	#     5 starting max stacks (+2/level, 10 ranks), explodes at max stacks for 10%
+	#     self max HP and (weapon + Ember fire dmg) * level in a large AoE with supernova VFX!
+	d.start_run()
+	run = d.players[1]
+	d._dismiss_encounter()
+	run.armor.clear()
+	run.equip_weapon_piece({
+		"uid": "oh-sw-1", "slot": GearStats.WEAPON_SLOT, "item_id": "sword_short",
+		"name": "Shortsword", "level": 1, "stats": {},
+	}, false)
+	run.lectern_ranks = {"ember_edge": 1, "pyro_overheat": 1}
+	run.engine.replace_stacks({})
+	run.engine.set_worn(run.worn_all())
+	run.apply_stats()
+	var oh_origin := Vector3(0.0, float(d.stage.ground_y(0.0, 0.0)) if d.stage.has_method("ground_y") else 0.0, 0.0)
+	run.body.global_position = oh_origin
+	run.body.alive = true
+	run.body.downed = false
+	run.body.floor_pending = false
+	run.body.combat.damage_enabled = true
+	run.body.health = run.body.max_health
+	# Without Ember Edge active: attacking adds 0 Overheat stacks.
+	run.body.ember_edge.clear(run.body)
+	run.melee_swing(Vector3.FORWARD, "right", false)
+	_check(run.overheat_stacks() == 0, "attacking without Ember Edge active grants 0 Overheat stacks")
+	# Activate Ember Edge Lv1 (+18 fire dmg) and swing 4 times -> 4 stacks, +20% attack speed, no explosion yet!
+	var rate_base := float(run.body.rig.run_rate_scale)
+	run.body.ember_edge.activate(run.body, 1, 1)
+	for _s in 4:
+		run.melee_swing(Vector3.FORWARD, "right", false)
+	var rate_4 := float(run.body.rig.run_rate_scale)
+	world.roguelite_hud._refresh_weapon_and_hotkeys(run)
+	_check(run.overheat_stacks() == 4 and is_equal_approx(run.overheat_attack_speed_bonus(), 0.20)
+		and absf(rate_4 - (rate_base + 0.20)) < 0.02,
+		"4 Ember Edge attacks build 4 Overheat stacks and +20%% attack speed (rate %.2f -> %.2f)" % [rate_base, rate_4])
+	_check(world.roguelite_hud._overheat_label.visible and "4 / 5" in world.roguelite_hud._overheat_label.text
+		and "CRITICAL" in world.roguelite_hud._overheat_label.text,
+		"HUD Overheat counter displays 4 / 5 CRITICAL before detonation (%s)" % world.roguelite_hud._overheat_label.text)
+	# Stack duration check: 19.5s keeps all 4 stacks alive; another 1.0s expires them!
+	run._tick_overheat(19.5)
+	_check(run.overheat_stacks() == 4, "Overheat stacks survive 19.5s of their 20s lifetime")
+	run._tick_overheat(1.0)
+	_check(run.overheat_stacks() == 0, "Overheat stacks expire after 20 seconds")
+	# Spawn a far enemy at 6.5m (inside the large 8.5m Overheat AoE!) and detonate at Lv1 (5 stacks)!
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, oh_origin + Vector3(6.5, 0.0, 0.0))
+	var oh_foe = d._mobs[-1]
+	oh_foe.max_health = 5000.0
+	oh_foe.health = 5000.0
+	oh_foe.set_physics_process(false)
+	run.body.health = run.body.max_health
+	var hp_before_oh := float(run.body.health)
+	run.body.ember_edge.activate(run.body, 1, 1)
+	for _s in 5:
+		run.melee_swing(Vector3.FORWARD, "right", false)
+	var vfx_oh: Node = d.stage.get_node_or_null("ProcOverheatExplosion")
+	var dealt_lv1 := 5000.0 - float(oh_foe.health)
+	var expected_self := float(run.body.max_health) * 0.10
+	_check(run.overheat_stacks() == 0
+		and absf((hp_before_oh - float(run.body.health)) - expected_self) < 0.5,
+		"Overheat detonation at 5 stacks resets stacks and deals 10%% max life self-damage (took %.1f vs %.1f)" % [
+			hp_before_oh - float(run.body.health), expected_self])
+	_check(absf(dealt_lv1 - 48.0) < 2.0,
+		"Overheat Lv1 blast hits enemy 6.5m away for (weapon 30 + ember 18) * 1 = 48 dmg (dealt %.1f)" % dealt_lv1)
+	_check(vfx_oh != null and vfx_oh.get_node_or_null("OverheatDome") != null
+		and vfx_oh.get_node_or_null("OverheatWave_0") != null
+		and vfx_oh.get_node_or_null("OverheatFlashLight") != null,
+		"Overheat detonation spawns supernova dome, shockwave rings, and arena flash light VFX")
+	# Rank 3 Overheat: max stacks = 9 (5 + 2*2), explosion scales by * 3!
+	run.lectern_ranks["pyro_overheat"] = 3
+	run.apply_stats()
+	oh_foe.health = 5000.0
+	run.body.health = run.body.max_health
+	run.body.ember_edge.activate(run.body, 1, 1)
+	for _s in 8:
+		run.melee_swing(Vector3.FORWARD, "right", false)
+	_check(run.overheat_stacks() == 8 and is_equal_approx(run.overheat_attack_speed_bonus(), 0.40)
+		and is_equal_approx(float(oh_foe.health), 5000.0),
+		"Overheat Lv3 holds 8 stacks (+40%% atk speed) before exploding on the 9th attack")
+	run.melee_swing(Vector3.FORWARD, "right", false)
+	var dealt_lv3 := 5000.0 - float(oh_foe.health)
+	_check(run.overheat_stacks() == 0 and absf(dealt_lv3 - dealt_lv1 * 3.0) < 3.0,
+		"Overheat Lv3 explodes on 9th attack for 3x damage (dealt %.1f vs 3x %.1f)" % [dealt_lv3, dealt_lv1 * 3.0])
+	d._close_run()
+
+	# 5o. The Screaming Meatball (2H Mace + Gravity/Necro):
+	#     - Heavy spiky 2H Maces (`mace_iron`, `mace_maul`) equip as 2H blunt weapons & ground pickups
+	#     - Swings magnetically pull surviving enemies toward the mace instead of knocking them back
+	#     - Killing large-enough enemies (`max_health >= 25`) welds their writhing bodies onto the mace
+	#       for 20s (+5% size & +20% blunt dmg per body), hiding floor corpses; tiny critters do NOT stick
+	#     - Attached meatball physically intercepts incoming enemy projectiles on Shield.SHIELD_LAYER
+	#     - Scroll mid-swing unsticks the entire meatball and yeets it forward like a rolling bowling ball,
+	#       flattening enemies in a straight line before detonating into 360-degree bone shrapnel!
+	const ShieldScript = preload("res://scripts/shield.gd")
+	const MeatballScript = preload("res://scripts/skills/screaming_meatball.gd")
+	const TraitsScript = preload("res://scripts/attack_traits.gd")
+	const Pickup = preload("res://scripts/warband/warband_pickup.gd")
+	d.start_run()
+	run = d.players[1]
+	d._dismiss_encounter()
+	run.armor.clear()
+	run.equip_weapon_piece({
+		"uid": "mb-maul-1", "slot": GearStats.WEAPON_SLOT, "item_id": "mace_maul",
+		"name": "Spiked War Maul", "level": 1, "stats": {},
+	}, false)
+	run.lectern_ranks = {"bone_shrapnel": 1, "screaming_meatball": 1}
+	run.engine.replace_stacks({})
+	run.engine.set_worn(run.worn_all())
+	run.apply_stats()
+	var mb_origin := Vector3(0.0, float(d.stage.ground_y(0.0, 0.0)) if d.stage.has_method("ground_y") else 0.0, 0.0)
+	run.body.global_position = mb_origin
+	run.body.alive = true
+	run.body.downed = false
+	run.body.floor_pending = false
+	run.body.combat.damage_enabled = true
+	run.body.health = run.body.max_health
+	_check(run.body.rig.is_mace() and run.body.rig.swings_two_handed() and run.screaming_meatball_active(),
+		"Spiked War Maul equips as a 2H Mace and activates Screaming Meatball")
+	# Ground pickup check for procedural 2H Mace
+	var mace_drop: Node3D = Pickup.new()
+	mace_drop.position = mb_origin + Vector3(1.5, 0.0, 0.0)
+	d.stage.add_child(mace_drop)
+	mace_drop.setup("mace_maul")
+	_check(mace_drop.get_child_count() > 0, "WarbandPickup builds procedural 3D Spiked War Maul ground drop")
+	mace_drop.queue_free()
+	# Magnetic pull instead of knockback on surviving hit
+	var base_reach := float(run.body.rig.melee_reach("right"))
+	var base_radius := float(run.body.rig.melee_radius("right"))
+	var base_swing: Dictionary = run.melee_swing(Vector3.FORWARD, "right", false)
+	_check(is_equal_approx(float(base_swing.get("knockback", 1.0)), 0.0) and bool(base_swing.get("magnetic_weld", false)),
+		"Screaming Meatball 2H Mace swing suppresses knockback and enables magnetic weld")
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, mb_origin + Vector3(0.0, 0.0, -3.5))
+	var pull_foe = d._mobs[-1]
+	pull_foe.max_health = 500.0
+	pull_foe.health = 500.0
+	pull_foe.set_physics_process(false)
+	pull_foe.velocity = Vector3(0.0, 0.0, -6.0) # initial away velocity
+	run.melee_hit(pull_foe, "right", 40.0, false, TraitsScript.Hit.MELEE)
+	_check(pull_foe.velocity.z > 1.0,
+		"Magnetic weld cancels outward knockback and pulls surviving foe toward mace (vel.z=%.2f)" % pull_foe.velocity.z)
+	# Tiny enemy (< 25 max_health) does NOT stick when killed
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, mb_origin + Vector3(1.2, 0.0, -1.8))
+	var tiny_foe = d._mobs[-1]
+	tiny_foe.max_health = 12.0
+	tiny_foe.health = 12.0
+	tiny_foe.set_physics_process(false)
+	tiny_foe.take_damage(50.0, int(run.body.slot), false)
+	run.melee_hit(tiny_foe, "right", 50.0, false, TraitsScript.Hit.MELEE)
+	_check(run.meatball_count() == 0, "Tiny enemy (max_health < 25) does not stick to mace")
+	# Kill 4 large-enough enemies -> weld onto mace for 20s (+5% size & +20% blunt dmg each)!
+	var welded_foes: Array = []
+	for k in 4:
+		d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, mb_origin + Vector3(float(k) * 0.6 - 0.9, 0.0, -2.0))
+		var foe = d._mobs[-1]
+		foe.max_health = 65.0
+		foe.health = 65.0
+		foe.set_physics_process(false)
+		foe.take_damage(200.0, int(run.body.slot), false)
+		run.melee_hit(foe, "right", 200.0, false, TraitsScript.Hit.MELEE)
+		welded_foes.append(foe)
+	var mb_cluster: Node3D = run.meatball_cluster()
+	var stacked_swing: Dictionary = run.melee_swing(Vector3.FORWARD, "right", false)
+	world.roguelite_hud._refresh_weapon_and_hotkeys(run)
+	var first_entry: Dictionary = (mb_cluster.get("entries") as Array)[0] if mb_cluster != null and not (mb_cluster.get("entries") as Array).is_empty() else {}
+	var first_skel: Skeleton3D = first_entry.get("skeleton") as Skeleton3D
+	_check(run.meatball_count() == 4 and mb_cluster != null
+		and welded_foes[0].visible and mb_cluster.is_ancestor_of(welded_foes[0])
+		and not welded_foes[0].is_in_group(&"skill_corpses")
+		and first_skel != null and (first_entry.get("bones", []) as Array).size() >= 6,
+		"Killing 4 large-enough foes physically sticks the ACTUAL visible mob corpses onto the mace head with ragdoll bones (count=%d, bones=%d)" % [
+			run.meatball_count(), (first_entry.get("bones", []) as Array).size()])
+	# Verify ragdoll limb whipping responds to mace movement!
+	var bone0: Dictionary = (first_entry.get("bones", []) as Array)[0]
+	var rot_before := first_skel.get_bone_pose_rotation(int(bone0.id))
+	mb_cluster.position += Vector3(0.4, 0.2, -0.3)
+	mb_cluster.call("step", 0.05)
+	mb_cluster.position -= Vector3(0.4, 0.2, -0.3)
+	mb_cluster.call("step", 0.05)
+	var rot_after := first_skel.get_bone_pose_rotation(int(bone0.id))
+	_check(not rot_before.is_equal_approx(rot_after),
+		"Actual mob corpse Skeleton3D limbs whip and flail like a ragdoll when the mace swings")
+	_check(is_equal_approx(run.meatball_size_multiplier(), 1.20)
+		and is_equal_approx(run.meatball_blunt_bonus(), 0.80)
+		and float(run.body.rig.melee_reach("right")) > base_reach * 1.15
+		and float(run.body.rig.melee_radius("right")) > base_radius + 0.45,
+		"4 stuck bodies grant +20%% size (reach %.2f->%.2f, radius %.2f->%.2f) and +80%% blunt dmg" % [
+			base_reach, float(run.body.rig.melee_reach("right")), base_radius, float(run.body.rig.melee_radius("right"))])
+	_check(float(stacked_swing.damage_scale) > float(base_swing.damage_scale) * 1.75,
+		"Blunt damage multiplier flows into melee_swing (+80%% for 4 bodies: %.2f vs %.2f)" % [
+			float(stacked_swing.damage_scale), float(base_swing.damage_scale)])
+	_check(world.roguelite_hud._meatball_label.visible and "4 BODIES" in world.roguelite_hud._meatball_label.text
+		and "+20% SIZE" in world.roguelite_hud._meatball_label.text and "+80% BLUNT" in world.roguelite_hud._meatball_label.text,
+		"HUD Meatball banner shows 4 BODIES +20%% SIZE +80%% BLUNT (%s)" % world.roguelite_hud._meatball_label.text)
+	# Writhing meat-shield intercepts incoming enemy projectiles on Shield.SHIELD_LAYER (never player's own)!
+	var mb_shield = mb_cluster.get("shield_body")
+	_check(mb_shield != null and int(mb_shield.collision_layer) == ShieldScript.SHIELD_LAYER,
+		"Mounted Katamari meatball activates physical meat-shield collider on SHIELD_LAYER")
+	var own_hit: Node3D = ShieldScript.intercept(mb_shield, Vector3.FORWARD * 40.0, int(run.body.slot), run.body, mb_cluster.global_position)
+	var enemy_hit: Node3D = ShieldScript.intercept(mb_shield, Vector3.BACK * 40.0, 99, pull_foe, mb_cluster.global_position)
+	_check(own_hit == null and enemy_hit == run.body and int(mb_cluster.call("intercepted_projectiles")) == 1,
+		"Writhing meat-shield ignores player's own shots and physically intercepts incoming enemy projectiles")
+	# 20-second body attachment duration check
+	mb_cluster.call("step", 19.3)
+	_check(run.meatball_count() == 4, "Stuck actual corpses remain attached for 19.4s of their 20s lifetime")
+	mb_cluster.call("step", 1.0)
+	_check(run.meatball_count() == 0 and is_equal_approx(float(run.body.rig.melee_reach("right")), base_reach)
+		and int(mb_shield.collision_layer) == 0,
+		"Stuck corpses detach cleanly after 20s, restoring base mace reach and disabling meat-shield")
+	# Scroll Payoff MID-SWING: stick 3 REAL mob corpses -> yeet them inside the rolling bloody boulder!
+	var yeet_corpses: Array = []
+	for k in 3:
+		d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, mb_origin + Vector3(float(k) * 0.5, 0.0, -2.0))
+		var yf = d._mobs[-1]
+		yf.max_health = 75.0
+		yf.health = 75.0
+		yf.set_physics_process(false)
+		yf.take_damage(200.0, int(run.body.slot), false)
+		run.melee_hit(yf, "right", 200.0, false, TraitsScript.Hit.MELEE)
+		yeet_corpses.append(yf)
+	_check(run.meatball_count() == 3 and run.body.has_meatball_loaded(),
+		"3 stuck actual mob corpses arm the Scroll Payoff bowling ball yeet")
+	# Spawn 2 enemies lined up along -Z (at -4.5m and -9.5m) + 1 enemy near detonation (-23.5m)!
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, mb_origin + Vector3(0.0, 0.0, -4.5))
+	var lane_a = d._mobs[-1]
+	lane_a.max_health = 3000.0
+	lane_a.health = 3000.0
+	lane_a.set_physics_process(false)
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, mb_origin + Vector3(0.2, 0.0, -9.5))
+	var lane_b = d._mobs[-1]
+	lane_b.max_health = 3000.0
+	lane_b.health = 3000.0
+	lane_b.set_physics_process(false)
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, mb_origin + Vector3(0.0, 0.0, -23.5))
+	var end_foe = d._mobs[-1]
+	end_foe.max_health = 3000.0
+	end_foe.health = 3000.0
+	end_foe.set_physics_process(false)
+	# Begin a melee swing so we prove scroll yeet fires MID-SWING!
+	run.body.combat.set_aim(mb_origin + Vector3(0.0, 1.0, -10.0))
+	run.body.combat.begin_melee("right", "diagonal_right")
+	_check(run.body.rig.has_melee("right"), "Mace is actively mid-swing before scroll yeet")
+	var yeet_ok: bool = world.controller.apply_action(1, "yeet_meatball", {"aim": mb_origin + Vector3(0.0, 1.0, -15.0)})
+	var boulder: Node3D = d.stage.get_node_or_null("ScreamingMeatballBoulder") as Node3D
+	_check(yeet_ok and run.meatball_count() == 0 and boulder != null and boulder.is_ancestor_of(yeet_corpses[0]),
+		"Scrolling mid-swing transfers the ACTUAL stuck mob corpses from mace into the rolling bloody boulder")
+	if boulder != null:
+		# Step boulder physics smoothly to travel full 22m lane and detonate into bone shrapnel!
+		for _step in 45:
+			if not is_instance_valid(boulder) or bool(boulder.get("detonated")):
+				break
+			boulder._physics_process(0.03)
+		_check(bool(boulder.get("detonated")) and int(boulder.get("flattened_count")) >= 2,
+			"Rolling meatball boulder flattened straight-line foes (%d) and detonated into bone shrapnel" % int(boulder.get("flattened_count")))
+		_check(float(lane_a.health) < 2800.0 and float(lane_b.health) < 2800.0 and float(end_foe.health) < 2900.0,
+			"Bowling ball flattened both lane enemies (A=%.0f, B=%.0f) and bone shrapnel blast damaged end target (End=%.0f)" % [
+				float(lane_a.health), float(lane_b.health), float(end_foe.health)])
+	d._close_run()
+
+	# 5p. The Medieval A-10 Warthog (Bow + Recoil/Fire):
+	#     - Every arrow applies massive backward recoil (multishot multiplies recoil into a jet engine!)
+	#     - Aiming at the floor behind you blasts you skyward & backwards with low aerial drag
+	#     - Damage scales directly with current movement speed (+12% per m/s up to 5.5x railgun slug)
+	#       with bonus fiery afterburner damage and railgun pierce at high speed
+	#     - Scroll Payoff: Full-Auto Mag Dump cuts gravity to near-zero (8%) for 2.0s and fires
+	#       20 blazing arrows in 0.50s, launching you into orbit or hovering like a gunship!
+	const WarthogScript = preload("res://scripts/skills/warthog_recoil.gd")
+	d.start_run()
+	run = d.players[1]
+	d._dismiss_encounter()
+	run.armor.clear()
+	run.equip_weapon_piece({
+		"uid": "wh-bow-1", "slot": GearStats.WEAPON_SLOT, "item_id": "bow_short",
+		"name": "Shortbow", "level": 1, "stats": {},
+	}, false)
+	run.lectern_ranks = {"ranged_power": 1, "extra_arrow": 1, "a10_warthog": 1}
+	run.engine.replace_stacks({})
+	run.engine.set_worn(run.worn_all())
+	run.apply_stats()
+	var wh_origin := Vector3(0.0, float(d.stage.ground_y(0.0, 0.0)) if d.stage.has_method("ground_y") else 0.0, 0.0)
+	run.body.global_position = wh_origin
+	run.body.velocity = Vector3.ZERO
+	run.body.alive = true
+	run.body.downed = false
+	run.body.floor_pending = false
+	run.body.combat.damage_enabled = true
+	_check(run.warthog_active() and run.body.can_warthog_mag_dump(),
+		"Shortbow + A-10 Warthog keystone activates jet-recoil mode and arms Mag Dump")
+	# 1. Velocity-scaled railgun damage + pierce at speed
+	run.body.velocity = Vector3.ZERO
+	var slow_plan: Dictionary = run.fire_plan(wh_origin + Vector3.UP, Vector3.FORWARD, false, true)
+	run.body.velocity = Vector3(0.0, 10.0, 22.91) # ~25.0 m/s Mach speed!
+	var fast_plan: Dictionary = run.fire_plan(wh_origin + Vector3.UP, Vector3.FORWARD, false, true)
+	_check(is_equal_approx(float(slow_plan.get("warthog_speed_mult", 0.0)), 1.0)
+		and absf(float(fast_plan.get("warthog_speed_mult", 0.0)) - 4.0) < 0.05
+		and float(fast_plan.damage_scale) > float(slow_plan.damage_scale) * 3.9
+		and int(fast_plan.pierce) >= int(slow_plan.pierce) + 2
+		and float(fast_plan.speed) > float(slow_plan.speed) + 0.5,
+		"25 m/s flight multiplies bow damage 4x into a hypervelocity piercing railgun slug (%.2fx -> %.2fx, pierce %d->%d)" % [
+			float(slow_plan.damage_scale), float(fast_plan.damage_scale), int(slow_plan.pierce), int(fast_plan.pierce)])
+	# 2. Shooting the floor behind you blasts you upward & forward/backwards; multishot increases recoil!
+	run.body.velocity = Vector3.ZERO
+	run.body.air.grounded = true
+	var down_back := Vector3(0.0, -0.8, 0.6).normalized()
+	d.fire(run.body, wh_origin + Vector3.UP * 1.2, down_back, 66.0, 1.0)
+	var single_vy := float(run.body.velocity.y)
+	var single_vz := float(run.body.velocity.z)
+	_check(single_vy > 7.5 and single_vz < -5.5 and not run.body.air.grounded and run.body.recoil_air_left > 1.0,
+		"Aiming down-back launches archer skyward & forward via backward recoil (vy=%.1f, vz=%.1f)" % [single_vy, single_vz])
+	# Multishot jet engine check (+2 split_shots -> way bigger recoil!)
+	run.lectern_ranks["mark_volley"] = 2
+	run.apply_stats()
+	run.body.velocity = Vector3.ZERO
+	run.body.air.grounded = true
+	d.fire(run.body, wh_origin + Vector3.UP * 1.2, down_back, 66.0, 1.0)
+	var multi_vy := float(run.body.velocity.y)
+	_check(multi_vy > single_vy * 1.6,
+		"Multishot stacks backward recoil like a jet engine (single vy=%.1f vs multishot vy=%.1f)" % [single_vy, multi_vy])
+	# Low aerial drag keeps Mach speed alive across physics ticks while airborne
+	var speed_before_glide := Vector2(run.body.velocity.x, run.body.velocity.z).length()
+	run.body._integrate(0.25, {"dir": Vector2.ZERO, "speed": 5.0, "cap": 0.0}, [])
+	var speed_after_glide := Vector2(run.body.velocity.x, run.body.velocity.z).length()
+	_check(speed_after_glide > speed_before_glide * 0.85,
+		"Airborne recoil preserves Mach flight speed instead of braking immediately (%.1f -> %.1f m/s)" % [
+			speed_before_glide, speed_after_glide])
+	# 3. Scroll Payoff: Full-Auto Mag Dump (near-zero gravity for 2.0s + 20 arrows in 0.50s!)
+	run.body.global_position = wh_origin + Vector3(0.0, 4.0, 0.0)
+	run.body.velocity = Vector3.ZERO
+	run.body.air.grounded = false
+	run.body.low_gravity_left = 0.0
+	var dump_aim: Vector3 = (run.body.global_position as Vector3) + Vector3(0.0, -4.0, -2.5)
+	var dump_ok: bool = world.controller.apply_action(1, "warthog_mag_dump", {"aim": dump_aim})
+	world.roguelite_hud._refresh_weapon_and_hotkeys(run)
+	_check(dump_ok and run.warthog_dump.active and absf(run.body.low_gravity_left - 2.0) < 0.05
+		and run.warthog_dump.fired_arrows == 1,
+		"Scroll triggers Full-Auto Mag Dump: cuts gravity to near-zero (2.0s) and fires first rotary arrow immediately")
+	_check(world.roguelite_hud._warthog_label.visible and "WARTHOG" in world.roguelite_hud._warthog_label.text
+		and "LOW-G" in world.roguelite_hud._warthog_label.text,
+		"HUD displays live Warthog speed, railgun multiplier, and LOW-G status (%s)" % world.roguelite_hud._warthog_label.text)
+	# Step 0.52s of physics -> all 20 arrows fire and launch the archer into orbit!
+	for _tick in 26:
+		run.warthog_dump.step(0.02, run.body, run, d)
+	_check(not run.warthog_dump.active and run.warthog_dump.fired_arrows == 20 and run.body.velocity.y > 18.0,
+		"Full-Auto Mag Dump fires all 20 arrows in 0.5s and rockets archer upward (fired=%d, vy=%.1f)" % [
+			run.warthog_dump.fired_arrows, run.body.velocity.y])
+	# Verify near-zero gravity during gunship hover (drops < 1.0 m/s over 0.5s vs 10.0 m/s normal gravity!)
+	run.body.velocity = Vector3(0.0, 0.0, 0.0)
+	run.body.air.grounded = false
+	run.body.low_gravity_left = 1.5
+	run.body._integrate(0.5, {"dir": Vector2.ZERO, "speed": 5.0, "cap": 0.0}, [])
+	_check(run.body.velocity.y > -1.2 and run.body.low_gravity_left > 0.9,
+		"Near-zero gravity gunship hover cuts gravity to 8%% (vy after 0.5s = %.2f vs -10.0 normal)" % run.body.velocity.y)
+	d._close_run()
+
+	# 5q. Temporal Afterimage:
+	#     Stationary ghostly clone for 6s, takes 300% increased damage (4.0x),
+	#     deals 25% damage (0.25x), uses normal attack + 1 random unlocked skill.
+	const TemporalAfterimageScript = preload("res://scripts/skills/temporal_afterimage.gd")
+	const SkillCastScript = preload("res://scripts/skills/skill_cast.gd")
+	d.start_run()
+	run = d.players[1]
+	d._dismiss_encounter()
+	run.armor.clear()
+	run.equip_weapon_piece({
+		"uid": "ta-sw-1", "slot": GearStats.WEAPON_SLOT, "item_id": "sword_arming",
+		"name": "Arming Sword", "level": 1, "stats": {},
+	}, false)
+	run.lectern_ranks = {"cast_haste": 1, "temporal_afterimage": 1, "fireball": 2, "bone_shrapnel": 2, "barrage": 2}
+	run.engine.replace_stacks({})
+	run.engine.set_worn(run.worn_all())
+	run.apply_stats()
+	var ta_origin := Vector3(0.0, float(d.stage.ground_y(0.0, 0.0)) if d.stage.has_method("ground_y") else 0.0, 0.0)
+	run.body.global_position = ta_origin
+	run.body.alive = true
+	run.body.downed = false
+	run.body.floor_pending = false
+	run.body.combat.damage_enabled = true
+	run.body.health = run.body.max_health
+	run.body.bind_skill_slot("f", "temporal_afterimage")
+	run.body.bind_skill_slot("1", "fireball")
+	run.body.bind_skill_slot("2", "bone_shrapnel")
+	run.body.bind_skill_slot("3", "barrage")
+	var ta_launched: bool = SkillRunner.launch_slot(world, run.body, "f", ta_origin + Vector3(0.0, 1.0, -8.0))
+	var ta_host: Node3D = TemporalAfterimageScript.active_of(run.body)
+	var ta_clone = ta_host.get("clone") if ta_host != null else null
+	var ta_skill := str(ta_host.get("chosen_skill")) if ta_host != null else ""
+	_check(ta_launched and ta_host != null and ta_clone != null and absf(float(ta_host.get("left")) - 6.0) < 0.05,
+		"Temporal Afterimage spawns stationary clone for 6.0s (left=%.2f)" % (float(ta_host.get("left")) if ta_host != null else 0.0))
+	_check(ta_skill in ["fireball", "bone_shrapnel", "barrage"] and str(ta_clone.skill_id) == ta_skill
+		and str(ta_clone.skill_f_id).is_empty(),
+		"Temporal Afterimage inherits exactly 1 random player skill (%s) plus normal attack" % ta_skill)
+	# Stationary check: move player 10m away, place enemy 7m from clone, step physics -> clone stays anchored!
+	run.body.global_position = ta_origin + Vector3(10.0, 0.0, 0.0)
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, ta_origin + Vector3(0.0, 0.0, -7.0))
+	var ta_foe = d._mobs[-1]
+	ta_foe.max_health = 2000.0
+	ta_foe.health = 2000.0
+	ta_foe.set_physics_process(false)
+	for _t in 10:
+		ta_host._physics_process(0.05)
+	var drift := Vector2(ta_clone.global_position.x - ta_origin.x, ta_clone.global_position.z - ta_origin.z).length()
+	_check(drift < 0.05, "Temporal Afterimage stays strictly stationary at cast anchor (drift=%.3fm)" % drift)
+	# Deals 25% damage (0.25x) on BOTH normal melee/ranged attacks AND skills!
+	var player_melee_dmg := float(run.body.roguelite_melee_swing(40.0, "right").damage)
+	var clone_melee_dmg := float(ta_clone.roguelite_melee_swing(40.0, "right").damage)
+	_check(absf(clone_melee_dmg - player_melee_dmg * 0.25) < 0.5,
+		"Temporal Afterimage deals 25%% normal attack damage (clone=%.1f vs player=%.1f)" % [clone_melee_dmg, player_melee_dmg])
+	# Takes 300% increased damage (4.0x)!
+	run.body.rig.set_armor_bits(0)
+	ta_clone.rig.set_armor_bits(0)
+	run.body.health = run.body.max_health
+	ta_clone.health = ta_clone.max_health
+	var p_hp_pre := float(run.body.health)
+	var c_hp_pre := float(ta_clone.health)
+	run.body.take_damage(15.0, 99, false)
+	ta_clone.take_damage(15.0, 99, false)
+	var p_took := p_hp_pre - float(run.body.health)
+	var c_took := c_hp_pre - float(ta_clone.health)
+	_check(absf(c_took - p_took * 4.0) < 0.5,
+		"Temporal Afterimage takes 300%% increased damage (4.0x: clone took %.1f vs player %.1f)" % [c_took, p_took])
+	# Expires cleanly after 6 seconds!
+	ta_host._physics_process(5.6)
+	_check(TemporalAfterimageScript.active_of(run.body) == null,
+		"Temporal Afterimage expires cleanly after 6 seconds")
+	d._close_run()
+
+	# 5r. Spectral Orbit (3D Electron-Shell Gyroscope):
+	#     - Every attack/shot/multishot spawns piercing spectral weapons on tilted 3D orbital planes
+	#     - Low attack speed -> 3-4 spinning blades; high attack speed + multishot -> 80+ glowing weapons!
+	#     - Expands outward like electron shells, shredding BOTH ground mobs AND flying/aerial enemies!
+	const SpectralOrbitScript = preload("res://scripts/skills/spectral_orbit.gd")
+	d.start_run()
+	run = d.players[1]
+	d._dismiss_encounter()
+	run.armor.clear()
+	run.equip_weapon_piece({
+		"uid": "so-bow-1", "slot": GearStats.WEAPON_SLOT, "item_id": "bow_short",
+		"name": "Shortbow", "level": 1, "stats": {},
+	}, false)
+	run.lectern_ranks = {"endurance": 1, "vit_second_wind": 1, "spectral_orbit": 1, "mark_volley": 3}
+	run.engine.replace_stacks({})
+	run.engine.set_worn(run.worn_all())
+	run.apply_stats()
+	var so_origin := Vector3(0.0, float(d.stage.ground_y(0.0, 0.0)) if d.stage.has_method("ground_y") else 0.0, 0.0)
+	run.body.global_position = so_origin
+	run.body.alive = true
+	run.body.downed = false
+	run.body.floor_pending = false
+	run.body.combat.damage_enabled = true
+	run.body.bind_skill_slot("g", "spectral_orbit")
+	var so_launched: bool = SkillRunner.launch_slot(world, run.body, "g", so_origin + Vector3(0.0, 1.0, -8.0))
+	var so_field: Node3D = SpectralOrbitScript.active_field(run.body)
+	_check(so_launched and so_field != null and bool(so_field.call("is_buff_active")) and run.spectral_orbit_count() == 3,
+		"Spectral Orbit activates 12s gyroscope resonance with 3 starter blades (count=%d)" % run.spectral_orbit_count())
+	# Low attack speed: 1 single swing -> 4 spinning blades orbiting you!
+	run.proc_spectral_orbit(1)
+	_check(run.spectral_orbit_count() == 4, "Low attack speed maintains 4 spinning orbital blades")
+	# High attack speed + multishot (4 arrows per shot x 21 rapid volleys) -> 80+ glowing weapons!
+	for _v in 21:
+		d.fire(run.body, so_origin + Vector3.UP * 1.2, Vector3.FORWARD, 66.0, 1.0)
+	world.roguelite_hud._refresh_weapon_and_hotkeys(run)
+	_check(run.spectral_orbit_count() >= 84,
+		"High attack speed + multishot builds 80+ weapon 3D gyroscope (count=%d)" % run.spectral_orbit_count())
+	_check(world.roguelite_hud._orbit_label.visible and "SPECTRAL ORBIT" in world.roguelite_hud._orbit_label.text
+		and "BLADES" in world.roguelite_hud._orbit_label.text,
+		"HUD displays live Spectral Orbit gyroscope blade count (%s)" % world.roguelite_hud._orbit_label.text)
+	# Verify electron-shell outward expansion + tilted 3D altitude envelope!
+	var r_early := 0.0
+	for b_item: Dictionary in so_field.get("_blades"):
+		r_early += (so_field.call("_blade_local_pos", b_item) as Vector3 - Vector3(0.0, 1.15, 0.0)).length()
+	r_early /= float(maxi(1, run.spectral_orbit_count()))
+	# Spawn a GROUNDED mob (y = 0) AND an AERIAL mob hovering 3.6m in the air!
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, so_origin + Vector3(2.8, 0.0, 0.0))
+	var ground_foe = d._mobs[-1]
+	ground_foe.max_health = 5000.0
+	ground_foe.health = 5000.0
+	ground_foe.set_physics_process(false)
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, so_origin + Vector3(-2.6, 3.4, 0.0))
+	var aerial_foe = d._mobs[-1]
+	aerial_foe.global_position = so_origin + Vector3(-2.6, 3.4, 0.0)
+	aerial_foe.max_health = 5000.0
+	aerial_foe.health = 5000.0
+	aerial_foe.set_physics_process(false)
+	# Step gyroscope through expanding shells (2.4s total)
+	for _st in 48:
+		so_field.call("step", 0.05)
+	var r_late := 0.0
+	var max_y := -INF
+	var min_y := INF
+	for b_item: Dictionary in so_field.get("_blades"):
+		var lp: Vector3 = so_field.call("_blade_local_pos", b_item)
+		r_late += (lp - Vector3(0.0, 1.15, 0.0)).length()
+		max_y = maxf(max_y, lp.y)
+		min_y = minf(min_y, lp.y)
+	r_late /= float(maxi(1, run.spectral_orbit_count()))
+	_check(r_late > r_early + 1.5 and max_y > 3.2 and min_y < 0.8,
+		"Spectral blades expand outward like electron shells on tilted 3D planes (r %.2f->%.2f, y=%.2f..%.2f)" % [
+			r_early, r_late, min_y, max_y])
+	_check(int(so_field.get("ground_hits")) >= 15 and int(so_field.get("aerial_hits")) >= 5
+		and float(ground_foe.health) < 4700.0 and float(aerial_foe.health) < 4900.0,
+		"3D gyroscope shreds BOTH ground mobs (hits=%d, hp=%.0f) AND aerial enemies (hits=%d, hp=%.0f)" % [
+			int(so_field.get("ground_hits")), float(ground_foe.health),
+			int(so_field.get("aerial_hits")), float(aerial_foe.health)])
+	d._close_run()
+
+	# 5s. Ossuary Mastery — Chain-Hook Ragdoll Corpse Tethers:
+	#     - Each rank allows +1 tethered corpse (up to 10), automatically chain-hooked on kill
+	#     - Damage bonus (+10% spell & necromancy dmg per corpse) requires corpses attached
+	#     - Real mob corpses drag behind the player on taut iron chains with live Skeleton3D ragdoll flail
+	#     - Chains reset at the start of every new level (and trim if rank refunded)
+	const OssuaryChainsScript = preload("res://scripts/skills/ossuary_chains.gd")
+	d.start_run()
+	run = d.players[1]
+	d._dismiss_encounter()
+	run.armor.clear()
+	run.equip_weapon_piece({
+		"uid": "os-staff-1", "slot": GearStats.WEAPON_SLOT, "item_id": "staff_bone",
+		"name": "Bone Staff", "level": 1, "stats": {},
+	}, false)
+	run.lectern_ranks = {"bone_power": 3}
+	run.engine.replace_stacks({})
+	run.engine.set_worn(run.worn_all())
+	run.apply_stats()
+	var os_origin := Vector3(0.0, float(d.stage.ground_y(0.0, 0.0)) if d.stage.has_method("ground_y") else 0.0, 0.0)
+	run.body.global_position = os_origin
+	run.body.alive = true
+	run.body.downed = false
+	run.body.floor_pending = false
+	run.body.combat.damage_enabled = true
+	# Start of level: 0 corpses attached -> +0% Ossuary spell damage bonus!
+	var spell_mult_0 := float(run.spell_damage_multiplier())
+	var plan_0: Dictionary = run.spell_plan(40.0, "staff")
+	world.roguelite_hud._refresh_weapon_and_hotkeys(run)
+	_check(run.ossuary_chain_cap() == 3 and run.ossuary_tethered_count() == 0
+		and is_equal_approx(run.ossuary_spell_damage_bonus(), 0.0),
+		"Ossuary Mastery Lv3 starts each floor with 0/3 tethered corpses and +0%% dmg bonus")
+	_check(world.roguelite_hud._ossuary_label.visible and "0 / 3 CORPSES" in world.roguelite_hud._ossuary_label.text
+		and "KILL TO TETHER" in world.roguelite_hud._ossuary_label.text,
+		"HUD shows 0 / 3 CORPSES KILL TO TETHER at level start (%s)" % world.roguelite_hud._ossuary_label.text)
+	# Kill 4 enemies -> first 3 automatically chain-hook tether to player, 4th stays untethered (cap=3)!
+	var os_foes: Array = []
+	for k in 4:
+		d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, os_origin + Vector3(float(k) * 1.1 - 1.5, 0.0, -2.5))
+		var foe = d._mobs[-1]
+		foe.max_health = 60.0
+		foe.health = 60.0
+		foe.set_physics_process(false)
+		foe.take_damage(200.0, int(run.body.slot), false)
+		run.proc_hit(foe, true, 200.0)
+		os_foes.append(foe)
+	var os_rig: Node3D = OssuaryChainsScript.active_rig(run.body)
+	var spell_mult_3 := float(run.spell_damage_multiplier())
+	var plan_3: Dictionary = run.spell_plan(40.0, "staff")
+	world.roguelite_hud._refresh_weapon_and_hotkeys(run)
+	_check(run.ossuary_tethered_count() == 3 and os_rig != null
+		and os_foes[0].visible and os_rig.is_ancestor_of(os_foes[0])
+		and os_foes[2].visible and os_rig.is_ancestor_of(os_foes[2])
+		and not os_rig.is_ancestor_of(os_foes[3]),
+		"Killing 4 enemies automatically chain-hooks 3 actual visible mob corpses (cap=3), leaving 4th untethered")
+	_check(is_equal_approx(run.ossuary_spell_damage_bonus(), 0.30)
+		and absf((spell_mult_3 - spell_mult_0) - 0.30) < 0.01
+		and float(plan_3.damage) > float(plan_0.damage) * 1.25,
+		"3 attached corpses unlock +30%% Ossuary Mastery spell damage (mult %.2f->%.2f, dmg %.1f->%.1f)" % [
+			spell_mult_0, spell_mult_3, float(plan_0.damage), float(plan_3.damage)])
+	_check("3 / 3 CORPSES" in world.roguelite_hud._ossuary_label.text and "+30% SPELL DMG" in world.roguelite_hud._ossuary_label.text,
+		"HUD shows 3 / 3 CORPSES +30%% SPELL DMG (%s)" % world.roguelite_hud._ossuary_label.text)
+	# Dragging check: move player 12m away -> taut chains drag the ACTUAL ragdoll corpses behind player!
+	var os_entry0: Dictionary = (os_rig.get("entries") as Array)[0]
+	var os_skel0: Skeleton3D = os_entry0.get("skeleton") as Skeleton3D
+	var os_bone0: Dictionary = (os_entry0.get("bones", []) as Array)[0] if not (os_entry0.get("bones", []) as Array).is_empty() else {}
+	var drag_rot_before := os_skel0.get_bone_pose_rotation(int(os_bone0.id)) if (os_skel0 != null and not os_bone0.is_empty()) else Quaternion.IDENTITY
+	run.body.global_position = os_origin + Vector3(0.0, 0.0, -12.0)
+	for _drag in 20:
+		os_rig.call("step", 0.04)
+	var dragged_dist := (os_foes[0].global_position as Vector3).distance_to(run.body.global_position)
+	var drag_rot_after := os_skel0.get_bone_pose_rotation(int(os_bone0.id)) if (os_skel0 != null and not os_bone0.is_empty()) else Quaternion.IDENTITY
+	_check(dragged_dist <= 3.6 and os_skel0 != null and not drag_rot_before.is_equal_approx(drag_rot_after),
+		"Chain hooks physically drag actual ragdoll corpses behind player with live limb flail (dist=%.2fm)" % dragged_dist)
+	# Leveling up Ossuary Mastery to Lv5 allows 2 more corpses to attach (+50% dmg)!
+	run.lectern_ranks["bone_power"] = 5
+	run.apply_stats()
+	for k in 2:
+		d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, run.body.global_position + Vector3(float(k) + 1.0, 0.0, -2.0))
+		var foe = d._mobs[-1]
+		foe.max_health = 60.0
+		foe.health = 60.0
+		foe.set_physics_process(false)
+		foe.take_damage(200.0, int(run.body.slot), false)
+		run.proc_hit(foe, true, 200.0)
+	_check(run.ossuary_chain_cap() == 5 and run.ossuary_tethered_count() == 5
+		and is_equal_approx(run.ossuary_spell_damage_bonus(), 0.50),
+		"Higher Ossuary Mastery rank (Lv5) allows 5 tethered corpses (+50%% spell dmg)")
+	# Refunding ranks trims excess tethered corpses cleanly!
+	run.lectern_ranks["bone_power"] = 2
+	run.apply_stats()
+	_check(run.ossuary_tethered_count() == 2 and is_equal_approx(run.ossuary_spell_damage_bonus(), 0.20),
+		"Lowering Ossuary Mastery rank cleanly snaps excess chains down to new cap (2)")
+	# Entering a new level resets tethered corpses back to 0 so you must harvest fresh corpses!
+	d._enter_level(2, 0, "wilderness", {}, null)
+	_check(run.ossuary_tethered_count() == 0 and is_equal_approx(run.ossuary_spell_damage_bonus(), 0.0)
+		and OssuaryChainsScript.active_rig(run.body) == null,
+		"Entering a new level resets Ossuary corpse chains to 0 and clears damage bonus until new kills")
+	d._close_run()
+
+	# 5t. Avatar — Uncontrolled Silver Berserker Rampage:
+	#     - Extra bonus: +300% damage (4.0x), +25% attack speed, +35% move speed,
+	#       stagger immunity, -50% damage taken for 8s
+	#     - Player LOSES CONTROL of character for the duration (manual actions & WASD rejected)
+	#     - Autonomous AI charges nearest enemy and attacks relentlessly, then returns control cleanly!
+	d.start_run()
+	run = d.players[1]
+	d._dismiss_encounter()
+	run.armor.clear()
+	run.equip_weapon_piece({
+		"uid": "av-sw-1", "slot": GearStats.WEAPON_SLOT, "item_id": "sword_great",
+		"name": "Greatsword", "level": 1, "stats": {},
+	}, false)
+	run.lectern_ranks = {"melee_power": 3, "crit_mastery": 2, "avatar": 1}
+	run.engine.replace_stacks({})
+	run.engine.set_worn(run.worn_all())
+	run.apply_stats()
+	var av_origin: Vector3 = d.stage.floor_point(Vector2.ZERO) if d.stage.has_method("floor_point") else run.body.global_position
+	run.body.global_position = av_origin
+	run.body.velocity = Vector3.ZERO
+	run.body.alive = true
+	run.body.downed = false
+	run.body.floor_pending = false
+	run.body.combat.damage_enabled = true
+	run.body.rig.set_armor_bits(0)
+	run.body.health = run.body.max_health
+	var pre_av_hp := float(run.body.health)
+	run.body.take_damage(20.0, 99, false)
+	var normal_taken := pre_av_hp - float(run.body.health)
+	run.body.health = run.body.max_health
+	run.body.bind_skill_slot("f", "avatar")
+	var av_ok: bool = SkillRunner.launch_slot(world, run.body, "f", av_origin + Vector3(0.0, 1.0, -8.0))
+	var av_strike = SkillEffectsScript.commit(run.body)
+	var during_av_hp := float(run.body.health)
+	run.body.take_damage(20.0, 99, false)
+	var avatar_taken := during_av_hp - float(run.body.health)
+	run.body.health = run.body.max_health
+	world.roguelite_hud._refresh_weapon_and_hotkeys(run)
+	_check(av_ok and run.body.is_avatar_uncontrolled()
+		and absf(float(run.body.skill_effects.avatar_left) - 8.0) < 0.05
+		and is_equal_approx(float(run.body.rig.avatar_rate), 1.25)
+		and av_strike != null and is_equal_approx(float(av_strike.power), 4.0)
+		and absf(avatar_taken - normal_taken * 0.5) < 0.5,
+		"Avatar activates 8s uncontrolled mode with +300%% dmg (4.0x), +25%% atk speed (%.2f), and -50%% dmg taken (%.1f vs %.1f)" % [
+			float(run.body.rig.avatar_rate), avatar_taken, normal_taken])
+	_check(world.roguelite_hud._avatar_label.visible and "UNCONTROLLED" in world.roguelite_hud._avatar_label.text,
+		"HUD shows AVATAR RAMPAGE UNCONTROLLED banner (%s)" % world.roguelite_hud._avatar_label.text)
+	# Manual control lockout: controller rejects jump, melee, block, and manual WASD updates!
+	var locked_jump: bool = world.controller.apply_action(1, "jump", false)
+	var locked_melee: bool = world.controller.apply_action(1, "melee", {"aim": av_origin + Vector3(0.0, 1.0, 5.0), "variant": "overhead"})
+	run.body.move_direction = Vector2(0.0, -1.0)
+	run.body.update_input(Vector2(1.0, 0.0), false)
+	_check(not locked_jump and not locked_melee and run.body.move_direction.is_equal_approx(Vector2(0.0, -1.0)),
+		"Manual actions and WASD input are completely locked out while Avatar has control")
+	# Autonomous rampage: spawn an enemy at +7m on the island floor -> Avatar sprints straight at it and swings!
+	var av_foe_at: Vector3 = d.stage.floor_point(Vector2(7.0, 0.0)) if d.stage.has_method("floor_point") else av_origin + Vector3(7.0, 0.0, 0.0)
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, av_foe_at)
+	var av_foe = d._mobs[-1]
+	av_foe.max_health = 2000.0
+	av_foe.health = 2000.0
+	av_foe.set_physics_process(false)
+	var start_dist := (run.body.global_position as Vector3).distance_to(av_foe.global_position)
+	var swung_auto := false
+	for _tick in 45:
+		run.body.step(0.04, [run.body])
+		if run.body.rig.has_melee("right"):
+			swung_auto = true
+	var end_dist := (run.body.global_position as Vector3).distance_to(av_foe.global_position)
+	_check(end_dist < start_dist - 3.0 and swung_auto,
+		"Uncontrolled Avatar autonomously charges target (dist %.1fm->%.1fm, swung=%s) and swings relentlessly" % [start_dist, end_dist, str(swung_auto)])
+	# After 8s expiry, control returns cleanly to the player!
+	run.body.skill_effects.advance(run.body, 8.5)
+	var unlocked_jump: bool = world.controller.apply_action(1, "jump", false)
+	_check(not run.body.is_avatar_uncontrolled() and is_equal_approx(float(run.body.rig.avatar_rate), 1.0) and unlocked_jump,
+		"Control and normal attack rate cleanly return to player once Avatar expires")
+	d._close_run()
+
+	# 5u. 2H Mace Knockback Ragdoll-Pinball Build ("Grand Slam"):
+	#     - Strictly requires a 2H Mace/Hammer (refuses swords/other weapons)
+	#     - More attack speed = more knockback & faster ragdoll launch velocity
+	#     - Proc on swing turns an enemy into a frictionless, slightly glowing ragdoll corpse
+	#       blown backward across the arena, dealing full weapon damage to other enemies it flies into!
+	const MaceKnockbackScript = preload("res://scripts/skills/mace_knockback.gd")
+	d.start_run()
+	run = d.players[1]
+	d._dismiss_encounter()
+	run.armor.clear()
+	run.equip_weapon_piece({
+		"uid": "mkb-sw-1", "slot": GearStats.WEAPON_SLOT, "item_id": "sword_great",
+		"name": "Greatsword", "level": 1, "stats": {},
+	}, false)
+	run.lectern_ranks = {"attack_haste": 2, "mace_velocity": 3, "mace_grand_slam": 1}
+	run.engine.replace_stacks({})
+	run.engine.set_worn(run.worn_all())
+	run.apply_stats()
+	var mkb_origin: Vector3 = d.stage.floor_point(Vector2.ZERO) if d.stage.has_method("floor_point") else run.body.global_position
+	run.body.global_position = mkb_origin
+	run.body.velocity = Vector3.ZERO
+	run.body.alive = true
+	run.body.downed = false
+	run.body.floor_pending = false
+	run.body.combat.damage_enabled = true
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, mkb_origin + Vector3(0.0, 0.0, -2.5))
+	var sw_foe = d._mobs[-1]
+	sw_foe.max_health = 500.0
+	sw_foe.health = 500.0
+	sw_foe.set_physics_process(false)
+	world.roguelite_hud._refresh_weapon_and_hotkeys(run)
+	var refused_missile = run.try_mace_knockback_launch(sw_foe, true)
+	_check(not run.mace_knockback_active() and refused_missile == null and sw_foe.alive
+		and "2H MACE" in world.roguelite_hud._mace_kb_label.text,
+		"2H Mace knockback build strictly requires a 2H Mace (refused on Greatsword, HUD=%s)" % world.roguelite_hud._mace_kb_label.text)
+	# Equip 2H War Maul -> build activates; stacking attack speed dramatically raises knockback & launch speed!
+	run.equip_weapon_piece({
+		"uid": "mkb-maul-1", "slot": GearStats.WEAPON_SLOT, "item_id": "mace_maul",
+		"name": "War Maul", "level": 1, "stats": {},
+	}, false)
+	run.apply_stats()
+	var slow_swing: Dictionary = run.melee_swing(Vector3.FORWARD, "right")
+	var slow_launch_spd := float(run.mace_launch_speed())
+	run.lectern_ranks = {"attack_haste": 10, "mace_velocity": 5, "mace_grand_slam": 1}
+	run.apply_stats()
+	var fast_swing: Dictionary = run.melee_swing(Vector3.FORWARD, "right")
+	var fast_launch_spd := float(run.mace_launch_speed())
+	world.roguelite_hud._refresh_weapon_and_hotkeys(run)
+	_check(run.mace_knockback_active()
+		and float(fast_swing.get("knockback", 0.0)) > float(slow_swing.get("knockback", 0.0)) * 1.45
+		and fast_launch_spd > slow_launch_spd + 10.0
+		and "GRAND SLAM" in world.roguelite_hud._mace_kb_label.text
+		and "ATK SPD" in world.roguelite_hud._mace_kb_label.text,
+		"Higher attack speed massively increases 2H Mace knockback (%.2f->%.2f) & launch speed (%.1f->%.1f m/s)" % [
+			float(slow_swing.get("knockback", 0.0)), float(fast_swing.get("knockback", 0.0)),
+			slow_launch_spd, fast_launch_spd])
+	# Place a second living enemy straight behind `sw_foe` at -9.5m:
+	# - First confirm on-death rule: living `sw_foe` is NEVER insta-killed or launched!
+	# - Then slay `sw_foe` normally -> on-death proc launches its ragdoll corpse straight into `bowl_foe`!
+	run.body.rig.global_rotation.y = 0.0
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, mkb_origin + Vector3(0.0, 0.0, -9.5))
+	var bowl_foe = d._mobs[-1]
+	bowl_foe.max_health = 1000.0
+	bowl_foe.health = 1000.0
+	bowl_foe.set_physics_process(false)
+	var living_refused = run.try_mace_knockback_launch(sw_foe, true)
+	_check(living_refused == null and sw_foe.alive and is_equal_approx(float(sw_foe.health), 500.0),
+		"2H Mace ragdoll launch is strictly on-death and never insta-kills living enemies")
+	sw_foe.take_damage(600.0, int(run.body.slot), false)
+	var expected_wep_dmg := float(run.mace_weapon_damage())
+	var missile = run.try_mace_knockback_launch(sw_foe, true)
+	var has_glow := missile != null and missile.get_node_or_null("RagdollPivot/KineticHalo") != null and missile.get("_aura_light") != null
+	_check(missile != null and not sw_foe.alive and sw_foe.visible and missile.is_ancestor_of(sw_foe) and has_glow,
+		"2H Mace on-death proc launches slain enemy as a visible, slightly glowing actual ragdoll corpse missile")
+	var start_vel_len := (missile.get("vel_xz") as Vector3).length() if missile != null else 0.0
+	var start_z := float(missile.global_position.z) if missile != null else 0.0
+	var bowl_hp_before := float(bowl_foe.health)
+	var mid_vel_len := 0.0
+	if missile != null:
+		for step_i in 24:
+			missile.call("step", 0.03)
+			if step_i == 10 and is_instance_valid(missile):
+				mid_vel_len = (missile.get("vel_xz") as Vector3).length()
+	var bowl_dmg_taken := bowl_hp_before - float(bowl_foe.health)
+	var travel_z := absf(float(missile.global_position.z) - start_z) if is_instance_valid(missile) else 0.0
+	_check(mid_vel_len >= start_vel_len * 0.90 and travel_z > 8.0,
+		"Launched ragdoll corpse glides frictionlessly across terrain without losing horizontal speed (v=%.1f->%.1f m/s, dist=%.1fm)" % [
+			start_vel_len, mid_vel_len, travel_z])
+	_check(is_instance_valid(missile) and int(missile.get("enemies_hit")) >= 1
+		and bowl_dmg_taken >= expected_wep_dmg * 0.85,
+		"Flying ragdoll corpse slams into other enemy for full weapon damage (dealt=%.1f, expected~%.1f)" % [
+			bowl_dmg_taken, expected_wep_dmg])
+	# Entering a new level cleanly clears active ragdoll missiles!
+	d._enter_level(2, 0, "wilderness", {}, null)
+	await process_frame
+	_check(MaceKnockbackScript.active_missiles(d).is_empty(),
+		"Entering a new floor cleanly clears active 2H Mace ragdoll missiles")
+	d._close_run()
+
+	# 5v. Legendary Dagger "The Liar" — Uncapped Blade Growth:
+	#     - Every consecutive hit adds +3% weapon length, +3% bleed, and +3% cleave force for the rest of the wave (no cap)
+	#     - Visually stretches the 3D dagger blade into a colossal 50ft+ slab of steel
+	#     - Widens melee reach, cleave force, and victim cap to sweep the entire arena in one arc
+	#     - Resets back to a normal dagger at the start of the next wave!
+	const AttackTraits = preload("res://scripts/attack_traits.gd")
+	d.start_run()
+	run = d.players[1]
+	d._dismiss_encounter()
+	run.armor.clear()
+	run.lectern_ranks = {}
+	run.engine.replace_stacks({})
+	run.equip_weapon_piece({
+		"uid": "liar-dag-1", "slot": GearStats.WEAPON_SLOT, "item_id": "dagger_iron",
+		"name": "The Liar", "unique": true, "unique_id": "the_liar", "level": 1,
+		"stats": {"local_phys_flat": 8.0, "local_phys_pct": 0.34, "local_attack_speed": 0.22,
+			"local_crit_chance": 0.12, "dot_damage_mult": 0.25, "liar_growth": 1.0},
+	}, false)
+	run.apply_stats()
+	var liar_origin: Vector3 = d.stage.floor_point(Vector2.ZERO) if d.stage.has_method("floor_point") else run.body.global_position
+	run.body.global_position = liar_origin
+	run.body.velocity = Vector3.ZERO
+	run.body.alive = true
+	run.body.downed = false
+	run.body.floor_pending = false
+	run.body.combat.damage_enabled = true
+	var liar_base_tip_z := float(run.body.rig.active_dagger.contact_tip_z)
+	var liar_base_swing: Dictionary = run.melee_swing(Vector3.FORWARD, "right")
+	var liar_base_kb := float(liar_base_swing.get("knockback", 1.0))
+	var liar_base_reach := float(run.body.rig.melee_reach("right"))
+	_check(run.hand_has_liar("right") and run.liar_hits("right") == 0
+		and is_equal_approx(float(run.body.rig.active_dagger.length_scale), 1.0),
+		"The Liar starts the wave as a normal dagger (0 hits, 1.0x length, tip=%.2fm)" % liar_base_tip_z)
+	# Measure baseline bleed damage on hit #1 vs bleed damage after 100 consecutive hits!
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, liar_origin + Vector3(0.0, 0.0, -3.0))
+	var bleed_foe_a = d._mobs[-1]
+	bleed_foe_a.max_health = 5000.0
+	bleed_foe_a.health = 5000.0
+	bleed_foe_a.set_physics_process(false)
+	d.elements.clear()
+	run.melee_hit(bleed_foe_a, "right", 40.0, false, AttackTraits.Hit.MELEE)
+	var liar_hp_a0 := float(bleed_foe_a.health)
+	d.elements.advance(1.05)
+	var bleed_tick_1 := liar_hp_a0 - float(bleed_foe_a.health)
+	# Land 99 more hits (total 100 hits -> 4.00x length, +300% bleed, 4.00x cleave force!)
+	for _i in 99:
+		run.melee_hit(bleed_foe_a, "right", 40.0, false, AttackTraits.Hit.MELEE)
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, liar_origin + Vector3(2.0, 0.0, -3.0))
+	var bleed_foe_b = d._mobs[-1]
+	bleed_foe_b.max_health = 5000.0
+	bleed_foe_b.health = 5000.0
+	bleed_foe_b.set_physics_process(false)
+	d.elements.clear()
+	run.melee_hit(bleed_foe_b, "right", 40.0, false, AttackTraits.Hit.MELEE) # hit #101 -> 4.03x bleed!
+	var liar_hp_b0 := float(bleed_foe_b.health)
+	d.elements.advance(1.05)
+	var bleed_tick_101 := liar_hp_b0 - float(bleed_foe_b.health)
+	_check(bleed_tick_1 > 0.0 and bleed_tick_101 > bleed_tick_1 * 3.5,
+		"The Liar uncapped bleed scales massively with hits (hit #1 tick=%.2f vs hit #101 tick=%.2f)" % [
+			bleed_tick_1, bleed_tick_101])
+	# Grow to 400 hits (13.0x length -> 15.6m / 51-foot slab of steel!) and verify uncapped visuals, cleave force, and arena sweep!
+	for _i in 299:
+		run.record_liar_hit("right")
+	var giant_swing: Dictionary = run.melee_swing(Vector3.FORWARD, "right")
+	var giant_reach := liar_base_reach + float(giant_swing.get("reach", 0.0))
+	var giant_tip_z := float(run.body.rig.active_dagger.contact_tip_z)
+	var giant_model := run.body.rig.active_dagger.get_node_or_null("Model") as Node3D
+	world.roguelite_hud._refresh_weapon_and_hotkeys(run)
+	_check(run.liar_hits("right") == 400
+		and is_equal_approx(run.liar_length_mult("right"), 13.0)
+		and giant_reach > 15.0
+		and absf(giant_tip_z) >= absf(liar_base_tip_z) * 12.9
+		and giant_model != null and giant_model.scale.x > 2.0
+		and float(giant_swing.get("knockback", 0.0)) >= liar_base_kb * 12.8
+		and int(giant_swing.get("extra_victims", 0)) >= 100
+		and bool(giant_swing.get("force_cleave", false))
+		and world.roguelite_hud._liar_label.visible and "400 HITS" in world.roguelite_hud._liar_label.text,
+		"At 400 hits The Liar is a %.1fm (%.0fft) steel slab with %.1fx cleave force & %d victim sweep (HUD=%s)" % [
+			giant_reach, giant_reach * 3.28084, float(giant_swing.get("knockback", 0.0)) / maxf(0.01, liar_base_kb),
+			int(giant_swing.get("extra_victims", 0)), world.roguelite_hud._liar_label.text])
+	# Verify live Combat begin_melee + sweep actually cuts distant enemies across the arena in ONE arc!
+	run.body.rig.global_rotation.y = 0.0
+	run.body.combat.set_aim(liar_origin + Vector3(0.0, 1.0, -15.0))
+	var far_foes: Array = []
+	for dist_z in [5.0, 9.0, 13.0]:
+		d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, liar_origin + Vector3(0.0, 0.0, -dist_z))
+		var ff = d._mobs[-1]
+		ff.max_health = 1000.0
+		ff.health = 1000.0
+		ff.set_physics_process(false)
+		far_foes.append(ff)
+	await physics_frame
+	run.body.combat.begin_melee("right", "diagonal_right")
+	for _s in 24:
+		run.body.rig._physics_process(0.025)
+		run.body.step(0.025, [run.body])
+	var far_damaged := 0
+	for ff in far_foes:
+		if float(ff.health) < 1000.0:
+			far_damaged += 1
+	_check(far_damaged == 3,
+		"One single sweeping arc of 50ft The Liar strikes all 3 distant foes (5m, 9m, 13m away; hit=%d/3)" % far_damaged)
+	# Next wave resets The Liar cleanly back to a normal dagger!
+	d._enter_level(2, 0, "wilderness", {}, null)
+	_check(run.liar_hits("right") == 0 and is_equal_approx(float(run.body.rig.active_dagger.length_scale), 1.0)
+		and is_equal_approx(float(run.body.rig.active_dagger.contact_tip_z), liar_base_tip_z),
+		"Entering the next wave resets The Liar back to a normal 1.0x dagger")
+	d._close_run()
+
+	# 5w. Localized Blood Splots (never full-body red tint!) + Gravemaw True-Color Corpses:
+	const BloodFieldScript = preload("res://scripts/blood_field.gd")
+	d.start_run()
+	run = d.players[1]
+	d._dismiss_encounter()
+	var b_origin: Vector3 = d.stage.floor_point(Vector2.ZERO) if d.stage.has_method("floor_point") else run.body.global_position
+	run.body.global_position = b_origin
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, b_origin + Vector3(0.0, 0.0, -3.0))
+	var b_foe = d._mobs[-1]
+	b_foe.set_physics_process(false)
+	var b_field := BloodFieldScript.new()
+	b_field.set_process(false)
+	d.stage.add_child(b_field)
+	var b_rig: Node3D = b_foe.blood_rig() if b_foe.has_method("blood_rig") else b_foe
+	b_field.wound(b_rig, b_foe.global_position + Vector3(0.0, 1.0, 0.0), 22.0, false, false, 1.0)
+	var found_splot_count := 0
+	var max_splot_r := 0.0
+	for n in b_rig.find_children("*", "MeshInstance3D", true, false):
+		var mi := n as MeshInstance3D
+		if mi == null or mi.mesh == null: continue
+		for s in mi.mesh.get_surface_count():
+			var mat := mi.get_active_material(s)
+			var nxt := mat.next_pass as ShaderMaterial if mat != null else null
+			while nxt != null:
+				if nxt.has_meta("blood_tint"):
+					found_splot_count = maxi(found_splot_count, int(nxt.get_shader_parameter(&"splat_count")))
+					var arr: PackedVector4Array = nxt.get_shader_parameter(&"splats")
+					for v: Vector4 in arr:
+						max_splot_r = maxf(max_splot_r, v.w)
+					break
+				nxt = nxt.next_pass as ShaderMaterial
+	_check(found_splot_count >= 1 and max_splot_r > 0.08 and max_splot_r <= 0.30,
+		"Blood system places localized splots (count=%d, r=%.2fm) instead of uniform full-body red tint" % [
+			found_splot_count, max_splot_r])
+	b_field.clear_all()
+	b_field.queue_free()
+	# Gravemaw mace stacking keeps compact dark blood core (<=1.5x) without painting corpses solid red!
+	run.equip_weapon_piece({
+		"uid": "gm-color-1", "slot": GearStats.WEAPON_SLOT, "item_id": "mace_maul",
+		"name": "The Gravemaw", "unique": true, "unique_id": "gravemaw_maul", "level": 1,
+		"stats": {"screaming_meatball": 1.0},
+	}, false)
+	run.apply_stats()
+	b_foe.take_damage(999.0, int(run.body.slot), false)
+	MeatballScript.absorb_kill(run.body, b_foe, d)
+	var gm_cluster := MeatballScript.active_cluster(run.body)
+	var gm_core: Node3D = gm_cluster.get_node_or_null("BloodyFleshCore") as Node3D if gm_cluster != null else null
+	_check(gm_cluster != null and gm_core != null and gm_core.scale.x <= 1.5
+		and gm_cluster.is_ancestor_of(b_foe) and b_foe.visible,
+		"Gravemaw mace keeps actual full-color corpses visible with compact dark blood binding (core scale=%.2f)" % (
+			float(gm_core.scale.x) if gm_core != null else 0.0))
+	d._close_run()
+
 	# 6. Supplies (bandages & potions) and gold are strictly session/run-level and wiped on run end
+	d.start_run()
 	world.warband.add_supply("bandage", 5)
 	world.warband.add_supply("potion", 4)
 	_check(world.warband.supply_count("bandage") >= 5 and world.warband.supply_count("potion") >= 4,

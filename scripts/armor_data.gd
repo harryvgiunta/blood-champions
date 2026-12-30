@@ -15,7 +15,7 @@ extends RefCounted
 
 const SLOTS := ["head", "chest", "hands", "legs", "feet"]
 const BODY_SLOTS := ["chest", "hands", "legs", "feet"]
-const SLOT_LABELS := {"head":"Head", "chest":"Chest", "hands":"Hands", "legs":"Legs", "feet":"Feet"}
+const SLOT_LABELS := {"head":"Head", "chest":"Chest", "hands":"Hands", "legs":"Legs", "feet":"Feet", "off":"Shield"}
 ## `naked` is what a prisoner in the wood actually wears - an old shirt and a
 ## pair of shorts - and it guards nothing. The four forged sets and the salvage
 ## kit sit on top of it. Order is the wire and HUD index, not a quality ranking.

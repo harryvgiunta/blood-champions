@@ -32,6 +32,7 @@ const AbilitySignatures = preload("res://scripts/ability_signatures.gd")
 const SpellProjectile = preload("res://scripts/spell_projectile.gd")
 const AirJump = preload("res://scripts/warband/air_jump_state.gd")
 const SkeletonMesh = preload("res://scripts/skills/skeleton_mesh.gd")
+const MinionImmolation = preload("res://scripts/skills/minion_immolation.gd")
 const Feedback = preload("res://scripts/skills/skill_feedback.gd")
 
 
@@ -420,6 +421,7 @@ func step(delta: float) -> void:
 		if not alive and authoritative and not replica:
 			CorpsePhysics.settle_root(self, delta)
 		return
+	MinionImmolation.step_minion(self, caster, delta)
 	if _element_frozen():
 		return
 	dodge.advance(delta, is_on_floor())
@@ -1047,6 +1049,7 @@ func dismiss() -> void:
 		return
 	_death_handled = true
 	alive = false
+	MinionImmolation.clear(self)
 	if is_instance_valid(_timer_label):
 		_timer_label.visible = false
 	remove_from_group(GROUP)
@@ -1060,6 +1063,7 @@ func _die(announce: bool) -> void:
 	if _death_handled:
 		return
 	HitFeedback.stop(self)
+	MinionImmolation.clear(self)
 	_death_handled = true
 	alive = false
 	if is_instance_valid(_timer_label):

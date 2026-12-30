@@ -30,6 +30,8 @@ const STEP_UP := 0.65
 const SHORT_FALL := 1.25
 const FLOOR_Y := 0.69465837 # cos(46 degrees)
 const SKIN := 0.002
+const MIN_PICK_XZ := 0.36
+const MIN_PICK_Y := 0.24
 const LOOT_TINT := Color("deb97c")
 static var _palette := {}
 ## Surface resources and floor-local transforms only; no dormant display rigs.
@@ -91,14 +93,28 @@ func setup(id: String, label: String = "", kind: String = "gear") -> void:
 			var box: AABB = part.transform * part.mesh.get_aabb()
 			_model_bounds = box if first else _model_bounds.merge(box)
 			first = false
-	_model_bounds = _model_bounds.grow(0.035) # A little purchase on a shaft, not a loot radius.
+	if first:
+		_model_bounds = AABB(Vector3(-0.18, 0.0, -0.18), Vector3(0.36, 0.24, 0.36))
+	else:
+		_model_bounds = _model_bounds.grow(0.06)
+		# Small flat drops (rings, amulets, gloves, daggers) need enough reticle
+		# purchase from the third-person camera without turning into a loot aura.
+		var sz := _model_bounds.size
+		var pad := Vector3(
+			maxf(0.0, (MIN_PICK_XZ - sz.x) * 0.5),
+			maxf(0.0, (MIN_PICK_Y - sz.y) * 0.5),
+			maxf(0.0, (MIN_PICK_XZ - sz.z) * 0.5))
+		if pad != Vector3.ZERO:
+			_model_bounds = AABB(_model_bounds.position - pad, sz + pad * 2.0)
 
 ## Depth on the local player's *visible* reticle segment, in the resting
 ## model's frame. No collider is added to movement or combat for an item.
 func aim_depth(from: Vector3, to: Vector3) -> float:
 	var frame := global_transform * _rest_local
 	var inv := frame.affine_inverse()
-	var hit: Variant = _model_bounds.intersects_segment(inv * from, inv * to)
+	var dir := to - from
+	var end := to + dir.normalized() * 0.06 if dir.length_squared() > 0.0001 else to
+	var hit: Variant = _model_bounds.intersects_segment(inv * from, inv * end)
 	return from.distance_squared_to(frame * (hit as Vector3)) if hit is Vector3 else INF
 
 ## The catalog name, falling back to the raw id for a drop whose id is unknown.

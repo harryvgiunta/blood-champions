@@ -61,6 +61,9 @@ const SkillRunner = preload("res://scripts/skills/skill_runner.gd")
 const LecternTree = preload("res://scripts/roguelite/lectern_tree.gd")
 const SkillEffects = preload("res://scripts/skills/skill_effects.gd")
 const Boys = preload("res://scripts/skills/the_boys.gd")
+const TemporalAfterimage = preload("res://scripts/skills/temporal_afterimage.gd")
+const SpectralOrbit = preload("res://scripts/skills/spectral_orbit.gd")
+const OssuaryChains = preload("res://scripts/skills/ossuary_chains.gd")
 const Raised = preload("res://scripts/skills/raised_skeletons.gd")
 const Elements = preload("res://scripts/elements.gd")
 const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
@@ -373,6 +376,10 @@ var _footsteps := FootstepsScript.new()
 ## The blood this body leaves on the ground while it is down. Built with the body
 ## and parked until it falls, so a fight never allocates one.
 var _bleed_drip: BleedDrip
+## Warthog recoil jet-momentum & near-zero gravity gunship timers.
+var recoil_air_left := 0.0
+var low_gravity_left := 0.0
+var _recoil_liftoff := false
 
 func _ready() -> void:
 	set_meta("ironwood_player", true)
@@ -468,6 +475,9 @@ func _reset_flight() -> void:
 	_last_contact_position = Vector3.INF
 	jump_requested = false
 	_next_jump = AirJump.Edge.NONE
+	recoil_air_left = 0.0
+	low_gravity_left = 0.0
+	_recoil_liftoff = false
 	if roll != null:
 		roll.reset()
 	if authoritative:
@@ -481,8 +491,9 @@ func _move_flight() -> void:
 	# restoring an airborne ACK that cached floor may belong to a later tick:
 	# don't let its half-metre slope snap invent a landing below the capsule.
 	var snap := floor_snap_length
-	if not air.grounded and is_on_floor():
+	if _recoil_liftoff or (not air.grounded and is_on_floor()):
 		floor_snap_length = 0.0
+	_recoil_liftoff = false
 	move_and_slide()
 	floor_snap_length = snap
 	if authoritative:
@@ -960,7 +971,7 @@ func block_ranged(incoming: Vector3, source_id: int, attacker: Node3D, at: Vecto
 	note_attacker(attacker)
 	Sfx.shaft_contact(at, false, rig.active_shield)
 	CombatReceipts.record_defense(at, CombatReceipts.DefenseKind.BLOCK, "", slot, source_id)
-	_on_shield_block()
+	_on_shield_block(attacker)
 	return true
 
 func receive_ranged(amount: float, source_id: int, headshot: bool, incoming: Vector3) -> void:
@@ -968,7 +979,10 @@ func receive_ranged(amount: float, source_id: int, headshot: bool, incoming: Vec
 
 ## A counter borrows the guard hand for the authored clip. A missed roll leaves
 ## the original guard alone; a lowered-shield intercept never raises one.
-func _on_shield_block() -> void:
+func _on_shield_block(attacker: Node3D = null) -> void:
+	var block_run = bonus_run()
+	if not is_boy and block_run != null and block_run.has_method("on_shield_block"):
+		block_run.on_shield_block(attacker)
 	var guard: Vector3 = combat.block_normal if combat.blocking else Vector3.ZERO
 	if ability.resolve_shield_block() and not guard.is_zero_approx():
 		if stamina > 0.0:
@@ -1370,6 +1384,10 @@ func swap_or_bind_skill_slot(slot_key: String, id: String) -> String:
 func ambushing() -> bool:
 	return skill_effects.hidden
 
+
+func is_avatar_uncontrolled() -> bool:
+	return not is_boy and skill_effects != null and skill_effects.avatar_left > 0.0
+
 func active_skill_time(id: String) -> float:
 	match id:
 		"ember_edge": return ember_edge.left
@@ -1377,6 +1395,10 @@ func active_skill_time(id: String) -> float:
 		"avatar": return skill_effects.avatar_left
 		"fly": return skill_effects.fly_left
 		"the_boys": return Boys.time_left(self)
+		"temporal_afterimage": return TemporalAfterimage.time_left(self)
+		"spectral_orbit":
+			var orb := SpectralOrbit.active_field(self)
+			return float(orb.get("buff_left")) if orb != null else 0.0
 		"raise_dead": return Raised.time_left(self)
 		"pyromancer": return skill_effects.root_left
 	return 0.0
@@ -1389,6 +1411,8 @@ func _unbind_skill(id: String) -> void:
 		"avatar": skill_effects.receive(self, ambushing(), skill_effects.fly_left, 0.0)
 		"fly": skill_effects.fly_left = 0.0
 		"the_boys": Boys.clear(self)
+		"temporal_afterimage": TemporalAfterimage.clear(self)
+		"spectral_orbit": SpectralOrbit.clear(self)
 		"raise_dead": Raised.clear(self)
 		"grapple_hook": skill_effects.grapple.clear()
 
@@ -1396,6 +1420,9 @@ func _clear_skills() -> void:
 	_clear_ember_edge()
 	skill_effects.clear(self)
 	if not is_boy: Boys.clear(self)
+	if not is_boy: TemporalAfterimage.clear(self)
+	if not is_boy: SpectralOrbit.clear(self)
+	if not is_boy: OssuaryChains.clear(self)
 	if not is_boy: Raised.clear(self)
 
 func _clear_ember_edge() -> void:
@@ -1421,13 +1448,75 @@ func roguelite_melee_swing(damage: float, hand: String = "right",
 		forward.y = 0.0
 		forward = forward.normalized()
 	var answer: Dictionary = run.melee_swing(forward, hand, false, is_boy)
+	var dealt_mult := float(get_meta(&"copy_damage_dealt_mult", 1.0))
 	return {
-		"damage": (damage + float(answer.get("damage_add", 0.0))) * float(answer.get("damage_scale", 1.0)),
+		"damage": (damage + float(answer.get("damage_add", 0.0))) * float(answer.get("damage_scale", 1.0)) * dealt_mult,
 		"crit": bool(answer.get("crit", false)),
 		"knockback": float(answer.get("knockback", 1.0)),
-		# Big Claws' own metre, so `Combat` can widen one hand's sweep.
+		"magnetic_weld": bool(answer.get("magnetic_weld", false)),
+		"preserve_corpse": bool(answer.get("preserve_corpse", false)),
+		"extra_victims": int(answer.get("extra_victims", 0)),
+		"force_cleave": bool(answer.get("force_cleave", false)),
+		"heavy_cleave": bool(answer.get("heavy_cleave", false)),
+		"extra_half_angle": float(answer.get("extra_half_angle", 0.0)),
+		# Big Claws' own metre (and The Liar's uncapped length growth), so `Combat` widens the sweep.
 		"reach": float(answer.get("reach", 0.0)),
 	}
+
+
+func has_meatball_loaded() -> bool:
+	var run = bonus_run()
+	return run != null and run.has_method("has_meatball_loaded") and bool(run.has_meatball_loaded())
+
+
+func yeet_meatball(aim_point: Vector3) -> bool:
+	var run = bonus_run()
+	if run == null or not run.has_method("yeet_meatball"):
+		return false
+	return run.yeet_meatball(aim_point) != null
+
+
+## Apply jet-engine backward bow recoil impulse (A-10 Warthog keystone).
+func apply_recoil_impulse(impulse: Vector3) -> void:
+	if not alive or downed or not impulse.is_finite():
+		return
+	var next_vel := velocity + impulse
+	var horiz := Vector2(next_vel.x, next_vel.z)
+	if horiz.length() > 42.0:
+		horiz = horiz.normalized() * 42.0
+	velocity = Vector3(horiz.x, clampf(next_vel.y, -26.0, 26.0), horiz.y)
+	recoil_air_left = maxf(recoil_air_left, 1.8)
+	if impulse.y > 1.5:
+		air.grounded = false
+		air.strike_flight = false
+		_recoil_liftoff = true
+
+
+## Cut gravity to near-zero for 2s during Full-Auto Mag Dump gunship hover.
+func activate_warthog_low_gravity(seconds: float = 2.0) -> void:
+	if not alive or downed:
+		return
+	low_gravity_left = maxf(low_gravity_left, seconds)
+	recoil_air_left = maxf(recoil_air_left, seconds)
+	if velocity.y < -1.5:
+		velocity.y = -0.35
+	if air.grounded and velocity.y <= 0.5:
+		velocity.y = 2.4
+		air.grounded = false
+		air.strike_flight = false
+		_recoil_liftoff = true
+
+
+func can_warthog_mag_dump() -> bool:
+	var run = bonus_run()
+	return run != null and run.has_method("can_warthog_mag_dump") and bool(run.can_warthog_mag_dump())
+
+
+func trigger_warthog_mag_dump(aim_point: Vector3) -> bool:
+	var run = bonus_run()
+	if run == null or not run.has_method("trigger_warthog_mag_dump"):
+		return false
+	return bool(run.trigger_warthog_mag_dump(aim_point))
 
 
 ## The run's own movement multiplier, for the walk that carries a body across the
@@ -1590,6 +1679,8 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, react: b
 		return
 	_cancel_consumable()
 	if skill_effects.avatar_left > 0.0: amount *= 0.5
+	if has_meta(&"copy_damage_taken_mult"):
+		amount *= float(get_meta(&"copy_damage_taken_mult"))
 	# The arena's dodge and incoming-damage layer: rolled before the armour, so a
 	# dodged blow costs nothing at all and Glass Cannon's price is paid where the
 	# number is still the blow's own. Exact copies ("The Boys") inherit the
@@ -1605,8 +1696,18 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, react: b
 					"block", slot, source_id)
 			# A passive intercept needs an actual front-facing impact to counter;
 			# ambient damage and rear hits carry no such opportunity.
-			if amount > 0.0 and incoming.normalized().dot(rig.global_basis.z) >= cos(Combat.SHIELD_BLOCK_HALF_ANGLE):
-				_on_shield_block()
+			if amount > 0.0:
+				if not is_boy and def_run.has_method("on_shield_block"):
+					def_run.on_shield_block(null)
+				if incoming.normalized().dot(rig.global_basis.z) >= cos(Combat.SHIELD_BLOCK_HALF_ANGLE):
+					var guard: Vector3 = combat.block_normal if combat.blocking else Vector3.ZERO
+					if ability.resolve_shield_block() and not guard.is_zero_approx():
+						if stamina > 0.0:
+							_counter_guard = guard
+						else:
+							guard_broken.emit(slot)
+							CombatReceipts.record_defense(global_position + Vector3.UP * 1.2,
+								CombatReceipts.DefenseKind.GUARD_BROKEN, "", slot)
 			return
 		if bool(answer.get("dodged", false)):
 			return
@@ -1853,6 +1954,9 @@ func _step_body(delta: float, actors: Array) -> void:
 		_frame_consumed = _consume_input_frame()
 		_advance_consumable(delta)
 		_advance_health_regen(delta)
+		if is_avatar_uncontrolled():
+			skill_effects.drive_avatar_berserk(self, delta)
+			_frame_consumed = true
 	if _using_medicine():
 		move_direction = Vector2.ZERO
 		run_requested = false
@@ -2007,6 +2111,7 @@ func _resolve_motion(delta: float, travel: Vector3) -> Dictionary:
 	var pace := 2.2 if crouch.crouched or crouch.crouch_requested else 8.5 if running else WALK_SPEED
 	var move_scale := float(rig.move_scale()) * roguelite_move_scale()
 	if ambushing(): move_scale *= 1.0 + 0.10 * Skills.level(self)
+	if skill_effects.avatar_left > 0.0: move_scale *= SkillEffects.AVATAR_MOVE_MULT
 	var walk_speed := pace * move_scale
 	var record := {"dir": move_direction, "speed": walk_speed, "cap": 0.0}
 	if slide.active: record["replace"] = slide_velocity
@@ -2057,7 +2162,10 @@ func _integrate(delta: float, record: Dictionary, actors: Array, replay := false
 				# Neighbours have moved by the time an ACK replays this frame.
 				record["pressure"] = pressure
 		target = (target + pressure).limit_length(walk_speed)
-		var planar := Vector2(velocity.x, velocity.z).move_toward(target, 35.0 * delta)
+		var planar_decel := 35.0
+		if recoil_air_left > 0.0:
+			planar_decel = 11.0 if air.grounded else 3.2
+		var planar := Vector2(velocity.x, velocity.z).move_toward(target, planar_decel * delta)
 		velocity.x = planar.x
 		velocity.z = planar.y
 	var cap := float(record.get("cap",0.0))
@@ -2080,8 +2188,15 @@ func _integrate(delta: float, record: Dictionary, actors: Array, replay := false
 	elif record.has("strike_lift"):
 		velocity.y = float(record.strike_lift)
 		air.strike_flight = true
+	elif low_gravity_left > 0.0:
+		if air.grounded:
+			velocity.y = maxf(velocity.y, -0.2)
+		else:
+			velocity.y = maxf(velocity.y - AirJump.GRAVITY * 0.08 * delta, -3.5)
 	else:
 		velocity.y = air.falling(velocity.y, delta)
+	recoil_air_left = maxf(0.0, recoil_air_left - delta)
+	low_gravity_left = maxf(0.0, low_gravity_left - delta)
 	jump_requested = false
 	roll.takeoff_pending = false
 	var before := position
@@ -2284,6 +2399,8 @@ func _apply_jump_word(word: int) -> void:
 ## belongs to input, not prediction: grapples and the downed crawl still need new
 ## frames even though their translation comes exclusively from the host.
 func update_input(direction: Vector2, running: bool, view: int = -1) -> void:
+	if is_avatar_uncontrolled():
+		return
 	move_direction = direction.limit_length()
 	run_requested = running
 	input_age = 0.0
@@ -2365,6 +2482,14 @@ func predict_action(action: String, value: Variant, origin: Variant = null) -> v
 				if forward.is_finite() and forward.length_squared() >= 0.25:
 					set_block(true, forward.normalized())
 					_mark_local_action(0.6)
+		"yeet_meatball":
+			if not downed and has_meatball_loaded():
+				var run = bonus_run()
+				if run != null and run.has_method("clear_meatball"):
+					run.clear_meatball()
+		"warthog_mag_dump":
+			if not downed and can_warthog_mag_dump():
+				activate_warthog_low_gravity(2.0)
 		"cast_down", "staff":
 			if downed:
 				return

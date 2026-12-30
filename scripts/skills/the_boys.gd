@@ -8,6 +8,7 @@ const AbilityRules = preload("res://scripts/ability_rules.gd")
 const State = preload("res://scripts/player_state.gd")
 const SeatLoadout = preload("res://scripts/seat_loadout.gd")
 const SkillRunner = preload("res://scripts/skills/skill_runner.gd")
+const MinionImmolation = preload("res://scripts/skills/minion_immolation.gd")
 const Wire = preload("res://scripts/skills/the_boys_wire.gd")
 const KEY := &"the_boys"
 const GROUP := &"skill_boys"
@@ -127,6 +128,7 @@ func _deploy(world: Node3D) -> void:
 		boy.health = boy.max_health
 		boy.max_stamina = caster.max_stamina
 		boy.refill_stamina()
+		MinionImmolation.sync(boy, caster, MinionImmolation.DEFAULT_BASE_RADIUS, maxf(0.5, float(boy.rig.scale.y)))
 		# Inherit any active self-buffs currently running on the caster.
 		if caster.ember_edge != null and float(caster.ember_edge.left) > 0.0:
 			boy.ember_edge.copy_from(boy, caster.ember_edge)
@@ -234,6 +236,7 @@ func _physics_process(delta: float) -> void:
 		_tick_member_cooldowns(i, delta)
 		_drive(boy, i)
 		boy.step(delta, members)
+		MinionImmolation.step_minion(boy, caster, delta, MinionImmolation.DEFAULT_BASE_RADIUS, maxf(0.5, float(boy.rig.scale.y)))
 
 func _tick_member_cooldowns(i: int, delta: float) -> void:
 	if i < _cast_gaps.size() and _cast_gaps[i] > 0.0:
@@ -401,6 +404,7 @@ func _drop(i: int) -> void:
 	var boy = members[i]
 	members[i] = null
 	if is_instance_valid(boy):
+		MinionImmolation.clear(boy)
 		boy.remove_from_group(GROUP)
 		boy.combat.damage_enabled = false
 		boy.collision_layer = 0

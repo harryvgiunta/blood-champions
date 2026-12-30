@@ -4,6 +4,7 @@ extends Node3D
 ## RaisedSkeleton and replicates compactly over the owner's body snapshot.
 
 const Skeleton = preload("res://scripts/skills/raised_skeleton.gd")
+const MinionImmolation = preload("res://scripts/skills/minion_immolation.gd")
 const Wire = preload("res://scripts/skills/raised_skeletons_wire.gd")
 const Feedback = preload("res://scripts/skills/skill_feedback.gd")
 
@@ -93,6 +94,8 @@ func _spawn_member(i: int, at: Vector3, facing: Vector3, kit_idx: int, hp: float
 	skel.configure(i, kit_idx, serial, _host, caster, self, hp, dmg_scale, flank)
 	skel.spawn_at(at, facing)
 	skel.set_time_left(left)
+	if _host:
+		MinionImmolation.sync(skel, caster)
 	skel.died.connect(_drop.bind(i).unbind(1))
 	return skel
 

@@ -360,6 +360,8 @@ const ITEM_DAMAGE := {
 	"sword_short": 30.0,
 	"sword_arming": 38.0,
 	"sword_great": 50.0,
+	"mace_iron": 46.0,
+	"mace_maul": 58.0,
 	"axe_makeshift": 14.0,
 	"branch_heavy": 18.0,
 	"javelin_iron": 24.0,

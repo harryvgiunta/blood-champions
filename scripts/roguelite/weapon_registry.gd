@@ -129,6 +129,22 @@ const AUTHORED := {
 		"description": "The arena's own throwing axe: a heavy arc, a gore " +
 "multiplier that opens a body, and enough stagger to stop a charge.",
 	},
+	"mace_iron": {
+		"weapon_class": MELEE, "item_kind": "sword", "item_index": 8, "archetype": "mace",
+		"damage_mult": 1.12, "attack_mult": 1.0, "proc": 1.15, "pierce": 0,
+		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
+		"knockback": 1.7, "gore": 2.1, "throw_charges": 1, "throw_regen": 2.0,
+		"rarity": RARITY_COMMON, "unlock_cost": 3,
+		"description": "A heavy two-handed spiked morningstar: crushing blunt stagger and wide sweep.",
+	},
+	"mace_maul": {
+		"weapon_class": MELEE, "item_kind": "sword", "item_index": 9, "archetype": "mace",
+		"damage_mult": 1.24, "attack_mult": 0.96, "proc": 1.25, "pierce": 0,
+		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
+		"knockback": 2.0, "gore": 2.6, "throw_charges": 1, "throw_regen": 2.2,
+		"rarity": RARITY_EPIC, "unlock_cost": 5,
+		"description": "A colossal spiked two-handed war maul built to pulp crowds and smash armor.",
+	},
 	"dagger_throwing": {
 		"weapon_class": MELEE, "item_kind": "dagger", "item_index": 2, "archetype": "throwing_knife",
 		"damage_mult": 0.9, "attack_mult": 1.4, "proc": 1.3, "pierce": 0,

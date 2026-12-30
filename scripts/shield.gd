@@ -96,6 +96,8 @@ func is_shield() -> bool:
 ## A swept hit can reach the board or the character capsule first. Both ask the
 ## same defender; a paid block identifies the body to exclude from any blast.
 static func intercept(collider: Object, incoming: Vector3, source_id: int, attacker, at: Vector3) -> Node3D:
+	if collider != null and collider.has_method("intercept_meatball"):
+		return collider.intercept_meatball(incoming, source_id, attacker if is_instance_valid(attacker) else null, at)
 	var body: Node3D = collider.get("bearer") if collider.has_method("is_shield") else collider as Node3D
 	if body != null and body.has_method("block_ranged"):
 		if body.block_ranged(incoming, source_id, attacker if is_instance_valid(attacker) else null, at):

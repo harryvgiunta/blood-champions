@@ -13,7 +13,7 @@ const State = preload("res://scripts/player_state.gd")
 const WEAPON_POOL := [
 	"staff_fire", "staff_bone", "bow_short", "bow_recurve", "bow_long",
 	"xbow_heavy", "xbow_auto", "sword_short", "sword_arming", "sword_great",
-	"throwing_axe", "javelin_iron",
+	"mace_iron", "mace_maul", "throwing_axe", "javelin_iron",
 	"dagger_iron", "dagger_throwing",
 ]
 
@@ -21,7 +21,7 @@ const WEAPON_BY_ARCH := {
 	"staff": ["staff_fire", "staff_bone"],
 	"bow": ["bow_short", "bow_recurve", "bow_long"],
 	"xbow": ["xbow_heavy", "xbow_auto"],
-	"melee": ["sword_short", "sword_arming", "sword_great", "throwing_axe", "javelin_iron"],
+	"melee": ["sword_short", "sword_arming", "sword_great", "mace_iron", "mace_maul", "throwing_axe", "javelin_iron"],
 	"dagger": ["dagger_iron", "dagger_throwing"],
 }
 
@@ -87,6 +87,12 @@ const UNIQUES := [
 		"skill_bonus": {"fan_of_knives": 2, "ambush": 1},
 	},
 	{
+		"id": "the_liar", "name": "The Liar", "item_id": "dagger_iron", "slot": "main",
+		"flavor": "Every time it cuts, it swears it was always this long.",
+		"stats": {"local_phys_flat": 8.0, "local_phys_pct": 0.34, "local_attack_speed": 0.22, "local_crit_chance": 0.12, "dot_damage_mult": 0.25, "liar_growth": 1.0},
+		"skill_bonus": {"blade_dance": 2},
+	},
+	{
 		"id": "tempest_hatchet", "name": "Tempest Hatchet", "item_id": "throwing_axe", "slot": "main",
 		"flavor": "It never quite stops spinning.",
 		"stats": {"local_phys_flat": 12.0, "local_phys_pct": 0.38, "extra_attack_chance": 0.18, "attack_mult": 0.15, "axe_throw_chance": 0.10, "trigger_whirling_axe_on_hit": 0.18},
@@ -113,6 +119,26 @@ const UNIQUES := [
 		"skill_bonus": {"impale": 2},
 	},
 	{
+		"id": "gravemaw_maul", "name": "The Gravemaw", "item_id": "mace_maul", "slot": "main",
+		"flavor": "Forged from a collapsed charnel bell; the dead cling to its spikes and scream as it swings.",
+		"stats": {"local_phys_flat": 20.0, "local_phys_pct": 0.45, "melee_damage_mult": 0.24, "melee_reach": 0.35, "ability_radius": 0.20, "screaming_meatball": 1.0},
+		"grants": {"bone_shrapnel": 2},
+		"skill_bonus": {"bone_shrapnel": 2},
+	},
+	{
+		"id": "comet_maul", "name": "Cometbreaker", "item_id": "mace_maul", "slot": "main",
+		"flavor": "Balanced like a pendulum of star-iron; swing fast enough and enemies skip across the county like flat stones.",
+		"stats": {"local_phys_flat": 18.0, "local_phys_pct": 0.42, "local_attack_speed": 0.22, "attack_mult": 0.16, "knockback_mult": 0.45, "mace_launch_chance": 0.35, "mace_knockback_build": 1.0},
+		"skill_bonus": {"earthquake": 2},
+	},
+	{
+		"id": "warthog_bow", "name": "Afterburner", "item_id": "bow_short", "slot": "main",
+		"flavor": "Riveted brass limbs bolted to an alchemist's bellows — don't shoot unless you want to fly backwards.",
+		"stats": {"local_phys_pct": 0.36, "local_attack_speed": 0.24, "split_shots": 1.0, "extra_attack_chance": 0.16, "fire_damage_mult": 0.25, "a10_warthog": 1.0},
+		"grants": {"barrage": 1},
+		"skill_bonus": {"barrage": 2},
+	},
+	{
 		"id": "skyborn_striders", "name": "Skyborn Striders", "item_id": "armor_leather_feet", "slot": "feet", "set": 0,
 		"flavor": "Stitched with hawk-down and storm thread; every leap begs for the sky.",
 		"stats": {"move_mult": 0.18, "air_jumps": 2.0, "dodge_chance": 0.08, "trigger_fly_on_jump": 0.10},
@@ -128,6 +154,26 @@ const UNIQUES := [
 		"flavor": "Forged in the Sanctuary hearth; strikes against it wake the flame.",
 		"stats": {"max_hp_flat": 45.0, "damage_taken_mult": -0.10, "trigger_ember_edge_on_crit": 0.25, "melee_splash_pct": 0.35},
 		"grants": {"ember_edge": 1},
+	},
+	{
+		"id": "pyre_reliquary", "name": "Pyre Reliquary", "item_id": "neck_ember", "slot": "neck",
+		"flavor": "Bound in furnace iron; every summoned soul burns like a beacon.",
+		"stats": {"minion_life_mult": 0.65, "fire_damage_mult": 0.25, "dot_damage_mult": 0.25, "ability_radius": 0.20},
+		"skill_bonus": {"raise_dead": 2, "summon_demon": 1},
+	},
+	{
+		"id": "aegis_bastion", "name": "Bastion of Ironwood", "item_id": "shield_tower", "slot": "off",
+		"flavor": "A gatehouse door hammered round an iron spine — hits only wake its wrath.",
+		"stats": {"passive_block_chance": 0.30, "max_hp_flat": 65.0, "damage_taken_flat": -5.0, "shield_thorns": 42.0, "block_heal_flat": 6.0, "trigger_shield_ricochet_on_block": 0.45},
+		"grants": {"shield_ricochet": 2},
+		"skill_bonus": {"shield_ricochet": 2},
+	},
+	{
+		"id": "ricochet_buckler", "name": "Stormrim Buckler", "item_id": "shield_buckler", "slot": "off",
+		"flavor": "Balanced to spin off three helms and still catch the next blow.",
+		"stats": {"passive_block_chance": 0.22, "crit_chance": 0.10, "attack_mult": 0.14, "shield_damage_mult": 0.28, "trigger_shield_ricochet_on_block": 0.55},
+		"grants": {"shield_ricochet": 1},
+		"skill_bonus": {"shield_ricochet": 3},
 	},
 ]
 
@@ -208,8 +254,41 @@ static func roll_unique(rng: RandomNumberGenerator, level: int, avoid_arch: Stri
 	return piece
 
 
+static func roll_shield(rng: RandomNumberGenerator, level: int, island: int,
+		shield_id: String = "", floor_add: int = 0, luck: int = 0) -> Dictionary:
+	var id := shield_id
+	if id.is_empty() or not State.ITEMS.has(id):
+		var pool: Array = GearStats.SHIELD_IDS
+		if island <= 1 and floor_add <= 0 and rng.randf() < 0.72:
+			id = "shield_buckler" if rng.randf() < 0.52 else "shield_kite"
+		else:
+			id = str(pool[rng.randi_range(0, pool.size() - 1)])
+	var rank := clampi(island + 1 + floor_add, 2, 6)
+	var count := clampi(2 + floor_add, 2, 5)
+	if count < 5 and rng.randf() < 0.18 + 0.12 * float(island - 1) + 0.03 * float(luck):
+		count += 1
+	var implicit := LecternTree.weapon_implicit(id)
+	var piece := {
+		"slot": GearStats.SHIELD_SLOT,
+		"set": ArmorData.NONE,
+		"item_id": id,
+		"name": str(State.ITEMS[id].name),
+		"level": maxi(1, level),
+	}
+	if not implicit.is_empty():
+		if implicit.has("stats"):
+			piece["implicit_stats"] = (implicit.stats as Dictionary).duplicate()
+		if implicit.has("grants"):
+			piece["grants"] = (implicit.grants as Dictionary).duplicate()
+	GearStats.roll_into(piece, rng, rank, count)
+	piece["rarity"] = _rarity_for_count(count, floor_add)
+	return piece
+
+
 static func roll(rng: RandomNumberGenerator, level: int, island: int,
 		worn: Dictionary = {}, luck: int = 0, floor_add: int = 0, slot: String = "") -> Dictionary:
+	if slot == GearStats.SHIELD_SLOT:
+		return roll_shield(rng, level, island, "", floor_add, luck)
 	if slot.is_empty():
 		slot = str(ArmorData.SLOTS[rng.randi_range(0, ArmorData.SLOTS.size() - 1)])
 	var set_index := ArmorData.NONE

@@ -13,8 +13,8 @@ const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
 const ARCHETYPE_SHELVES := [
 	["staff_fire", "staff_bone"],
 	["bow_short", "bow_recurve", "bow_long", "xbow_heavy", "xbow_auto"],
-	["sword_short", "sword_arming", "throwing_axe", "javelin_iron"],
-	["sword_great", "dagger_iron", "dagger_throwing"],
+	["sword_short", "sword_arming", "throwing_axe", "javelin_iron", "mace_iron"],
+	["sword_great", "mace_iron", "mace_maul", "dagger_iron", "dagger_throwing"],
 ]
 
 
@@ -141,7 +141,7 @@ static func gear(run, level: int, field: int, roll: int, island: int = 1) -> Arr
 	var extra_gear := clampi(int(round(float(run.engine.stat("peddler_extra_gear")))), 0, 10)
 	var eff_luck := luck + int(round(rarity_bonus * 6.0))
 	var all_slots: Array = Armor.SLOTS.duplicate()
-	all_slots.append_array(["ring", "neck"])
+	all_slots.append_array(["off", "ring", "neck"])
 	for slot_var in all_slots:
 		var slot := str(slot_var)
 		var floor_add := _floor_boost(rng, island, 0.30, luck, rarity_bonus)

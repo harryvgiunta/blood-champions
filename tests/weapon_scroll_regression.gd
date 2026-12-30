@@ -347,7 +347,7 @@ func staff_controls() -> void:
 		hybrid.free()
 
 func two_handed() -> void:
-	for item: String in ["sword_great", "branch_heavy", "javelin_iron"]:
+	for item: String in ["sword_great", "branch_heavy"]:
 		for wheel: MouseButton in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			equip(item)
 			var base: float = body.rig.melee_damage("right")
@@ -363,6 +363,27 @@ func two_handed() -> void:
 			button(MOUSE_BUTTON_LEFT)
 			check(body.rig.is_diagonal_swing("right") and is_equal_approx(body.combat._swing_state("right").damage, base), item + ": normal click cuts keep their damage")
 			button(MOUSE_BUTTON_LEFT, false)
+	# Spears (iron javelin): scroll up thrusts forward, scroll down swings 2x overhead.
+	equip("javelin_iron")
+	observer.apply_loadout(State.build_loadout("javelin_iron", "", {}))
+	var spear_base: float = body.rig.melee_damage("right")
+	button(MOUSE_BUTTON_WHEEL_UP)
+	check(body.rig.is_melee() and body.rig.melee_variant("right") == "stab", "javelin_iron: wheel-up commits forward thrust")
+	check(is_equal_approx(body.combat._swing_state("right").damage, spear_base), "javelin_iron: forward thrust keeps base damage")
+	observer.apply_animation_state(body.rig.pack_animation_state(body.rig.get_animation_state()))
+	check(observer.has_melee("right") and observer.melee_variant("right") == "stab", "guest renders the spear forward thrust")
+	clock(body.rig.melee_seconds("right") * 0.4)
+	await capture("javelin_iron-thrust-up")
+	clock(body.rig.melee_seconds("right") + 0.01)
+	button(MOUSE_BUTTON_WHEEL_DOWN)
+	check(body.rig.is_melee() and body.rig.melee_variant("right") == "overhead", "javelin_iron: wheel-down commits overhead")
+	check(is_equal_approx(body.combat._swing_state("right").damage, spear_base * 2.0), "javelin_iron: overhead deals 100% extra damage")
+	clock(body.rig.melee_seconds("right") * 0.4)
+	await capture("javelin_iron-overhead-down")
+	clock(body.rig.melee_seconds("right") + 0.01)
+	button(MOUSE_BUTTON_LEFT)
+	check(body.rig.is_diagonal_swing("right") and is_equal_approx(body.combat._swing_state("right").damage, spear_base), "javelin_iron: normal click cuts keep their damage")
+	button(MOUSE_BUTTON_LEFT, false)
 	equip("sword_arming")
 	button(MOUSE_BUTTON_WHEEL_UP)
 	check(body.rig.melee_variant("right") == "stab" and body.rig.is_melee(), "one-handed wheel-up still stabs")

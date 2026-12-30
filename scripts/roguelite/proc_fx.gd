@@ -297,6 +297,117 @@ static func level_pillar(parent: Node3D, at: Vector3, colour: Color) -> void:
 		"size": 0.25, "speed": 6.0, "spread": 8.0, "gravity": Vector3.UP})
 
 
+## Overheat supernova detonation: multi-layered blinding plasma core, twin
+## expanding fiery shockwave tori, roaring flame crown, radial molten flares,
+## dense spark/ember dome, and arena-wide golden flash light.
+static func overheat_explosion(parent: Node3D, at: Vector3, radius: float) -> Node3D:
+	if not is_instance_valid(parent):
+		return null
+	var r := maxf(3.0, radius)
+	var hot_gold := Color(1.0, 0.72, 0.16)
+	var blaze := Color(1.0, 0.34, 0.04)
+	var crimson := Color(0.92, 0.10, 0.02)
+	var root := _impact(parent, at, blaze, r, "ProcOverheatExplosion", true)
+	if root == null:
+		return null
+	root.seconds = 1.55
+	root.core_seconds = 0.78
+	if root.core != null:
+		root.core.scale *= Vector3(1.15, 0.85, 1.15)
+	if root.mark != null:
+		root.mark.scale *= 1.45
+
+	# 1. Blinding expanding supernova core sphere (white-hot -> golden -> crimson).
+	var dome := MeshInstance3D.new()
+	dome.name = "OverheatDome"
+	var sm := SphereMesh.new()
+	sm.radius = 1.0
+	sm.height = 2.0
+	sm.radial_segments = 24
+	sm.rings = 14
+	var dmat := StandardMaterial3D.new()
+	dmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	dmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	dmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	dmat.albedo_color = Color(1.0, 0.90, 0.56, 0.92)
+	sm.material = dmat
+	dome.mesh = sm
+	dome.position = Vector3(0.0, 0.85, 0.0)
+	dome.scale = Vector3.ONE * 0.35
+	dome.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(dome)
+	var dt := dome.create_tween()
+	dt.set_parallel(true)
+	dt.tween_property(dome, "scale", Vector3.ONE * (r * 0.68), 0.44).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	dt.tween_property(dmat, "albedo_color", Color(1.0, 0.24, 0.02, 0.0), 0.58).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+
+	# 2. Twin high-velocity fiery shockwave tori (horizontal ground blast + tilted solar halo).
+	for ring_i in 2:
+		var ring_node := MeshInstance3D.new()
+		ring_node.name = "OverheatWave_%d" % ring_i
+		var tm := TorusMesh.new()
+		tm.inner_radius = 0.82
+		tm.outer_radius = 1.0
+		tm.rings = 28
+		tm.ring_segments = 10
+		var rmat := StandardMaterial3D.new()
+		rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		rmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		rmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		rmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		rmat.albedo_color = Color(1.0, 0.78, 0.24, 0.95) if ring_i == 0 else Color(1.0, 0.42, 0.06, 0.85)
+		tm.material = rmat
+		ring_node.mesh = tm
+		ring_node.position = Vector3(0.0, 0.35 if ring_i == 0 else 1.25, 0.0)
+		ring_node.rotation = Vector3.ZERO if ring_i == 0 else Vector3(0.42, 0.55, 0.28)
+		ring_node.scale = Vector3(0.45, 0.65, 0.45)
+		ring_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(ring_node)
+		var rt := ring_node.create_tween()
+		rt.set_parallel(true)
+		var end_s := r * (1.12 if ring_i == 0 else 0.94)
+		var dur := 0.52 if ring_i == 0 else 0.64
+		rt.tween_property(ring_node, "scale", Vector3(end_s, 0.16, end_s), dur).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+		rt.tween_property(rmat, "albedo_color", Color(0.95, 0.12, 0.01, 0.0), dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+
+	# 3. Roaring fire-puff cloud & towering vertical plasma pillar!
+	Fx.spawn_fire_puffs(root, blaze, r * 0.95, 26, 14)
+	Fx.line(root, at + Vector3.UP * 0.2, at + Vector3.UP * (5.5 + r * 0.35), hot_gold, 0.78, 0.62)
+	Fx.line(root, at + Vector3.UP * 0.2, at + Vector3.UP * (3.8 + r * 0.25), Color(1.0, 0.95, 0.76), 0.36, 0.42)
+
+	# 4. Twelve radial solar flare rays bursting outward across the blast zone!
+	for i in 12:
+		var ang := TAU * float(i) / 12.0
+		var dir := Vector3(cos(ang), 0.28 + 0.18 * float(i % 3), sin(ang)).normalized()
+		var ray_len := r * (0.72 + 0.18 * float(i % 2))
+		Fx.line(root, at + Vector3.UP * 0.8 + dir * 0.4, at + Vector3.UP * 0.8 + dir * ray_len,
+			hot_gold if (i % 2 == 0) else blaze, 0.16, 0.46, true)
+
+	# 5. Supernova spark storm + rising hot ember column!
+	Fx.particles(root, "sharp_splinter", hot_gold, {"amount": 40, "size": 0.28,
+		"life": 0.72, "speed": 9.2, "spread": 78.0, "gravity": Vector3.DOWN * 6.5})
+	Fx.particles(root, "diamond_ember", blaze, {"amount": 36, "size": 0.20,
+		"life": 1.35, "radius": r * 0.52, "speed": 4.8, "spread": 68.0, "gravity": Vector3.UP * 2.2})
+	Fx.particles(root, "diamond_ember", crimson, {"amount": 22, "size": 0.24,
+		"life": 1.15, "radius": r * 0.82, "ring": true, "speed": 3.2, "spread": 40.0, "gravity": Vector3.UP * 2.8})
+
+	# 6. Dramatic golden-orange OmniLight flash illuminating the arena!
+	var flash := OmniLight3D.new()
+	flash.name = "OverheatFlashLight"
+	flash.position = Vector3(0.0, 1.8, 0.0)
+	flash.light_color = Color(1.0, 0.62, 0.18)
+	flash.light_energy = 10.5
+	flash.omni_range = r * 2.4
+	flash.omni_attenuation = 1.4
+	root.add_child(flash)
+	var lt := flash.create_tween()
+	lt.tween_property(flash, "light_energy", 0.0, 0.68).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	return root
+
+
 
 
 static func _double(parent: Node3D, at: Vector3, colour: Color, gap: float,

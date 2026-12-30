@@ -16,12 +16,12 @@ const Library = preload("res://scripts/audio/sfx_library.gd")
 ## man with a knife. The dagger gets its own short takes, a quieter level and a
 ## brighter pitch - the same recordings, cut to the flick.
 
-## Catalog pieces that are blunt: the makeshift club, the whole tree limb, and
-## both staves. Everything else that cuts or pokes is a blade.
-const BLUNT_ITEMS := ["club_makeshift", "branch_heavy", "staff_fire", "staff_bone"]
+## Catalog pieces that are blunt: the makeshift club, the whole tree limb,
+## two-handed spiked maces, and both staves. Everything else cuts or pokes.
+const BLUNT_ITEMS := ["club_makeshift", "branch_heavy", "mace_iron", "mace_maul", "staff_fire", "staff_bone"]
 ## Catalog pieces that need both hands. The one-handed club gets a shorter
 ## wake from the heavy material rather than a steel edge hissing past.
-const TWO_HAND_ITEMS := ["sword_great", "branch_heavy", "staff_fire", "staff_bone"]
+const TWO_HAND_ITEMS := ["sword_great", "branch_heavy", "mace_iron", "mace_maul", "staff_fire", "staff_bone"]
 ## Catalog pieces swung one-handed from a blade that is barely a blade.
 const DAGGER_ITEMS := ["dagger_iron", "dagger_ironwood", "dagger_throwing"]
 ## `Archer.shield_variant` of the wooden shield (`State.ITEMS["shield_wood"]`):

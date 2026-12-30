@@ -138,7 +138,7 @@ func exercise(main: String, off: String, height: float, rate: float, ranked: boo
 	rig.advance_animation(0.4)
 	for hand: String in (["right","left"] if rig.weapon == "dual" else ["right"]):
 		var variants := ["diagonal_right","diagonal_left","stab","overhead"]
-		if hand == "right" and rig.swings_two_handed():
+		if hand == "right" and rig.swings_two_handed() and not rig.is_spear():
 			variants.erase("stab")
 		if hand == "right" and not rig.player_technique().is_empty():
 			variants.append(rig.player_technique())

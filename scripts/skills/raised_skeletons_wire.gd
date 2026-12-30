@@ -4,6 +4,7 @@ extends RefCounted
 ## inside a single unreliable datagram beside the owner snapshot.
 
 const Skeleton = preload("res://scripts/skills/raised_skeleton.gd")
+const MinionImmolation = preload("res://scripts/skills/minion_immolation.gd")
 const HEADER := 16
 const ROW := 21
 const MAX_COUNT := 16
@@ -34,7 +35,8 @@ static func encode(crew) -> PackedByteArray:
 			continue
 		var pose: Dictionary = skel.rig.get_animation_state()
 		var w_idx := maxi(0, WEAPONS.find(str(skel.rig.weapon)))
-		data[offset] = (i & 15) | (int(skel.is_on_floor()) << 4) | ((w_idx & 3) << 5)
+		var burning := skel.get_node_or_null(NodePath(MinionImmolation.NODE_NAME)) != null
+		data[offset] = (i & 15) | (int(skel.is_on_floor()) << 4) | ((w_idx & 3) << 5) | (int(burning) << 7)
 		data[offset + 1] = skel.kit_index & 127
 		data[offset + 2] = maxi(0, PHASES.find(str(pose.phase)))
 		var rel: Vector3 = skel.global_position - origin
@@ -66,6 +68,7 @@ static func decode(crew, data: PackedByteArray) -> void:
 		var i := flags & 15
 		var grounded := bool(flags & 16)
 		var w_idx := (flags >> 5) & 3
+		var burning := bool(flags & 128)
 		var kit_idx := data[offset + 1] & 127
 		var phase_idx := data[offset + 2]
 		if i >= crew.members.size() or kit_idx >= Skeleton.KITS.size() or phase_idx >= PHASES.size():
@@ -92,6 +95,7 @@ static func decode(crew, data: PackedByteArray) -> void:
 		anim.draw = raw_draw if anim.phase == "ABILITY" else raw_draw * 0.001
 		skel.apply_replica_state(pos, vel, yaw, grounded, hp, WEAPONS[w_idx], anim)
 		skel.set_time_left(crew.left)
+		MinionImmolation.sync(skel, crew.caster, MinionImmolation.DEFAULT_BASE_RADIUS, 1.0, 1 if burning else 0)
 	for i in crew.members.size():
 		if crew.members[i] != null and not (present & (1 << i)):
 			crew._drop(i)

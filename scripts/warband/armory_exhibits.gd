@@ -3,6 +3,7 @@ extends RefCounted
 ## The hand resources are baked offline from the equipped models.
 const State = preload("res://scripts/player_state.gd")
 const Goods = preload("res://scripts/warband/armory_goods.gd")
+const WeaponArt = preload("res://scripts/weapon_art.gd")
 const ENVELOPE := Vector3(1.4, 2.05, 1.0)
 
 const HAND_DIR := "res://assets/props/armory_hands"
@@ -50,6 +51,8 @@ static func ready_to_mount(id: String) -> bool:
 	if _hands.has(id):
 		return true
 	var path := HAND_DIR.path_join(id + ".res")
+	if not ResourceLoader.exists(path) and WeaponArt.has_model(id):
+		return true
 	if not _requests.has(id):
 		if ResourceLoader.load_threaded_request(path, "MeshLibrary") != OK:
 			return true # the builder reports a missing resource
@@ -70,8 +73,20 @@ static func build_hand(item_id: String, row: Dictionary, mounted: bool = false) 
 	var library: MeshLibrary = _hands.get(item_id)
 	if library == null:
 		var path := HAND_DIR.path_join(item_id + ".res")
-		library = (ResourceLoader.load_threaded_get(path) if _requests.erase(item_id) else load(path)) as MeshLibrary
+		if ResourceLoader.exists(path):
+			library = (ResourceLoader.load_threaded_get(path) if _requests.erase(item_id) else load(path)) as MeshLibrary
 		if library == null:
+			if WeaponArt.has_model(item_id):
+				var holder := Node3D.new()
+				holder.name = "MountedPiece" if mounted else "LoosePiece"
+				var view := MeshInstance3D.new()
+				view.name = "ProceduralModel"
+				view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				view.mesh = WeaponArt.model(item_id)
+				# Procedural weapons run along -Z; orient upright (+Y) with +Z display face.
+				view.rotation.x = PI * 0.5
+				holder.add_child(view)
+				return holder
 			push_error("Missing armory hand resource: " + path)
 			return null
 		_hands[item_id] = library

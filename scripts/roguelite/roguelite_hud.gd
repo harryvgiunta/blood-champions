@@ -164,6 +164,14 @@ var _hostile_label: Label
 var _purse_label: Label
 var _luck_label: Label
 var _weapon_label: Label
+var _overheat_label: Label
+var _meatball_label: Label
+var _warthog_label: Label
+var _orbit_label: Label
+var _ossuary_label: Label
+var _avatar_label: Label
+var _mace_kb_label: Label
+var _liar_label: Label
 var _risk_label: Label
 var _hotkey_bar: HBoxContainer
 var _hotkey_widgets: Dictionary = {}
@@ -215,6 +223,7 @@ var _gear_choice_pending := false
 var _gear_choice_count := 0
 var _shop_buttons: Array[Button] = []
 var _last_biome := ""
+var _last_loop := -1
 var _last_level := -1
 var _last_island := -1
 var _last_stop := ""
@@ -292,6 +301,22 @@ func _build() -> void:
 	_luck_label.hide()
 	_weapon_label = _ledger_label(ledger, 15, INK)
 	_weapon_label.hide()
+	_overheat_label = _ledger_label(ledger, 15, Color("ff9442"))
+	_overheat_label.hide()
+	_meatball_label = _ledger_label(ledger, 15, Color("d978ff"))
+	_meatball_label.hide()
+	_warthog_label = _ledger_label(ledger, 15, Color("ff9a38"))
+	_warthog_label.hide()
+	_orbit_label = _ledger_label(ledger, 15, Color("76eaff"))
+	_orbit_label.hide()
+	_ossuary_label = _ledger_label(ledger, 15, Color("c9a4ff"))
+	_ossuary_label.hide()
+	_avatar_label = _ledger_label(ledger, 15, Color("e6f2ff"))
+	_avatar_label.hide()
+	_mace_kb_label = _ledger_label(ledger, 15, Color("cdeeff"))
+	_mace_kb_label.hide()
+	_liar_label = _ledger_label(ledger, 15, Color("ff9e9e"))
+	_liar_label.hide()
 	_risk_label = _ledger_label(ledger, 14, Color(1.0, 0.74, 0.42))
 	_risk_label.hide()
 
@@ -692,6 +717,22 @@ func _refresh() -> void:
 			_hotkey_bar.hide()
 		if is_instance_valid(_weapon_label):
 			_weapon_label.hide()
+		if is_instance_valid(_overheat_label):
+			_overheat_label.hide()
+		if is_instance_valid(_meatball_label):
+			_meatball_label.hide()
+		if is_instance_valid(_warthog_label):
+			_warthog_label.hide()
+		if is_instance_valid(_orbit_label):
+			_orbit_label.hide()
+		if is_instance_valid(_ossuary_label):
+			_ossuary_label.hide()
+		if is_instance_valid(_avatar_label):
+			_avatar_label.hide()
+		if is_instance_valid(_mace_kb_label):
+			_mace_kb_label.hide()
+		if is_instance_valid(_liar_label):
+			_liar_label.hide()
 		return
 	_refresh_level()
 	var local = _local_player()
@@ -753,6 +794,7 @@ func _refresh_level() -> void:
 	var chest: Variant = contract.get("chest")
 	var doubled := chest is Dictionary and int(chest.get("mult", 1)) > 1 and not bool(director.boss_level)
 	var level: int = director.level
+	var loop_n: int = int(director.get("loop_count")) if director.get("loop_count") != null else 0
 	var island := int(director.stage_index) + 1
 	var risk := ""
 	var risk_short := ""
@@ -772,8 +814,9 @@ func _refresh_level() -> void:
 		else:
 			risk = "RISK: %sLEVEL%s" % [mult_tag, tier_tag]
 			risk_short = "%d× Risk" % r_mult if r_mult >= 2 else "Risk"
-	if biome_changed or level != _last_level or island != _last_island or stop != _last_stop \
+	if biome_changed or loop_n != _last_loop or level != _last_level or island != _last_island or stop != _last_stop \
 			or trial != _last_trial or doubled != _last_double or risk != _last_risk:
+		_last_loop = loop_n
 		_last_level = level
 		_last_island = island
 		_last_stop = stop
@@ -781,8 +824,13 @@ func _refresh_level() -> void:
 		_last_double = doubled
 		_last_risk = risk
 		var region: String = "BLOOD ARENA" if biome == "arena" else str(RogueliteStage.biome(director.run_biome_id).region)
-		_wave_label.text = "%s   /   FLOOR %02d / %d" % [region, level, RunDirector.FINAL_LEVEL]
+		if loop_n > 0:
+			_wave_label.text = "LOOP %d  ·  %s   /   FLOOR %02d / %d" % [loop_n, region, level, RunDirector.FINAL_LEVEL]
+		else:
+			_wave_label.text = "%s   /   FLOOR %02d / %d" % [region, level, RunDirector.FINAL_LEVEL]
 		var tags := PackedStringArray()
+		if loop_n > 0:
+			tags.append("LOOP %d · %.1f× SWARMS" % [loop_n, float(director.loop_swarm_mult())])
 		if biome == "arena":
 			tags.append("2× GOLD BONUS")
 		if not stop.is_empty():
@@ -873,17 +921,26 @@ func _show_recap(receipt: Dictionary, previous_best: int, banked_keys: int) -> v
 	if director.is_running():
 		return
 	_refresh() # Retire the combat plate even on a guest between physics ticks.
-	_recap_title.text = "Victory — Black Sanctuary conquered" if receipt.get("reason") == "victory" else "The band has fallen"
+	var loop_n := int(receipt.get("loop", 0))
 	var reached := int(receipt.level)
-	_recap_floor.text = "Floor %d   ·   %s" % [reached, RunDirector.floor_name(str(receipt.biome)).capitalize()]
+	var eff_reached := int(receipt.get("effective_level", reached + loop_n * RunDirector.FINAL_LEVEL))
+	if receipt.get("reason") == "victory":
+		_recap_title.text = "Victory — Loop %d Conquered!" % loop_n if loop_n > 0 else "Victory — Black Sanctuary conquered"
+	else:
+		_recap_title.text = "The band has fallen  ·  Loop %d" % loop_n if loop_n > 0 else "The band has fallen"
+	if loop_n > 0:
+		_recap_floor.text = "Loop %d · Floor %d (Depth %d)   ·   %s" % [
+			loop_n, reached, eff_reached, RunDirector.floor_name(str(receipt.biome)).capitalize()]
+	else:
+		_recap_floor.text = "Floor %d   ·   %s" % [reached, RunDirector.floor_name(str(receipt.biome)).capitalize()]
 	_recap_record.visible = previous_best >= 0
 	if previous_best >= 0:
 		var record := "Best remains floor %d" % previous_best
-		if reached > previous_best:
+		if eff_reached > previous_best:
 			record = "New depth record   ·   previously floor %d" % previous_best \
 				if previous_best > 0 else "New depth record   ·   first recorded floor"
-		elif reached == previous_best:
-			record = "Depth record tied   ·   floor %d" % reached
+		elif eff_reached == previous_best:
+			record = "Depth record tied   ·   floor %d" % eff_reached
 		_recap_record.text = record
 	_recap_kills.text = str(int(receipt.kills))
 	var local_run = _local_player()
@@ -1026,8 +1083,9 @@ func _open_gear_choice(serial: int, chest: Node3D, offers: Array, title: String,
 		var cur_text := "Current Weapon: %s  (%s)" % [
 			GearStats.display_name(cur_wep), GearStats.archetype_label(cur_wep_id)]
 		if not cur_off.is_empty():
-			cur_text = "Dual Wielding: %s  +  %s" % [
-				GearStats.display_name(cur_wep), GearStats.display_name(cur_off)]
+			var off_label := "Weapon + Shield" if RunPlayer.is_shield_id(str(cur_off.get("item_id", ""))) else "Dual Wielding"
+			cur_text = "%s: %s  +  %s" % [
+				off_label, GearStats.display_name(cur_wep), GearStats.display_name(cur_off)]
 		var cmp := _ledger_label(col, 14, MUTED, cur_text)
 		cmp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
@@ -1050,7 +1108,7 @@ func _open_gear_choice(serial: int, chest: Node3D, offers: Array, title: String,
 		var replaces_starter_armor := false
 		var cur_slot_name := ""
 		if not is_wep and is_instance_valid(local_run):
-			var worn_run: Dictionary = local_run.armor_piece(slot_s)
+			var worn_run: Dictionary = local_run.off_weapon_piece if slot_s == GearStats.SHIELD_SLOT else local_run.armor_piece(slot_s)
 			if worn_run.is_empty():
 				if slot_s in Armor.SLOTS:
 					replaces_starter_armor = true
@@ -1094,6 +1152,8 @@ func _open_gear_choice(serial: int, chest: Node3D, offers: Array, title: String,
 		if not is_wep and slot_s in Armor.SLOTS:
 			meta += "\n%s%% %s guard" % [String.num(Armor.reduction_for(piece.set, slot_s) * 100.0, 1),
 				"head" if slot_s == "head" else "body"]
+		elif slot_s == GearStats.SHIELD_SLOT:
+			meta += "\nOff-hand shield · Pairs with 1H weapons"
 		var terms := "\n".join(GearStats.lines(piece.get("stats", {}), piece))
 		var card := Card.new()
 		card.compose(GearStats.display_name(piece), meta, terms,
@@ -1564,17 +1624,125 @@ func _refresh_weapon_and_hotkeys(local) -> void:
 	if not is_instance_valid(local):
 		if is_instance_valid(_hotkey_bar): _hotkey_bar.hide()
 		if is_instance_valid(_weapon_label): _weapon_label.hide()
+		if is_instance_valid(_overheat_label): _overheat_label.hide()
+		if is_instance_valid(_meatball_label): _meatball_label.hide()
+		if is_instance_valid(_warthog_label): _warthog_label.hide()
+		if is_instance_valid(_orbit_label): _orbit_label.hide()
+		if is_instance_valid(_ossuary_label): _ossuary_label.hide()
+		if is_instance_valid(_avatar_label): _avatar_label.hide()
+		if is_instance_valid(_mace_kb_label): _mace_kb_label.hide()
+		if is_instance_valid(_liar_label): _liar_label.hide()
 		return
 	var piece: Dictionary = local.ensure_weapon_piece()
 	if not piece.is_empty():
 		var rar := str(piece.get("rarity", "common"))
 		var col := GearStats.UNIQUE_COLOR if rar == GearStats.RARITY_UNIQUE else ArmorLoot.colour_of(piece)
 		var star := "★ " if rar == GearStats.RARITY_UNIQUE else ""
-		_weapon_label.text = "%s%s  [%s]" % [star, GearStats.display_name(piece), GearStats.archetype_label(str(piece.item_id))]
+		var off_suffix := ""
+		if local.has_shield_equipped() and not local.off_weapon_piece.is_empty():
+			off_suffix = "  +  %s" % GearStats.display_name(local.off_weapon_piece)
+		_weapon_label.text = "%s%s  [%s]%s" % [star, GearStats.display_name(piece), GearStats.archetype_label(str(piece.item_id)), off_suffix]
 		_weapon_label.add_theme_color_override("font_color", col)
 		_weapon_label.show()
 	else:
 		_weapon_label.hide()
+	if is_instance_valid(_overheat_label):
+		var oh_stacks := int(local.overheat_stacks()) if local.has_method("overheat_stacks") else 0
+		var oh_max := int(local.overheat_max_stacks()) if local.has_method("overheat_max_stacks") else 0
+		if oh_stacks > 0 and oh_max > 0:
+			var pct := roundi(float(local.overheat_attack_speed_bonus()) * 100.0)
+			var critical := oh_stacks >= oh_max - 1
+			_overheat_label.text = "OVERHEAT  %d / %d  (+%d%% ATK SPD)%s" % [
+				oh_stacks, oh_max, pct, "  ·  CRITICAL!" if critical else ""]
+			_overheat_label.add_theme_color_override("font_color", Color("ff5828") if critical else Color("ffaa44"))
+			_overheat_label.show()
+		else:
+			_overheat_label.hide()
+	if is_instance_valid(_meatball_label):
+		var mb_count := int(local.meatball_count()) if local.has_method("meatball_count") else 0
+		if mb_count > 0:
+			var sz_pct := roundi((float(local.meatball_size_multiplier()) - 1.0) * 100.0)
+			var dmg_pct := roundi(float(local.meatball_blunt_bonus()) * 100.0)
+			_meatball_label.text = "MEATBALL  %d %s  (+%d%% SIZE · +%d%% BLUNT · SCROLL TO YEET!)" % [
+				mb_count, "BODY" if mb_count == 1 else "BODIES", sz_pct, dmg_pct]
+			_meatball_label.add_theme_color_override("font_color", Color("ff6be6") if mb_count >= 6 else Color("d978ff"))
+			_meatball_label.show()
+		else:
+			_meatball_label.hide()
+	if is_instance_valid(_warthog_label):
+		var wh_on: bool = local.has_method("warthog_active") and bool(local.warthog_active())
+		if wh_on:
+			var spd: float = float(local.warthog_speed())
+			var mult: float = float(local.warthog_speed_damage_multiplier())
+			var low_g: float = float(local.body.low_gravity_left) if is_instance_valid(local.body) else 0.0
+			var dump_active: bool = local.warthog_dump != null and bool(local.warthog_dump.active)
+			var dump_cd: float = float(local.warthog_dump.cooldown_left) if local.warthog_dump != null else 0.0
+			var tag := "BRRRT! LOW-G %.1fs" % low_g if (dump_active or low_g > 0.05) else (
+				"SCROLL: MAG DUMP READY" if dump_cd <= 0.05 else "MAG DUMP %.1fs" % dump_cd)
+			_warthog_label.text = "WARTHOG  %.1f m/s (%.2fx RAILGUN)  ·  %s" % [spd, mult, tag]
+			_warthog_label.add_theme_color_override("font_color", Color("ff5c28") if (dump_active or spd >= 14.0) else Color("ffaa48"))
+			_warthog_label.show()
+		else:
+			_warthog_label.hide()
+	if is_instance_valid(_orbit_label):
+		var orb_n := int(local.spectral_orbit_count()) if local.has_method("spectral_orbit_count") else 0
+		var orb_t := float(local.spectral_orbit_time_left()) if local.has_method("spectral_orbit_time_left") else 0.0
+		if orb_n > 0 or orb_t > 0.05:
+			var status := "GYROSCOPE %.1fs" % orb_t if orb_t > 0.05 else "DECAYING"
+			_orbit_label.text = "SPECTRAL ORBIT  %d %s  ·  %s" % [
+				orb_n, "BLADE" if orb_n == 1 else "BLADES", status]
+			_orbit_label.add_theme_color_override("font_color", Color("ffd966") if orb_n >= 40 else Color("76eaff"))
+			_orbit_label.show()
+		else:
+			_orbit_label.hide()
+	if is_instance_valid(_ossuary_label):
+		var os_cap := int(local.ossuary_chain_cap()) if local.has_method("ossuary_chain_cap") else 0
+		if os_cap > 0:
+			var os_cur := int(local.ossuary_tethered_count()) if local.has_method("ossuary_tethered_count") else 0
+			var os_pct := roundi(float(local.ossuary_spell_damage_bonus()) * 100.0) if local.has_method("ossuary_spell_damage_bonus") else 0
+			var tail := "  ·  KILL TO TETHER" if os_cur == 0 else ("  ·  MAX CHAINS" if os_cur >= os_cap else "")
+			_ossuary_label.text = "OSSUARY CHAINS  %d / %d CORPSES  (+%d%% SPELL DMG%s)" % [
+				os_cur, os_cap, os_pct, tail]
+			_ossuary_label.add_theme_color_override("font_color", Color("c9a4ff") if os_cur > 0 else Color("8c829e"))
+			_ossuary_label.show()
+		else:
+			_ossuary_label.hide()
+	if is_instance_valid(_avatar_label):
+		var av_left := float(local.body.skill_effects.avatar_left) if (is_instance_valid(local.body) and local.body.skill_effects != null) else 0.0
+		if av_left > 0.05:
+			_avatar_label.text = "AVATAR RAMPAGE  %.1fs  (UNCONTROLLED · +300%% DMG · UNSTOPPABLE!)" % av_left
+			_avatar_label.show()
+		else:
+			_avatar_label.hide()
+	if is_instance_valid(_mace_kb_label):
+		var has_kb := bool(local.has_mace_knockback_build()) if local.has_method("has_mace_knockback_build") else false
+		if has_kb:
+			if bool(local.mace_knockback_active()):
+				var pct := roundi(float(local.mace_launch_chance()) * 100.0)
+				var kb_x := float(local.mace_knockback_speed_mult())
+				var lspd := roundi(float(local.mace_launch_speed()))
+				_mace_kb_label.text = "GRAND SLAM  %d%% LAUNCH  ·  %.1fx KB (%d m/s FROM ATK SPD)" % [pct, kb_x, lspd]
+				_mace_kb_label.add_theme_color_override("font_color", Color("cdeeff"))
+			else:
+				_mace_kb_label.text = "GRAND SLAM  (EQUIP A 2H MACE TO ACTIVATE)"
+				_mace_kb_label.add_theme_color_override("font_color", Color("8a96a3"))
+			_mace_kb_label.show()
+		else:
+			_mace_kb_label.hide()
+	if is_instance_valid(_liar_label):
+		if local.has_method("has_any_liar") and bool(local.has_any_liar()):
+			var hand_l := "right" if bool(local.hand_has_liar("right")) else "left"
+			var l_hits := int(local.liar_hits(hand_l))
+			var l_mult := float(local.liar_length_mult(hand_l))
+			var l_pct := roundi(float(local.liar_bleed_bonus(hand_l)) * 100.0)
+			var l_base := float(local.body.rig.melee_reach(hand_l)) if (is_instance_valid(local.body) and is_instance_valid(local.body.rig)) else 1.35
+			var l_ft := roundi(l_base * l_mult * 3.28084)
+			_liar_label.text = "THE LIAR  %d %s  ·  %.2fx LENGTH (%dft)  ·  +%d%% BLEED & CLEAVE" % [
+				l_hits, "HIT" if l_hits == 1 else "HITS", l_mult, l_ft, l_pct]
+			_liar_label.add_theme_color_override("font_color", Color("ffd466") if l_ft >= 35 else Color("ff9e9e"))
+			_liar_label.show()
+		else:
+			_liar_label.hide()
 
 	var hide_bar := open_panels() or draft_open()
 	_hotkey_bar.visible = not hide_bar
@@ -1681,6 +1849,8 @@ func _gear_card(ware: Dictionary, runner) -> Card:
 	elif not is_wep and piece.slot in Armor.SLOTS:
 		var guard := String.num(Armor.reduction_for(piece.set, piece.slot) * 100.0, 1)
 		meta += "\n%s%% %s guard" % [guard, "head" if piece.slot == "head" else "body"]
+	elif str(piece.get("slot", "")) == GearStats.SHIELD_SLOT:
+		meta += "\nOff-hand shield · Pairs with 1H weapons"
 	var terms := "\n".join(GearStats.lines(piece.stats, piece))
 	var card := Card.new()
 	card.compose(GearStats.display_name(piece), meta, terms,

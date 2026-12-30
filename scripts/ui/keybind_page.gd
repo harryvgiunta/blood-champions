@@ -73,7 +73,7 @@ const MOVEMENT := """Hold Q to strafe left.    Hold E to strafe right.
 On the ground, hold Q or E and press Shift + Space to dive that way."""
 const FOOTNOTE := """Space: jump.    Shift + Space: roll on the ground.    In midair, either uses an air jump.
 Shift + LMB: weapon-specific cuts.    Ctrl + Wheel: zoom.    Hold X: sell ground loot.
-Wheel: up to stab, down for overhead. Two-handed melee: 2x overhead either way.
+Wheel: up to stab, down for overhead. Two-handed melee: 2x overhead (spears: up thrusts).
 Dual: wheel guards for 1s. Main-hand dagger: wheel up for a fast stab instead.
 Bow: hold RMB for 3 arrows (3x stamina). Wheel: +/- nocks (-10% each, reset on shot).
 Staff: LMB swings, RMB casts, wheel overheads.    F / G / 1-4: Lectern skills (unlocked with gold)."""
