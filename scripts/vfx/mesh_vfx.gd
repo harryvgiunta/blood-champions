@@ -9,9 +9,13 @@ const SMOKE_TEX = preload("res://assets/vfx/smoke_8x1.png")
 const LAMPS := &"ability_spill_light"
 const EMITTERS := &"mesh_vfx_emitters"
 const EFFECTS := &"mesh_vfx_assemblies"
-const MAX_LIGHTS := 4
+const MAX_LIGHTS := 3
+const MAX_IMPACTS := 18
+const MAX_EMITTERS := 28
 static var _process_stock: Dictionary = {}
 static var _spark_paints: Dictionary = {}
+static var _cloud_mats: Dictionary = {}
+static var _recent_impacts: Array[Dictionary] = []
 static var _scale_curve: CurveTexture
 static var _billow_quad: QuadMesh
 static var _flame_mats: Dictionary = {}
@@ -141,8 +145,17 @@ class Charge extends Node3D:
 		swirl.rotation.y = -age * 4.5
 		if lamp != null: lamp.light_energy = 0.12 + 0.5 * t * t
 
-static func _light(parent: Node3D, colour: Color, energy: float, reach: float) -> OmniLight3D:
-	if parent.get_tree().get_node_count_in_group(LAMPS) >= MAX_LIGHTS: return null
+static func _light(parent: Node3D, colour: Color, energy: float, reach: float, priority := false) -> OmniLight3D:
+	var tree := parent.get_tree() if is_instance_valid(parent) else null
+	if tree != null:
+		var lamps := tree.get_nodes_in_group(LAMPS)
+		if lamps.size() >= MAX_LIGHTS:
+			if not priority:
+				return null
+			var oldest := lamps[0]
+			if is_instance_valid(oldest):
+				oldest.remove_from_group(LAMPS)
+				oldest.queue_free()
 	var lamp := OmniLight3D.new()
 	lamp.name = "GroundingLight"
 	lamp.light_color = colour
@@ -166,6 +179,27 @@ static func _flash(parent: Node3D, colour: Color, size: float) -> MeshInstance3D
 	return star
 
 static func particles(parent: Node3D, mesh_id: String, colour: Color, options := {}) -> GPUParticles3D:
+	var tree := parent.get_tree() if is_instance_valid(parent) else null
+	var busy := tree.get_node_count_in_group(EMITTERS) if tree != null else 0
+	if busy >= MAX_EMITTERS:
+		var stub := GPUParticles3D.new()
+		stub.name = "Accents_Stub"
+		stub.amount = 1
+		stub.lifetime = maxf(0.05, float(options.get("life", 0.2)))
+		stub.one_shot = bool(options.get("one_shot", true))
+		stub.emitting = false
+		stub.visible = false
+		stub.material_override = Stock.material(colour)
+		stub.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(stub)
+		if stub.one_shot:
+			var tw := stub.create_tween()
+			tw.tween_interval(stub.lifetime)
+			tw.tween_callback(func() -> void:
+				if is_instance_valid(stub):
+					stub.finished.emit()
+					stub.queue_free())
+		return stub
 	if _scale_curve == null:
 		var curve := Curve.new()
 		curve.max_value = 1.2
@@ -175,9 +209,9 @@ static func particles(parent: Node3D, mesh_id: String, colour: Color, options :=
 	var p := GPUParticles3D.new()
 	p.name = "Accents_" + mesh_id
 	p.emitting = false
-	p.amount = clampi(int(options.get("amount", 18)), 1, 48)
-	var busy := parent.get_tree().get_node_count_in_group(EMITTERS)
-	if busy >= 96: p.amount = maxi(3, p.amount / (4 if busy >= 192 else 2))
+	p.amount = clampi(int(options.get("amount", 18)), 1, 32)
+	if busy >= 16:
+		p.amount = maxi(3, p.amount / 2)
 	p.lifetime = float(options.get("life", 0.65))
 	p.one_shot = bool(options.get("one_shot", true))
 	p.explosiveness = 1.0 if p.one_shot else 0.0
@@ -419,6 +453,9 @@ static func spawn_fire_puffs(parent: Node3D, colour: Color, radius: float,
 		flame_count := 14, smoke_count := 8) -> void:
 	if DisplayServer.get_name() == "headless" or not is_instance_valid(parent):
 		return
+	var tree := parent.get_tree()
+	if tree != null and tree.get_node_count_in_group(EMITTERS) >= MAX_EMITTERS:
+		return
 	_ensure_billow_assets()
 	var r := clampf(radius, 0.45, 5.5)
 	if flame_count > 0:
@@ -426,7 +463,7 @@ static func spawn_fire_puffs(parent: Node3D, colour: Color, radius: float,
 		flames.name = "FireBillows"
 		flames.mesh = _billow_quad
 		flames.material_override = _flame_material(colour)
-		flames.amount = clampi(flame_count, 4, 28)
+		flames.amount = clampi(flame_count, 4, 18)
 		flames.lifetime = clampf(0.44 + r * 0.08, 0.44, 0.80)
 		flames.lifetime_randomness = 0.26
 		flames.one_shot = true
@@ -451,13 +488,14 @@ static func spawn_fire_puffs(parent: Node3D, colour: Color, radius: float,
 		flames.position = Vector3.UP * (r * 0.44)
 		flames.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(flames)
+		flames.add_to_group(EMITTERS)
 		flames.emitting = true
 	if smoke_count > 0:
 		var smoke := CPUParticles3D.new()
 		smoke.name = "BlastSmoke"
 		smoke.mesh = _billow_quad
 		smoke.material_override = _smoke_mat
-		smoke.amount = clampi(smoke_count, 3, 20)
+		smoke.amount = clampi(smoke_count, 3, 12)
 		smoke.lifetime = clampf(0.68 + r * 0.12, 0.68, 1.18)
 		smoke.lifetime_randomness = 0.26
 		smoke.one_shot = true
@@ -482,6 +520,7 @@ static func spawn_fire_puffs(parent: Node3D, colour: Color, radius: float,
 		smoke.position = Vector3.UP * (r * 0.48)
 		smoke.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(smoke)
+		smoke.add_to_group(EMITTERS)
 		smoke.emitting = true
 
 static func _build_cloud_mesh() -> ArrayMesh:
@@ -490,20 +529,15 @@ static func _build_cloud_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var lobes := [
-		[Vector3(0.0, 0.36, 0.0), Vector3(0.58, 0.56, 0.58), 0.7],
-		[Vector3(0.46, 0.25, 0.14), Vector3(0.44, 0.38, 0.42), 1.9],
-		[Vector3(-0.44, 0.28, 0.22), Vector3(0.42, 0.40, 0.44), 3.1],
-		[Vector3(0.14, 0.26, -0.46), Vector3(0.45, 0.37, 0.41), 4.4],
-		[Vector3(-0.34, 0.24, -0.36), Vector3(0.40, 0.36, 0.40), 5.8],
-		[Vector3(0.28, 0.22, 0.42), Vector3(0.39, 0.34, 0.41), 7.2],
-		[Vector3(-0.10, 0.20, 0.46), Vector3(0.36, 0.32, 0.37), 8.5],
-		[Vector3(0.20, 0.66, -0.14), Vector3(0.40, 0.42, 0.38), 9.9],
-		[Vector3(-0.22, 0.62, 0.16), Vector3(0.37, 0.40, 0.36), 11.3],
-		[Vector3(0.02, 0.84, 0.04), Vector3(0.34, 0.37, 0.34), 12.7],
-		[Vector3(-0.42, 0.48, -0.06), Vector3(0.33, 0.35, 0.32), 14.1],
+		[Vector3(0.0, 0.38, 0.0), Vector3(0.62, 0.58, 0.62), 0.7],
+		[Vector3(0.46, 0.25, 0.14), Vector3(0.46, 0.40, 0.44), 1.9],
+		[Vector3(-0.44, 0.28, 0.22), Vector3(0.44, 0.42, 0.46), 3.1],
+		[Vector3(0.14, 0.26, -0.46), Vector3(0.46, 0.38, 0.42), 4.4],
+		[Vector3(-0.34, 0.24, -0.36), Vector3(0.42, 0.38, 0.42), 5.8],
+		[Vector3(0.02, 0.80, 0.04), Vector3(0.38, 0.40, 0.38), 12.7],
 	]
-	var rings := 10
-	var segs := 16
+	var rings := 5
+	var segs := 8
 	for lobe_def: Array in lobes:
 		var c: Vector3 = lobe_def[0]
 		var r: Vector3 = lobe_def[1]
@@ -542,17 +576,58 @@ static func _build_cloud_mesh() -> ArrayMesh:
 	return _cloud_mesh
 
 static func _cloud_material(colour: Color) -> ShaderMaterial:
-	var m := ShaderMaterial.new()
-	m.shader = EnergyShader
-	m.set_shader_parameter(&"tint", colour)
-	m.set_shader_parameter(&"shadow_ink", Color.from_hsv(fposmod(colour.h - 0.04, 1.0), 0.90, 0.36))
-	m.set_shader_parameter(&"noise_tex", NOISE_TEX)
-	m.set_shader_parameter(&"rune_tex", RUNE_TEX)
-	m.set_shader_parameter(&"fade_mul", 1.0)
-	return m
+	var key := "%d:%d:%d" % [roundi(colour.r * 24.0), roundi(colour.g * 24.0), roundi(colour.b * 24.0)]
+	if not _cloud_mats.has(key):
+		if _cloud_mats.size() >= 64:
+			_cloud_mats.clear()
+		var m := ShaderMaterial.new()
+		m.shader = EnergyShader
+		m.set_shader_parameter(&"tint", colour)
+		m.set_shader_parameter(&"shadow_ink", Color.from_hsv(fposmod(colour.h - 0.04, 1.0), 0.90, 0.36))
+		m.set_shader_parameter(&"noise_tex", NOISE_TEX)
+		m.set_shader_parameter(&"rune_tex", RUNE_TEX)
+		m.set_shader_parameter(&"fade_mul", 1.0)
+		_cloud_mats[key] = m
+	return _cloud_mats[key]
 
 static func impact(parent: Node3D, at: Vector3, colour: Color, radius := 1.0,
 		normal := Vector3.UP, terrain := false) -> Assembly:
+	var tree := parent.get_tree() if is_instance_valid(parent) else null
+	if tree != null:
+		var now_ms := Time.get_ticks_msec()
+		# Coalesce overlapping rapid AoE explosions within 2.0m / 70ms to prevent VFX snowstorms!
+		var kept: Array[Dictionary] = []
+		var dup := false
+		for rec: Dictionary in _recent_impacts:
+			if now_ms - int(rec.t) <= 70:
+				kept.append(rec)
+				if (rec.at as Vector3).distance_squared_to(at) <= 4.0:
+					dup = true
+		_recent_impacts = kept
+		var active_n := tree.get_node_count_in_group(EFFECTS)
+		if dup and radius < 2.0 and active_n >= 6:
+			# Coalesced tiny duplicate hit: return a zero-draw hidden stub so callers never null-deref.
+			var stub := Assembly.new()
+			stub.name = "MeshImpactStub"
+			stub.radius = maxf(radius, 0.35)
+			stub.seconds = 0.05
+			stub.core_seconds = 0.05
+			stub.visible = false
+			parent.add_child(stub)
+			stub.global_position = at
+			stub.core = MeshInstance3D.new()
+			stub.core.name = "Core"
+			stub.core.visible = false
+			stub.core.material_override = Stock.material(colour)
+			stub.add_child(stub.core)
+			return stub
+		if active_n >= MAX_IMPACTS:
+			for old_node in tree.get_nodes_in_group(EFFECTS):
+				if old_node is Assembly and is_instance_valid(old_node):
+					old_node.remove_from_group(EFFECTS)
+					old_node.queue_free()
+					break
+		_recent_impacts.append({"at": at, "t": now_ms})
 	var root := Assembly.new()
 	root.name = "MeshImpact"
 	root.radius = maxf(radius, 0.35)
@@ -600,9 +675,14 @@ static func impact(parent: Node3D, at: Vector3, colour: Color, radius := 1.0,
 		"size": 0.52, "speed": minf(radius * 3.2, 8.0), "spread": 78.0})
 	particles(root, "sharp_splinter", colour, {"amount": 12, "life": 0.75,
 		"size": 0.24, "speed": minf(radius * 2.2, 6.2), "spread": 85.0})
-	var tail := particles(root, "diamond_ember", colour, {"amount": 12, "life": 1.15,
+	var tail := particles(root, "diamond_ember", colour, {"amount": 10, "life": 1.05,
 		"size": 0.13, "speed": 1.4, "gravity": Vector3.UP * 0.45, "spread": 74.0})
-	tail.finished.connect(root.queue_free, CONNECT_ONE_SHOT)
+	if tail != null:
+		tail.finished.connect(root.queue_free, CONNECT_ONE_SHOT)
+	else:
+		var tw := root.create_tween()
+		tw.tween_interval(root.seconds)
+		tw.tween_callback(root.queue_free)
 	return root
 
 ## A continuous ribbon layer; the owning ability supplies flash, accents and grounding.

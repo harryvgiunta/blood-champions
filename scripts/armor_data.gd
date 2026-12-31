@@ -17,27 +17,28 @@ const SLOTS := ["head", "chest", "hands", "legs", "feet"]
 const BODY_SLOTS := ["chest", "hands", "legs", "feet"]
 const SLOT_LABELS := {"head":"Head", "chest":"Chest", "hands":"Hands", "legs":"Legs", "feet":"Feet", "off":"Shield"}
 ## `naked` is what a prisoner in the wood actually wears - an old shirt and a
-## pair of shorts - and it guards nothing. The four forged sets and the salvage
-## kit sit on top of it. Order is the wire and HUD index, not a quality ranking.
-## Three bits per slot carry eight codes, so the six named sets and the two
-## spare codes are all that field can hold.
-const SET_IDS := ["leather", "mail", "plate", "cloth", "makeshift", "naked"]
-const SET_ABBREVIATIONS := ["LEA", "MAI", "PLA", "CLO", "MSH", "NAK"]
-## Three bits per slot fits the six sets with two codes left over for NONE. The
-## packed armour integer shares its field width with the shield bit, so a seventh
-## set would need that bit to move.
-const BITS_PER_SLOT := 3
+## pair of shorts - and it guards nothing. The four forged sets, the salvage
+## kit, and the five endgame biome unique sets sit on top of it. Order is the
+## wire and HUD index, not a quality ranking. Four bits per slot carry sixteen
+## codes, fitting all eleven named sets with codes 11..15 spare for NONE.
+const SET_IDS := ["leather", "mail", "plate", "cloth", "makeshift", "naked",
+	"briarwood", "hollow", "sanctuary", "causeway", "gorge"]
+const SET_ABBREVIATIONS := ["LEA", "MAI", "PLA", "CLO", "MSH", "NAK",
+	"BRI", "HOL", "SAN", "CAU", "GOR"]
+## Four bits per slot fits up to fifteen named sets plus NONE (0b1111). The
+## packed armour integer holds 5 slots (bits 0..19) plus the shield bit at 20.
+const BITS_PER_SLOT := 4
 const SLOT_MASK := (1 << BITS_PER_SLOT) - 1
 const PIECE_MASK := (1 << (5 * BITS_PER_SLOT)) - 1
 const SHIELD_BIT := 1 << (5 * BITS_PER_SLOT)
-## Empty slot. Three bits carry six set indexes, so every code above the sets
-## is empty and a negative value packs itself into those spare codes.
+## Empty slot. Four bits carry up to fifteen set indexes, so every code above
+## `SET_IDS.size()` is empty and a negative value packs into 0b1111.
 const NONE := -1
 
 ## Per set, in `SET_IDS` order: the helmet's figure against a head hit, and the
 ## body figure a complete four-piece body kit adds.
-const HEAD_REDUCTION := [0.20, 0.30, 0.50, 0.05, 0.20, 0.00]
-const BODY_REDUCTION := [0.10, 0.25, 0.30, 0.05, 0.10, 0.00]
+const HEAD_REDUCTION := [0.20, 0.30, 0.50, 0.05, 0.20, 0.00, 0.42, 0.48, 0.55, 0.50, 0.52]
+const BODY_REDUCTION := [0.10, 0.25, 0.30, 0.05, 0.10, 0.00, 0.28, 0.32, 0.36, 0.34, 0.35]
 ## Body pieces split that body figure 1 : 1 : 0.3 : 0.3 over chest, legs, hands
 ## and feet — a plate chest is 11.5%, its gauntlets 3.5% — so a mixed kit adds
 ## exactly the pieces worn and a full kit adds the row's body figure.

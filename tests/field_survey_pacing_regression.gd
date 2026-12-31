@@ -247,10 +247,11 @@ func _run() -> void:
 		return
 	check(director.run_seed == RUN_SEED and director.level == 1 and not director._roster.is_empty(),
 		"Duplicate press changed the opening roll")
-	# Start at the final forest floor; the next two real paid gates exercise
-	# both the biome handoff and a fresh layout within the cave block.
-	check(director.admin_goto_level(10).get("ok", false), "Could not reach the forest boundary")
-	for level in [11, 12]:
+	# Start at the final forest floor (Floor 5); the next two real paid gates exercise
+	# both a branching biome handoff and a fresh layout within the chosen act.
+	check(director.admin_goto_level(RunDirector.BOSS_EVERY).get("ok", false), "Could not reach the forest boundary")
+	var chosen_next_biome := ""
+	for level in [RunDirector.BOSS_EVERY + 1, RunDirector.BOSS_EVERY + 2]:
 		await settle()
 		director._free_mobs()
 		director.queue_clear()
@@ -260,12 +261,15 @@ func _run() -> void:
 		var serial := -1
 		for prop: Node3D in director._props:
 			var payload := Props.payload_of(prop)
-			if Props.prop_kind(prop) == "portal" and payload.get("biome") == "caves" \
-					and not bool(payload.get("market", false)):
-				serial = int(prop.get_meta("serial"))
-				hero.global_position = prop.global_position + Vector3.RIGHT * 1.5
-				break
-		check(serial >= 0, "Missing cave gate")
+			if Props.prop_kind(prop) == "portal" \
+					and not bool(payload.get("market", false)) \
+					and not bool(payload.get("optional", false)):
+				if chosen_next_biome.is_empty() or str(payload.get("biome", "")) == chosen_next_biome:
+					chosen_next_biome = str(payload.get("biome", ""))
+					serial = int(prop.get_meta("serial"))
+					hero.global_position = prop.global_position + Vector3.RIGHT * 1.5
+					break
+		check(serial >= 0, "Missing next biome gate")
 		if serial < 0: break
 		await settle()
 		await process_frame

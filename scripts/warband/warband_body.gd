@@ -120,6 +120,11 @@ var skill_f_id := Skills.DEFAULT_F:
 		_unbind_skill(previous)
 ## Customizable extra hotkeys for Lectern active skills (`rmb` for staves, plus `1`..`4`).
 var extra_skills: Dictionary = {"rmb": "", "1": "", "2": "", "3": "", "4": ""}
+## Active Fire Ray hold-to-channel slot (`""` when released) and channel flag.
+var fire_ray_held_slot := ""
+var fire_ray_channeling := false
+## True while holding Space during active Fly flight to ascend continuously.
+var fly_ascend := false
 var roll
 var slide
 var crouch: Crouch
@@ -388,6 +393,8 @@ func _ready() -> void:
 	# separation keeps bodies from stacking while allowing a close measure.
 	collision_mask = 1
 	floor_snap_length = 0.5
+	if is_boy:
+		max_slides = 2
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.3
 	capsule.height = 1.8
@@ -400,9 +407,15 @@ func _ready() -> void:
 	rig.player_hands = true
 	rig.off_weapon_active = false
 	rig.appearance = appearance
+	if is_boy:
+		rig.sparse_props = true
+		rig.minion_lod = true
+		rig.view_paced = true
+		rig.set_pose_stride(2)
 	add_child(rig)
 	_floor_query.collision_mask = 1
-	rig.set_ground_sampler(_floor_height)
+	if not is_boy:
+		rig.set_ground_sampler(_floor_height)
 	combat = Combat.new()
 	add_child(combat)
 	combat.setup(rig,position + Vector3(0,1.2,-20))
@@ -494,7 +507,15 @@ func _move_flight() -> void:
 	if _recoil_liftoff or (not air.grounded and is_on_floor()):
 		floor_snap_length = 0.0
 	_recoil_liftoff = false
-	move_and_slide()
+	if is_boy and is_on_floor() and not roll.active:
+		if ((Engine.get_physics_frames() + get_instance_id()) & 1) == 0:
+			velocity.x *= 2.0
+			velocity.z *= 2.0
+			move_and_slide()
+			velocity.x *= 0.5
+			velocity.z *= 0.5
+	else:
+		move_and_slide()
 	floor_snap_length = snap
 	if authoritative:
 		combat.after_strike_move(air.strike_flight, not air.grounded and is_on_floor())
@@ -1275,7 +1296,9 @@ func note_attack_landed(target: Node3D, hand: String,
 	if run != null:
 		run.melee_hit(target, hand, landed, crit, event, element, fire_share, self)
 	elif practice_elements != null and target.has_meta(&"admin_practice"):
-		practice_elements.apply(target, element, landed * (1.0 - fire_share), slot)
+		var staff_physical: bool = element == Elements.PHYSICAL and is_instance_valid(rig) and rig.staff_active
+		if not staff_physical:
+			practice_elements.apply(target, element, landed * (1.0 - fire_share), slot)
 		if fire_share > 0.0: practice_elements.apply(target, Elements.FIRE, landed * fire_share, slot)
 
 
@@ -1299,6 +1322,14 @@ func skill_for_slot(slot_key: String) -> String:
 
 
 ## Single authoritative entry point for casting a staff's primary (RMB) spell.
+## Returns true when this body currently holds a staff that can cast on Right Click
+## (either via an unlocked skill bound to `rmb` or a higher-tier staff's native spell).
+func has_staff_cast() -> bool:
+	if not is_instance_valid(rig) or not rig.staff_active:
+		return false
+	return not skill_for_slot("rmb").is_empty() or not AbilityRules.staff_cast(rig).is_empty()
+
+
 ## Shared by human players (tap & held RMB) and The Boys so clones can never
 ## diverge from the caster's equipped staff, starter pick, or Lectern RMB binding.
 func cast_staff_primary(world_node: Node3D, aim: Vector3) -> bool:
@@ -1306,6 +1337,9 @@ func cast_staff_primary(world_node: Node3D, aim: Vector3) -> bool:
 		return false
 	var rmb_skill := skill_for_slot("rmb")
 	var native_cast := AbilityRules.staff_cast(rig)
+	if rmb_skill.is_empty() and native_cast.is_empty():
+		# Starter Gnarled Staff has NO innate spell — player swings in melee until unlocking a spell.
+		return false
 	var run = bonus_run()
 	var legacy_run: bool = run != null and not run.ability_levels.is_empty()
 	if not legacy_run and not rmb_skill.is_empty() and rmb_skill != native_cast:
@@ -1313,6 +1347,10 @@ func cast_staff_primary(world_node: Node3D, aim: Vector3) -> bool:
 		if sw == null and run != null and is_instance_valid(run.director) and is_instance_valid(run.director.world):
 			sw = run.director.world
 		if is_instance_valid(sw):
+			if rmb_skill == "fire_ray":
+				if fire_ray_channeling:
+					return true
+				fire_ray_held_slot = "rmb"
 			return SkillRunner.launch_slot(sw, self, "rmb", aim)
 	if not is_boy and not legacy_run and is_instance_valid(roguelite) and is_instance_valid(roguelite.director) \
 			and roguelite.director.is_running() and not native_cast.is_empty() and Skills.valid(native_cast):
@@ -1330,9 +1368,7 @@ func cast_staff_primary(world_node: Node3D, aim: Vector3) -> bool:
 			return false
 		var b_rank := maxi(1, int(run.effective_skill_level(native_cast))) if (is_instance_valid(run) and run.has_method("effective_skill_level")) \
 			else maxi(1, int((get_meta(&"boy_skill_ranks", {}) as Dictionary).get(native_cast, int(get_meta(&"boy_level", 1)))))
-		var cdr := clampf(float(run.engine.stat("throw_cooldown_reduction")), -0.5, 0.7) if is_instance_valid(run) else 0.0
-		var cast_scale := maxf(0.35, float(run.spell_cast_scale())) if is_instance_valid(run) else 1.0
-		var cd := maxf(0.18, Skills.cooldown(native_cast, b_rank) * (1.0 - cdr) / cast_scale)
+		var cd := float(run.effective_skill_cooldown(native_cast, b_rank, 0.18)) if is_instance_valid(run) else maxf(0.18, Skills.cooldown(native_cast, b_rank))
 		set_meta(&"boy_rmb_until", now_s + cd)
 		return true
 	return combat.begin_staff()
@@ -2021,10 +2057,11 @@ func _step_body(delta: float, actors: Array) -> void:
 	Perf.begin("body.combat")
 	combat.advance(delta)
 	Perf.end()
-	Perf.begin("body.feet")
-	_bloody_feet.update(delta,self,rig)
-	_footsteps.update(delta,self,rig,is_local)
-	Perf.end()
+	if not is_boy:
+		Perf.begin("body.feet")
+		_bloody_feet.update(delta,self,rig)
+		_footsteps.update(delta,self,rig,is_local)
+		Perf.end()
 
 ## Use actual displacement for the stride but never turn into a shove. The
 ## camera's right axis is available on both the owning guest and the host.
@@ -2083,7 +2120,7 @@ func _resolve_motion(delta: float, travel: Vector3) -> Dictionary:
 	# knits back (13/s), so guarding is a timed trade, never a resting stance. The
 	# impact that the guard actually stops is charged separately in `_pay_guard`.
 	var stamina_rate: float = 0.0
-	if ability.locks_actions():
+	if ability.locks_actions() or fire_ray_channeling:
 		stamina_rate = 0.0
 	elif combat.blocking:
 		stamina_rate = -Stamina.GUARD_DRAIN_PER_SECOND
@@ -2131,17 +2168,54 @@ func _resolve_motion(delta: float, travel: Vector3) -> Dictionary:
 		record["cap"] = walk_speed
 	return record
 
+func _active_stage() -> Node3D:
+	if roguelite != null and is_instance_valid(roguelite):
+		var d = roguelite.get("director")
+		if is_instance_valid(d):
+			var st = d.get("stage")
+			if is_instance_valid(st) and st is Node3D:
+				return st
+	var tree := get_tree()
+	if tree != null:
+		var st := tree.get_first_node_in_group("roguelite_stage") as Node3D
+		if is_instance_valid(st):
+			return st
+	return null
+
+
+func _stage_surface(is_dashing: bool) -> Dictionary:
+	var st := _active_stage()
+	if st != null and st.has_method("surface_at"):
+		return st.surface_at(global_position, is_dashing)
+	return {}
+
+
 func _integrate(delta: float, record: Dictionary, actors: Array, replay := false) -> void:
 	var launching := jump_requested and air.can_jump() and not record.has("rooted")
 	var committed: Variant = record.get("replace")
+	var is_dashing: bool = bool(roll.active) or bool(slide.active) or bool(record.get("skill_travel", false))
+	var surf := _stage_surface(is_dashing)
+	var traction_scale := float(surf.get("traction_scale", 1.0))
+	var roll_boost := float(surf.get("roll_boost", 1.0))
+	var slide_boost := float(surf.get("slide_boost", 1.0))
+	var current_vel: Vector3 = surf.get("current_vel", Vector3.ZERO)
 	if record.has("flight"):
 		committed = record.flight
 	elif roll.active and not record.get("skill_travel", false) and not record.has("rooted"):
-		committed = roll.velocity()
+		committed = roll.velocity() * roll_boost
+		if roll.takeoff_pending and roll_boost > 1.01 and not replay:
+			var st := _active_stage()
+			if st != null and st.has_method("on_player_ice_dash"):
+				st.on_player_ice_dash(global_position, roll.direction)
+	elif slide.active and committed != null and slide_boost > 1.01:
+		committed = (committed as Vector3) * slide_boost
 	if committed != null:
 		var fixed: Vector3 = committed
 		velocity.x = fixed.x
 		velocity.z = fixed.z
+		if not current_vel.is_zero_approx() and not record.has("flight"):
+			velocity.x += current_vel.x
+			velocity.z += current_vel.z
 	elif launching and not air.grounded:
 		# Replace momentum once, from this frame's camera-relative WASD. A
 		# neutral press brakes straight up; replay uses the same recorded dir.
@@ -2162,9 +2236,13 @@ func _integrate(delta: float, record: Dictionary, actors: Array, replay := false
 				# Neighbours have moved by the time an ACK replays this frame.
 				record["pressure"] = pressure
 		target = (target + pressure).limit_length(walk_speed)
+		if not current_vel.is_zero_approx():
+			target += Vector2(current_vel.x, current_vel.z)
 		var planar_decel := 35.0
 		if recoil_air_left > 0.0:
 			planar_decel = 11.0 if air.grounded else 3.2
+		elif traction_scale < 0.99 and air.grounded:
+			planar_decel *= clampf(traction_scale, 0.15, 1.0)
 		var planar := Vector2(velocity.x, velocity.z).move_toward(target, planar_decel * delta)
 		velocity.x = planar.x
 		velocity.z = planar.y
@@ -3220,7 +3298,8 @@ func _process(delta: float) -> void:
 			_bloody_feet.update(delta, self, rig)
 			_footsteps.update(delta, self, rig, false)
 	_tick_downed_presentation(delta)
-	_update_body_marks()
+	if not is_boy:
+		_update_body_marks()
 	Perf.end()
 
 
@@ -3248,6 +3327,7 @@ func _build_body_marks() -> void:
 	_contact_ray.position.y = 0.28
 	_contact_ray.target_position = Vector3.DOWN * 1.65
 	_contact_ray.collision_mask = 1
+	_contact_ray.enabled = not is_boy
 	rig.add_child(_contact_ray)
 
 

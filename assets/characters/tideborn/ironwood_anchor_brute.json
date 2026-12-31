@@ -1,0 +1,150 @@
+{
+  "asset": "ironwood_anchor_brute.glb",
+  "mob": "anchor_brute",
+  "display": "Anchor-Brute",
+  "skeleton": "AnchorBruteArmature/Skeleton3D",
+  "bone_names": [
+    "root",
+    "pelvis",
+    "spine_01",
+    "spine_02",
+    "chest",
+    "neck_01",
+    "head",
+    "jaw",
+    "clavicle_l",
+    "upper_arm_l",
+    "lower_arm_l",
+    "hand_l",
+    "clavicle_r",
+    "upper_arm_r",
+    "lower_arm_r",
+    "hand_r",
+    "anchor_bone",
+    "thigh_l",
+    "shin_l",
+    "foot_l",
+    "thigh_r",
+    "shin_r",
+    "foot_r"
+  ],
+  "bone_count": 23,
+  "unit": "metres",
+  "forward": [
+    0,
+    0,
+    -1
+  ],
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "rest_bounds_min": [
+    -1.10925,
+    0.00475,
+    -1.86684
+  ],
+  "rest_bounds_max": [
+    0.85721,
+    2.57035,
+    1.07319
+  ],
+  "animated_bounds_m": {
+    "min": [
+      -2.40898,
+      0.00535,
+      -3.56766
+    ],
+    "max": [
+      1.31731,
+      4.05494,
+      1.15301
+    ]
+  },
+  "shoulder_height": 2.5703,
+  "head_rest": [
+    0.0,
+    2.255,
+    -0.4
+  ],
+  "head_radius": 0.24,
+  "head_half": 0.16,
+  "aim_height": 1.62,
+  "mesh_triangles": 9960,
+  "mesh_vertices": 16240,
+  "materials": [
+    "AnchorBrute_Hide",
+    "AnchorBrute_Barnacle",
+    "AnchorBrute_Iron",
+    "AnchorBrute_Cloth",
+    "AnchorBrute_EyeGlow"
+  ],
+  "embedded_images": 16,
+  "atlas_size": 1024,
+  "clips": {
+    "idle": {
+      "name": "AnchorBrute_Idle",
+      "duration": 2.6,
+      "loop": true
+    },
+    "walk": {
+      "name": "AnchorBrute_Walk",
+      "duration": 1.2,
+      "loop": true,
+      "stride": 1.9,
+      "duty": 0.56,
+      "speed": 1.583
+    },
+    "run": {
+      "name": "AnchorBrute_Run",
+      "duration": 0.85,
+      "loop": true,
+      "stride": 3.0,
+      "duty": 0.42,
+      "speed": 3.529
+    },
+    "attack": {
+      "name": "AnchorBrute_Attack",
+      "duration": 1.6,
+      "loop": false,
+      "impact": 0.85,
+      "impact_frame": 51
+    },
+    "hit": {
+      "name": "AnchorBrute_Hit",
+      "duration": 0.45,
+      "loop": false
+    },
+    "death": {
+      "name": "AnchorBrute_Death",
+      "duration": 1.35,
+      "loop": false
+    }
+  },
+  "animations": {
+    "AnchorBrute_Idle": 2.6,
+    "AnchorBrute_Walk": 1.2,
+    "AnchorBrute_Run": 0.85,
+    "AnchorBrute_Attack": 1.6,
+    "AnchorBrute_Hit": 0.45,
+    "AnchorBrute_Death": 1.35
+  },
+  "authoring_fps": 60,
+  "root_translation_channels": 6,
+  "root_translation_drift": 0.0,
+  "max_stance_target_error_m": {
+    "idle": 0.00144,
+    "walk": 0.001456,
+    "run": 0.001449,
+    "attack": 0.001467,
+    "hit": 0.00144,
+    "death": 0.0
+  },
+  "seed": 94827,
+  "blender": "5.1.2",
+  "source": "Original Anchor-Brute procedural dark-fantasy mesh, 1024x1024 rest-space PBR fields, rig and 60 Hz clips authored by tools/prepare_anchor_brute.py. No external inputs.",
+  "license": "CC BY-NC-SA 4.0 (LICENSE.md section 3)",
+  "sha256": "cb70ba8f6f6d0b7a339132a70c46295b4e80a981ed44d725fabb26d1c6322a7a",
+  "reproducer": "blender -b --python-exit-code 1 -P tools/prepare_anchor_brute.py"
+}

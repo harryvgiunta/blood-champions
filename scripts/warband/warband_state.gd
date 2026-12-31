@@ -236,10 +236,10 @@ func pickup_gear(player_id: int, item_id: String) -> Dictionary:
 	changed.emit()
 	return result
 
-## The authenticated counter selects one of the six starter kits (weapon + zero-bonus class garb).
+## The authenticated counter selects one of the three starter weapons (plus zero-bonus starter garb).
 func fit_armory(player_id: int, slot: String, item_id: String, issue: bool) -> Dictionary:
 	if lent or not roster.has(player_id) or not is_in_town(player_id) or not issue or not Weapons.armory_fits_slot(item_id, slot):
-		return _refuse("Choose one of the six starter kits at the town armory.")
+		return _refuse("Choose one of the three starter weapons at the town armory.")
 	var player := roster.find(player_id)
 	var changed_any: bool = str(player.equipped.main) != item_id or str(player.practice_weapon) != item_id or not str(player.equipped.off).is_empty()
 	var starter_armor := StarterKits.armor_for_weapon(item_id)

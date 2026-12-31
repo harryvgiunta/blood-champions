@@ -4,6 +4,8 @@ extends Node3D
 
 const IDS := ["open_bowl", "ring", "twin_islands", "terraces", "crossroads"]
 const Sanctuary := preload("res://scripts/roguelite/black_sanctuary.gd")
+const Causeway := preload("res://scripts/roguelite/drowned_causeway.gd")
+const Gorge := preload("res://scripts/roguelite/pale_gorge.gd")
 const DIR := "res://assets/world/arenas/"
 const Navigation = preload("res://scripts/roguelite/arena_navigation.gd")
 const Land := preload("res://scripts/roguelite/arena_land.gd")
@@ -32,6 +34,7 @@ var walk_box := Rect2()
 var _floor: SurfaceIndex
 var _walk: SurfaceIndex
 var _biome := "wilderness"
+var _solids: Array[Vector3] = [] # (x, z, radius) for rooted interior tree trunks
 
 
 ## XZ buckets of actual triangles, not an analytic approximation to the mesh.
@@ -89,6 +92,10 @@ static func vector(value: Array) -> Vector3:
 static func asset_id(biome: String, variation: int) -> String:
 	if biome == "sanctuary":
 		return Sanctuary.ID
+	if biome == Causeway.ID:
+		return Causeway.ID
+	if biome == Gorge.ID:
+		return Gorge.ID
 	var shape: String = IDS[posmod(variation, IDS.size())]
 	return "cave_" + shape if biome == "caves" else shape
 
@@ -97,6 +104,9 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 	_biome = biome
 	var resource_id := asset_id(biome, variation)
 	var sanctuary := resource_id == Sanctuary.ID
+	var causeway := resource_id == Causeway.ID
+	var gorge := resource_id == Gorge.ID
+	var bespoke := sanctuary or causeway or gorge
 	id = resource_id.trim_prefix("cave_")
 	metadata = JSON.parse_string(FileAccess.get_file_as_string(DIR + resource_id + ".json"))
 	assert(int(metadata.get("schema", 0)) == 1, "Unsupported Blender arena metadata")
@@ -114,6 +124,10 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 	var wall_mat: Material
 	if sanctuary:
 		ground_mat = Sanctuary.pavement()
+	elif causeway:
+		ground_mat = Causeway.pavement()
+	elif gorge:
+		ground_mat = Gorge.pavement()
 	elif forest:
 		if _forest_style == null:
 			_forest_style = WorldStyle.night()
@@ -141,12 +155,19 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 		var label := str(piece.name)
 		var roof := label.begins_with("Roof")
 		var floor_piece := label.begins_with("Floor")
-		if sanctuary and not Sanctuary.solid(label):
+		var is_solid_bespoke := (sanctuary and Sanctuary.solid(label)) \
+			or (causeway and Causeway.solid(label)) \
+			or (gorge and Gorge.solid(label))
+		if bespoke and not is_solid_bespoke:
 			# Only the skirt and coping are in place. The other meshes are
 			# local casting masters, neither obstructions nor walkable ground.
 			piece.visible = not label.contains("_")
 			continue
-		piece.visible = floor_piece if sanctuary else not (forest and roof)
+		# On Briarwood wilderness arenas, the sculpted organic mossy embankment
+		# (HighBank) visually replaces the flat vertical Blender Boundary* box
+		# while keeping Boundary*Collision intact for physics and path bounds.
+		var hide_raw_boundary := forest and label.begins_with("Boundary")
+		piece.visible = floor_piece if bespoke else (not (forest and roof) and not hide_raw_boundary)
 		piece.material_override = ground_mat if floor_piece else wall_mat
 		if roof and not forest:
 			piece.material_override = CaveKit.rock_material(area, "roof")
@@ -203,6 +224,12 @@ func build(biome: String, variation: int, seed_value: int, pace: Callable = Call
 	if pace.is_valid(): await pace.call(true)
 	if sanctuary:
 		environment = await Sanctuary.build(self, seed_value, pace)
+		return
+	if causeway:
+		environment = await Causeway.build(self, seed_value, pace)
+		return
+	if gorge:
+		environment = await Gorge.build(self, seed_value, pace)
 		return
 	await Land.raise_bank(self, resource_id, _floor.faces, wall_mat, pace)
 	if forest:
@@ -289,11 +316,31 @@ func sample_height(at: Vector2) -> float:
 	return _floor.height(at)
 
 
+func register_solid(xz: Vector2, radius: float) -> void:
+	_solids.append(Vector3(xz.x, xz.y, radius))
+
+
+## True when `at` and an 8-point clearance ring around it stay completely off
+## the pre-baked NavigationMesh so planted clearing-apron trunks never block
+## any mob/boss navigation path.
+func nav_clear(at: Vector2, clearance: float) -> bool:
+	if is_finite(_walk.height(at)):
+		return false
+	for i in 8:
+		if is_finite(_walk.height(at + Vector2.from_angle(i * TAU / 8.0) * clearance)):
+			return false
+	return true
+
+
 func ground(at: Vector2, margin: float = 0.0) -> bool:
 	var height := sample_height(at)
 	var navigable := _walk.height(at)
 	if not is_finite(height) or not is_finite(navigable) or absf(navigable - height) > 0.6:
 		return false
+	for s: Vector3 in _solids:
+		var clearance := s.z + maxf(margin, 0.85)
+		if (at - Vector2(s.x, s.y)).length_squared() < clearance * clearance:
+			return false
 	# Recast already erodes by the enemy capsule; add the caller's extra margin.
 	var extra := maxf(0.0, margin - NAV_RADIUS)
 	if extra > 0.0:

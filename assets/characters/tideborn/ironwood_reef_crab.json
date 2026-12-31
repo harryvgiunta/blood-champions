@@ -1,0 +1,254 @@
+{
+  "asset": "ironwood_reef_crab.glb",
+  "mob": "reef_crab",
+  "display": "Reef-Crab",
+  "skeleton": "ReefCrabArmature/Skeleton3D",
+  "bone_count": 31,
+  "bone_names": [
+    "root",
+    "pelvis",
+    "head",
+    "Eyestalk_L",
+    "Mandible_L",
+    "Eyestalk_R",
+    "Mandible_R",
+    "Claw_L_Shoulder",
+    "Claw_L_Arm",
+    "Claw_L_Upper",
+    "Claw_L_Lower",
+    "Claw_R_Shoulder",
+    "Claw_R_Arm",
+    "Claw_R_Upper",
+    "Claw_R_Lower",
+    "Leg_L1_Upper",
+    "Leg_L1_Lower",
+    "Leg_L2_Upper",
+    "Leg_L2_Lower",
+    "Leg_L3_Upper",
+    "Leg_L3_Lower",
+    "Leg_L4_Upper",
+    "Leg_L4_Lower",
+    "Leg_R1_Upper",
+    "Leg_R1_Lower",
+    "Leg_R2_Upper",
+    "Leg_R2_Lower",
+    "Leg_R3_Upper",
+    "Leg_R3_Lower",
+    "Leg_R4_Upper",
+    "Leg_R4_Lower"
+  ],
+  "unit": "metres",
+  "forward": [
+    0,
+    0,
+    -1
+  ],
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "rest_bounds_min": [
+    -0.71653,
+    0.00718,
+    -0.7973
+  ],
+  "rest_bounds_max": [
+    0.71653,
+    0.84064,
+    0.44984
+  ],
+  "animated_bounds_m": {
+    "min": [
+      -0.74755,
+      0.00291,
+      -0.93457
+    ],
+    "max": [
+      0.78372,
+      1.13862,
+      0.59693
+    ]
+  },
+  "clip_bounds_m": {
+    "idle": {
+      "min": [
+        -0.71505,
+        0.00748,
+        -0.79686
+      ],
+      "max": [
+        0.71549,
+        0.84733,
+        0.46719
+      ]
+    },
+    "walk": {
+      "min": [
+        -0.72258,
+        0.00323,
+        -0.80064
+      ],
+      "max": [
+        0.71429,
+        0.84392,
+        0.5638
+      ]
+    },
+    "run": {
+      "min": [
+        -0.72252,
+        0.00327,
+        -0.80149
+      ],
+      "max": [
+        0.71341,
+        0.83262,
+        0.59693
+      ]
+    },
+    "attack": {
+      "min": [
+        -0.72061,
+        0.00291,
+        -0.93457
+      ],
+      "max": [
+        0.72172,
+        0.96203,
+        0.4886
+      ]
+    },
+    "hit": {
+      "min": [
+        -0.71161,
+        0.0035,
+        -0.79721
+      ],
+      "max": [
+        0.71161,
+        0.84064,
+        0.48725
+      ]
+    },
+    "death": {
+      "min": [
+        -0.74755,
+        0.007,
+        -0.80899
+      ],
+      "max": [
+        0.78372,
+        1.13862,
+        0.5229
+      ]
+    }
+  },
+  "walk_speed": 2.3,
+  "walk_stride": 1.84,
+  "run_speed": 5.8,
+  "run_stride": 2.55,
+  "run_threshold": 3.55,
+  "impact": 0.36,
+  "duration": 0.883333,
+  "head_bone": "head",
+  "head_rest": [
+    0.0,
+    0.505,
+    -0.335
+  ],
+  "head_radius": 0.24,
+  "head_half": 0.14,
+  "aim_height": 0.46,
+  "strike_bones": [
+    "Claw_R_Lower",
+    "Claw_R_Upper",
+    "Claw_L_Lower",
+    "Claw_L_Upper"
+  ],
+  "claw_r_tip_rest": [
+    0.16,
+    0.35,
+    -0.745
+  ],
+  "claw_l_tip_rest": [
+    -0.17,
+    0.365,
+    -0.765
+  ],
+  "mesh_triangles": 7960,
+  "mesh_vertices": 12104,
+  "materials": [
+    "CarapaceChitin",
+    "ClawIvoryBone",
+    "BarnacleCoral",
+    "AbyssalEyes"
+  ],
+  "embedded_images": 13,
+  "atlas_size": 1024,
+  "clips": {
+    "idle": {
+      "name": "ReefCrab_Idle",
+      "duration": 1.8,
+      "loop": true
+    },
+    "walk": {
+      "name": "ReefCrab_Walk",
+      "duration": 0.8,
+      "loop": true,
+      "stride": 1.84,
+      "duty": 0.54,
+      "speed": 2.3
+    },
+    "run": {
+      "name": "ReefCrab_Run",
+      "duration": 0.433333,
+      "loop": true,
+      "stride": 2.55,
+      "duty": 0.44,
+      "speed": 5.8
+    },
+    "attack": {
+      "name": "ReefCrab_Attack",
+      "duration": 0.883333,
+      "loop": false,
+      "impact": 0.36,
+      "impact_frame": 22
+    },
+    "hit": {
+      "name": "ReefCrab_Hit",
+      "duration": 0.416667,
+      "loop": false
+    },
+    "death": {
+      "name": "ReefCrab_Death",
+      "duration": 1.05,
+      "loop": false
+    }
+  },
+  "animations": {
+    "ReefCrab_Idle": 1.8,
+    "ReefCrab_Walk": 0.8,
+    "ReefCrab_Run": 0.433333,
+    "ReefCrab_Attack": 0.883333,
+    "ReefCrab_Hit": 0.416667,
+    "ReefCrab_Death": 1.05
+  },
+  "authoring_fps": 60,
+  "root_translation_drift": 0.0,
+  "max_stance_target_error_m": {
+    "idle": 0.0,
+    "walk": 0.0,
+    "run": 0.0,
+    "attack": 0.0,
+    "hit": 0.0,
+    "death": 0.0
+  },
+  "death_min_y_m": 0.007,
+  "seed": 20261231,
+  "blender": "5.1.2",
+  "source": "Original Ironwood procedural Reef-Crab armored crustacean mesh, 1024x1024 PBR textures, 31-bone IK rig and 60 Hz clips.",
+  "license": "CC BY-NC-SA 4.0",
+  "sha256": "c79a0010b6c7ca81e3d89ec615ce9d85942dcc8cdc5bb8741addbcae19013b4c",
+  "reproducer": "\"C:\\Program Files\\Blender Foundation\\Blender 5.1\\blender.exe\" --background --python-exit-code 1 --python tools/prepare_reef_crab.py"
+}

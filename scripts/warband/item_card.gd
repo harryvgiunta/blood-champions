@@ -80,11 +80,17 @@ static func type_line(item_id: String, item: Dictionary) -> String:
 ## ammunition bundle, a dressing's wound, and the passive a swung piece carries
 ## (`ItemPassives` - the dagger's shank, the club's heavy overhand).
 ## One row per fact, label/value.
-static func detail_rows(item_id: String, item: Dictionary) -> Array:
+static func detail_rows(item_id: String, item: Dictionary, piece: Dictionary = {}) -> Array:
 	var rows: Array = []
-	if item.get("category") == "bow":
+	if item.get("category") in ["bow", "staff", "1h", "2h"]:
+		var dmg := GearStats.weapon_phys_damage(item_id, piece)
+		if not dmg.is_empty():
+			var eff := roundi(float(dmg.effective))
+			var base := roundi(float(dmg.base))
+			rows.append({"label": "PHYSICAL DAMAGE", "value": ("%d (base %d)" % [eff, base]) if eff != base else "%d" % base})
+	if item.get("category") in ["bow", "staff"]:
 		rows.append({"label": "BASIC HITS", "value": "Physical"})
-	elif item.get("category") in ["1h", "2h", "staff"]:
+	elif item.get("category") in ["1h", "2h"]:
 		rows.append({"label": "BASIC HITS", "value": "Physical · Bleed"})
 	var swung := ItemPassives.class_of(item)
 	if not swung.is_empty():
@@ -152,7 +158,7 @@ func compose(item_id: String, warband = null, hint: String = "",
 		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 	var detail := str(item.get("detail", ""))
-	var rows := detail_rows(item_id, item)
+	var rows := detail_rows(item_id, item, piece)
 	if not detail.is_empty() or not rows.is_empty():
 		_rule(column)
 	if not detail.is_empty():

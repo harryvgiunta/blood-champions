@@ -1,0 +1,184 @@
+{
+  "asset": "ironwood_glacier_sovereign.glb",
+  "mob": "glacier_sovereign",
+  "display": "The Glacier Sovereign",
+  "skeleton": "GlacierSovereignArmature/Skeleton3D",
+  "bone_names": [
+    "root",
+    "hips",
+    "spine",
+    "chest",
+    "neck",
+    "head",
+    "shoulder_l",
+    "upper_arm_l",
+    "lower_arm_l",
+    "hand_l",
+    "shoulder_r",
+    "upper_arm_r",
+    "lower_arm_r",
+    "hand_r",
+    "sword_bone",
+    "cape_upper",
+    "cape_lower",
+    "upper_leg_l",
+    "lower_leg_l",
+    "foot_l",
+    "upper_leg_r",
+    "lower_leg_r",
+    "foot_r"
+  ],
+  "bone_count": 23,
+  "unit": "metres",
+  "forward": [
+    0,
+    0,
+    -1
+  ],
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "rest_bounds_min": [
+    -0.99139,
+    0.004,
+    -2.19691
+  ],
+  "rest_bounds_max": [
+    0.86393,
+    2.56267,
+    0.70876
+  ],
+  "animated_bounds_m": {
+    "min": [
+      -3.21654,
+      0.00423,
+      -3.95052
+    ],
+    "max": [
+      3.21654,
+      4.61978,
+      3.26193
+    ]
+  },
+  "shoulder_height": 2.2455,
+  "head_rest": [
+    0.0,
+    2.27,
+    -0.065
+  ],
+  "head_radius": 0.22,
+  "head_half": 0.16,
+  "aim_height": 1.66,
+  "walk_stride": 2.0,
+  "walk_speed": 1.739,
+  "run_stride": 3.2,
+  "run_speed": 4.444,
+  "mesh_triangles": 11004,
+  "mesh_vertices": 17265,
+  "materials": [
+    "GlacierSovereign_ObsidianSteel",
+    "GlacierSovereign_Crystal",
+    "GlacierSovereign_Cape",
+    "GlacierSovereign_Glow"
+  ],
+  "embedded_images": 14,
+  "atlas_size": 1024,
+  "clips": {
+    "idle": {
+      "name": "GlacierSovereign_Idle",
+      "duration": 2.4,
+      "loop": true
+    },
+    "walk": {
+      "name": "GlacierSovereign_Walk",
+      "duration": 1.15,
+      "loop": true,
+      "stride": 2.0,
+      "duty": 0.56,
+      "speed": 1.739
+    },
+    "run": {
+      "name": "GlacierSovereign_Run",
+      "duration": 0.716667,
+      "loop": true,
+      "stride": 3.2,
+      "duty": 0.42,
+      "speed": 4.444
+    },
+    "attack": {
+      "name": "GlacierSovereign_Attack",
+      "duration": 1.35,
+      "loop": false,
+      "impact": 0.68,
+      "impact_frame": 41
+    },
+    "slam": {
+      "name": "GlacierSovereign_Slam",
+      "duration": 1.2,
+      "loop": false,
+      "impact": 0.58,
+      "impact_frame": 35
+    },
+    "buzzsaw": {
+      "name": "GlacierSovereign_Buzzsaw",
+      "duration": 0.7,
+      "loop": true
+    },
+    "cleave": {
+      "name": "GlacierSovereign_Cleave",
+      "duration": 1.55,
+      "loop": false,
+      "impact": 0.88,
+      "impact_frame": 53
+    },
+    "prism": {
+      "name": "GlacierSovereign_Prism",
+      "duration": 1.0,
+      "loop": true
+    },
+    "hit": {
+      "name": "GlacierSovereign_Hit",
+      "duration": 0.4,
+      "loop": false
+    },
+    "death": {
+      "name": "GlacierSovereign_Death",
+      "duration": 1.45,
+      "loop": false
+    }
+  },
+  "animations": {
+    "GlacierSovereign_Idle": 2.4,
+    "GlacierSovereign_Walk": 1.15,
+    "GlacierSovereign_Run": 0.716667,
+    "GlacierSovereign_Attack": 1.35,
+    "GlacierSovereign_Slam": 1.2,
+    "GlacierSovereign_Buzzsaw": 0.7,
+    "GlacierSovereign_Cleave": 1.55,
+    "GlacierSovereign_Prism": 1.0,
+    "GlacierSovereign_Hit": 0.4,
+    "GlacierSovereign_Death": 1.45
+  },
+  "authoring_fps": 60,
+  "root_translation_drift": 0.0,
+  "max_stance_target_error_m": {
+    "idle": 0.000345,
+    "walk": 0.022636,
+    "run": 0.002559,
+    "attack": 0.039615,
+    "slam": 0.03618,
+    "buzzsaw": 0.0,
+    "cleave": 0.000346,
+    "prism": 0.000339,
+    "hit": 0.000346,
+    "death": 0.0
+  },
+  "seed": 202612319,
+  "blender": "5.1.2",
+  "source": "Original procedural dark-fantasy Glacier Sovereign boss mesh, 1024x1024 rest-space PBR textures, rig, and 60 Hz clips authored by tools/prepare_glacier_sovereign.py.",
+  "license": "CC BY-NC-SA 4.0 (LICENSE.md section 3)",
+  "sha256": "76596c963c94e39c834c5f295be66541cadd3e4544dff80fa78d6c07ee5ae214",
+  "reproducer": "blender -b --python-exit-code 1 -P tools/prepare_glacier_sovereign.py"
+}

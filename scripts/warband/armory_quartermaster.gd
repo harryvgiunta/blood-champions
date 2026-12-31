@@ -1,6 +1,6 @@
 extends RefCounted
-## Starter Armory issuer: equips one of the six free starter class kits (weapon
-## plus zero-bonus starter armor set). Only the host fits gear to a body.
+## Starter Armory issuer: equips one of the three free starter kits (Gnarled
+## Staff, Makeshift Sword, or Twig Bow plus zero-bonus starter garb). Only the host fits gear to a body.
 
 const State = preload("res://scripts/player_state.gd")
 const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
@@ -35,7 +35,7 @@ static func _no(line: String) -> Dictionary:
 
 static func hand_error(id: String, slot: String, _main_id: String = "") -> String:
 	if slot != "main" or not StarterKits.is_starter_weapon(id):
-		return "Only the six starter kits can be chosen in the Armory."
+		return "Only the three starter weapons can be chosen in the Armory."
 	return ""
 
 static func _quote(town, actor, id: String, peer: int, slot: String) -> Dictionary:

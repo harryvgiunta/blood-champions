@@ -23,13 +23,13 @@ shader_type spatial;
 render_mode cull_back;
 
 uniform sampler2D grass_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D grass_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D grass_normal : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D litter_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D litter_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D litter_normal : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D dirt_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D dirt_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D dirt_normal : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform sampler2D rock_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D rock_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D rock_normal : hint_normal, filter_linear_mipmap, repeat_enable;
 // Linear data, not colour: R broad patches, G medium, B fine/clumpy, A broad.
 uniform sampler2D noise_texture : hint_default_white, filter_linear_mipmap, repeat_enable;
 // R wear, G wet. Unset (black) where a scene carries its paths in vertex alpha.
@@ -68,7 +68,7 @@ uniform vec4 height_offset = vec4(0.10, -0.01, 0.22, -0.09);
 uniform float normal_strength = 1.0;
 // Strength of the broad warm/cool pigment washes (not light or emissive).
 uniform float detail_strength = 1.0;
-uniform vec2 detail_fade = vec2(70.0, 140.0);
+uniform vec2 detail_fade = vec2(24.0, 52.0);
 
 varying vec3 v_world;
 varying vec3 v_world_normal;

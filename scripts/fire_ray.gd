@@ -13,7 +13,12 @@ extends Node3D
 
 const StaffInk = preload("res://scripts/staff_ink.gd")
 const Infernal = preload("res://scripts/vfx/schools/infernal_rites.gd")
+const Stamina = preload("res://scripts/stamina.gd")
+const Sfx = preload("res://scripts/audio/sfx.gd")
 const BASE_RADIUS := 0.55
+const CHANNEL_STAMINA_PER_SECOND := 215.0
+const CHANNEL_MAX_SECONDS := 60.0
+const CHANNEL_MIN_STAMINA := 35.0
 
 ## The body that owns the cast, the combat that resolves its blows and the rig
 ## the ray leaves from. All three are kept because the line is live, not baked.
@@ -34,6 +39,10 @@ var radius := BASE_RADIUS
 var stagger := 0.0
 ## Maximum targets pierced per beam tick (0 = uncapped default).
 var max_victims := 0
+## Continuous hold-to-channel mode: lasts while key is held & stamina remains.
+var channel_mode := false
+var channel_stamina_per_sec := CHANNEL_STAMINA_PER_SECOND
+var _channel_audio_clock := 0.0
 
 ## The line as it stands this frame, exposed for the scene and its regression.
 var beam_origin := Vector3.ZERO
@@ -158,6 +167,15 @@ func set_wound_source(source: Callable) -> void:
 	_wound_source = source
 
 
+## Enable continuous hold-to-channel mode draining heavy stamina per second.
+func set_channel_mode(drain_per_sec: float = CHANNEL_STAMINA_PER_SECOND) -> void:
+	channel_mode = true
+	channel_stamina_per_sec = maxf(25.0, drain_per_sec)
+	seconds = CHANNEL_MAX_SECONDS
+	_left = CHANNEL_MAX_SECONDS
+	_channel_audio_clock = 0.0
+
+
 ## Freeze the ray's line where it was loosed, so a mob that keeps walking or
 ## turning leaves the fire exactly where the player learned to step out of it.
 func lock_line(origin: Vector3, direction: Vector3) -> void:
@@ -182,13 +200,24 @@ func _physics_process(delta: float) -> void:
 	if not _held():
 		_stop()
 		return
+	if channel_mode and is_instance_valid(caster) and caster.get("stamina") != null:
+		var drain: float = Stamina.cost(caster, channel_stamina_per_sec * maxf(delta, 0.0), true)
+		if float(caster.stamina) < drain:
+			caster.stamina = 0.0
+			_stop(false)
+			return
+		caster.stamina = maxf(0.0, float(caster.stamina) - drain)
+		_channel_audio_clock += maxf(delta, 0.0)
+		if _channel_audio_clock >= 1.15:
+			_channel_audio_clock -= 1.15
+			Sfx.play("ray", beam_origin)
 	_solve_line()
 	_draw()
 	_left = maxf(0.0, _left - maxf(delta, 0.0))
 	_tick_clock += maxf(delta, 0.0)
 	while _tick_clock >= tick_seconds:
 		_tick_clock -= tick_seconds
-		var step := minf(tick_seconds, seconds - _dealt)
+		var step := tick_seconds if channel_mode else minf(tick_seconds, seconds - _dealt)
 		if step <= 0.0001:
 			break
 		_dealt += step

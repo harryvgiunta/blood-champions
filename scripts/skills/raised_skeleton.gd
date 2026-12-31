@@ -170,6 +170,7 @@ var _floor_query := PhysicsRayQueryParameters3D.new()
 var _steering := MobSteering.new()
 var _received_pose := false
 var _applied_weapon := ""
+var _last_timer_text := ""
 
 
 static func pick_kit(serial: int, index: int) -> int:
@@ -212,11 +213,14 @@ func _ready() -> void:
 	add_child(_timer_label)
 	rig = SkeletonRig.new()
 	rig.sparse_props = true
+	rig.minion_lod = true
+	rig.view_paced = true
+	rig.set_pose_stride(2)
 	rig.name = "SkeletonRig"
 	rig.body_skin = {"node": "SkeletonBones", "height": 1.0}
 	_body.add_child(rig)
+	rig.set_shadow_cast(false)
 	rig.set_physics_process(not authoritative)
-	rig.set_ground_sampler(_floor_height)
 	combat = Combat.new()
 	add_child(combat)
 	combat.setup(rig, global_position + Vector3.UP * 1.2)
@@ -362,8 +366,11 @@ func set_time_left(seconds: float) -> void:
 		_timer_label.visible = false
 		return
 	_timer_label.visible = true
-	_timer_label.text = ("%ds" % ceili(seconds)) if seconds >= 10.0 else ("%.1fs" % seconds)
-	_timer_label.modulate = Color(1.0, 0.48, 0.36) if seconds <= 4.0 else Color(0.84, 0.72, 1.0)
+	var next_txt := ("%ds" % ceili(seconds)) if seconds >= 10.0 else ("%ds" % maxi(1, ceili(seconds)))
+	if next_txt != _last_timer_text:
+		_last_timer_text = next_txt
+		_timer_label.text = next_txt
+		_timer_label.modulate = Color(1.0, 0.48, 0.36) if seconds <= 4.0 else Color(0.84, 0.72, 1.0)
 
 
 func set_target(target: Node3D) -> void:

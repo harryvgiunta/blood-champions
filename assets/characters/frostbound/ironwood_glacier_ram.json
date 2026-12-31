@@ -1,0 +1,252 @@
+{
+  "asset": "ironwood_glacier_ram.glb",
+  "mob": "glacier_ram",
+  "display": "Glacier ram",
+  "skeleton": "GlacierRamArmature/Skeleton3D",
+  "bone_names": [
+    "root",
+    "pelvis",
+    "spine_01",
+    "spine_02",
+    "chest",
+    "neck_01",
+    "neck_02",
+    "head",
+    "jaw",
+    "ear_l",
+    "ear_r",
+    "scapula_l",
+    "upper_fore_l",
+    "lower_fore_l",
+    "carpus_l",
+    "front_paw_l",
+    "front_toes_l",
+    "scapula_r",
+    "upper_fore_r",
+    "lower_fore_r",
+    "carpus_r",
+    "front_paw_r",
+    "front_toes_r",
+    "tail_01",
+    "tail_02",
+    "tail_03",
+    "tail_04",
+    "thigh_l",
+    "shin_l",
+    "hock_l",
+    "hind_paw_l",
+    "hind_toes_l",
+    "thigh_r",
+    "shin_r",
+    "hock_r",
+    "hind_paw_r",
+    "hind_toes_r"
+  ],
+  "bone_count": 37,
+  "unit": "metres",
+  "forward": [
+    0,
+    0,
+    -1
+  ],
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "rest_bounds_min": [
+    -0.8525210022926331,
+    0.004999999888241291,
+    -1.7764592170715332
+  ],
+  "rest_bounds_max": [
+    0.8524968028068542,
+    1.9818880558013916,
+    1.108358383178711
+  ],
+  "animated_bounds_m": {
+    "min": [
+      -1.2056576013565063,
+      0.0031174644827842712,
+      -2.1339304447174072
+    ],
+    "max": [
+      0.9614881277084351,
+      2.3754684925079346,
+      1.606823444366455
+    ]
+  },
+  "clip_bounds_m": {
+    "idle": {
+      "min": [
+        -0.889902651309967,
+        0.004999633878469467,
+        -1.8782455921173096
+      ],
+      "max": [
+        0.8850913643836975,
+        2.204707384109497,
+        1.1365114450454712
+      ]
+    },
+    "walk": {
+      "min": [
+        -0.8669408559799194,
+        0.00393548421561718,
+        -1.938590168952942
+      ],
+      "max": [
+        0.8669109344482422,
+        1.925787091255188,
+        1.1812853813171387
+      ]
+    },
+    "run": {
+      "min": [
+        -0.8525210022926331,
+        0.0031174644827842712,
+        -1.8370426893234253
+      ],
+      "max": [
+        0.8524968028068542,
+        1.7521780729293823,
+        1.606823444366455
+      ]
+    },
+    "attack": {
+      "min": [
+        -0.8525210022926331,
+        0.004999682307243347,
+        -2.1339304447174072
+      ],
+      "max": [
+        0.8524968028068542,
+        2.2618303298950195,
+        1.3658674955368042
+      ]
+    },
+    "hit": {
+      "min": [
+        -0.8681552410125732,
+        0.004999704193323851,
+        -1.8897112607955933
+      ],
+      "max": [
+        0.9614881277084351,
+        2.3754684925079346,
+        1.2982299327850342
+      ]
+    },
+    "death": {
+      "min": [
+        -1.2056576013565063,
+        0.006499886512756348,
+        -1.9259405136108398
+      ],
+      "max": [
+        0.8627773523330688,
+        2.1187429428100586,
+        1.2734688520431519
+      ]
+    }
+  },
+  "shoulder_height": 1.58,
+  "head_rest": [
+    0.0,
+    1.38,
+    -1.02
+  ],
+  "head_radius": 0.36,
+  "head_half": 0.18,
+  "aim_height": 1.05,
+  "mesh_triangles": 43982,
+  "mesh_vertices": 55591,
+  "materials": [
+    "GlacierRam_Hide",
+    "GlacierRam_Armor",
+    "GlacierRam_Horn",
+    "GlacierRam_Jet",
+    "GlacierRam_EyeGlow"
+  ],
+  "embedded_images": 11,
+  "atlas_size": 1024,
+  "clips": {
+    "idle": {
+      "name": "GlacierRam_Idle",
+      "duration": 2.6,
+      "loop": true
+    },
+    "walk": {
+      "name": "GlacierRam_Walk",
+      "duration": 0.65,
+      "loop": true,
+      "stride": 1.9,
+      "duty": 0.44,
+      "contact_offsets": {
+        "hind_l": 0.0,
+        "hind_r": 0.5,
+        "fore_l": 0.5,
+        "fore_r": 0.0
+      },
+      "speed": 2.923
+    },
+    "run": {
+      "name": "GlacierRam_Run",
+      "duration": 0.4166666666666667,
+      "loop": true,
+      "stride": 5.4,
+      "duty": 0.18,
+      "contact_offsets": {
+        "hind_l": 0.0,
+        "hind_r": 0.13,
+        "fore_l": 0.47,
+        "fore_r": 0.6
+      },
+      "speed": 12.96
+    },
+    "attack": {
+      "name": "GlacierRam_Attack",
+      "duration": 1.65,
+      "loop": false,
+      "impact": 0.85,
+      "impact_frame": 51
+    },
+    "hit": {
+      "name": "GlacierRam_Hit",
+      "duration": 0.48333333333333334,
+      "loop": false
+    },
+    "death": {
+      "name": "GlacierRam_Death",
+      "duration": 1.15,
+      "loop": false,
+      "min_z_m": 0.0065
+    }
+  },
+  "animations": {
+    "GlacierRam_Idle": 2.6,
+    "GlacierRam_Walk": 0.65,
+    "GlacierRam_Run": 0.4166666666666667,
+    "GlacierRam_Attack": 1.65,
+    "GlacierRam_Hit": 0.48333333333333334,
+    "GlacierRam_Death": 1.15
+  },
+  "authoring_fps": 60,
+  "root_translation_channels": 6,
+  "root_translation_drift": 0.0,
+  "max_stance_target_error_m": {
+    "idle": 0.0,
+    "walk": 0.0,
+    "run": 0.0,
+    "attack": 0.0,
+    "hit": 0.0,
+    "death": 0.0
+  },
+  "death_min_z_m": 0.0065,
+  "seed": 84917,
+  "blender": "5.1.2",
+  "source": "Original Glacier-Ram mesh, frost-plated barding, forward-swept glacier horns, shaggy frosted obsidian fleece, PBR fields and 60 Hz motion; repository wolf joint hierarchy and pose helpers, forest mesh and surface helpers. No external inputs.",
+  "license": "CC BY-NC-SA 4.0 (LICENSE.md section 3)",
+  "sha256": "f1797be85204c5964dd5fd359969d3c2e8ad317ab80de8e31548c6de0ba62ab6",
+  "reproducer": "blender --background --python-exit-code 1 --python tools/prepare_glacier_ram.py"
+}

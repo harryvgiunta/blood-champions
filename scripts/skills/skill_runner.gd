@@ -44,16 +44,14 @@ static func launch_slot(world: Node3D, actor, slot_key: String, point: Vector3, 
 		if not actor.is_boy and not director.spend_skill_slot(run, slot_key, id, combat_paid):
 			return false
 		stage = director.stage
-		copies = run.engine.throw_count()
+		copies = 1 if actor.is_boy else run.engine.throw_count()
 		if run.has_method("effective_skill_level"):
 			rank = maxi(rank, int(run.effective_skill_level(id)))
 		if actor.is_boy and slot_key == "rmb":
 			var now_s := Time.get_ticks_msec() * 0.001
 			if now_s < float(actor.get_meta(&"boy_rmb_until", 0.0)):
 				return false
-			var cdr := clampf(float(run.engine.stat("throw_cooldown_reduction")), -0.5, 0.7)
-			var cast_scale := maxf(0.35, float(run.spell_cast_scale()))
-			var cd := maxf(0.18, Rules.cooldown(id, rank) * (1.0 - cdr) / cast_scale)
+			var cd := float(run.effective_skill_cooldown(id, rank, 0.18))
 			actor.set_meta(&"boy_rmb_until", now_s + cd)
 	elif slot_key == "rmb":
 		var now_s := Time.get_ticks_msec() * 0.001
@@ -76,7 +74,7 @@ static func launch_slot(world: Node3D, actor, slot_key: String, point: Vector3, 
 			actor.ember_edge.activate(actor, rank, copies)
 			return true
 		"ambush", "fly", "avatar":
-			actor.skill_effects.activate(actor, id)
+			actor.skill_effects.activate(actor, id, rank)
 			Feedback.emit(stage, id, "storm" if id == "fly" else "ring", actor.global_position, -actor.rig.global_basis.z, 1.35, 0.58)
 			return true
 		"spectral_orbit":
@@ -173,7 +171,7 @@ static func trigger_skill(world: Node3D, actor, id: String, point: Vector3, min_
 			actor.ember_edge.activate(actor, rank, 1)
 			return true
 		"ambush", "fly", "avatar":
-			actor.skill_effects.activate(actor, id)
+			actor.skill_effects.activate(actor, id, rank)
 			Feedback.emit(stage, id, "storm" if id == "fly" else "ring", actor.global_position, -actor.rig.global_basis.z, 1.35, 0.58)
 			return true
 		"spectral_orbit":

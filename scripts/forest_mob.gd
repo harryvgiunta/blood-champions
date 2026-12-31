@@ -68,3 +68,18 @@ func _node_prefix() -> String:
 
 func _visual_script():
 	return preload("res://scripts/forest_mob_visual.gd")
+
+
+func voice_id() -> String:
+	return "hollow_warden"
+
+
+func _enter(next_state: String, reset_time: bool = true) -> void:
+	super(next_state, reset_time)
+	if next_state == "WINDUP" and mob_id == "hollow_warden":
+		SfxScript.play("warden_scrape", get_aim_position())
+	elif next_state == "STRIKE":
+		if mob_id == "gallowsroot":
+			SfxScript.play("root_slam", blood_strike_point())
+		elif mob_id == "ossuary_stalker":
+			SfxScript.play("stalker_hiss", get_aim_position())

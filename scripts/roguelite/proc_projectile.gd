@@ -22,6 +22,7 @@ signal presented(at: Vector3, motion: Vector3, age: float, finished: bool)
 signal contacted(at: Vector3, normal: Vector3, terrain: bool, sequence: int)
 const Hitbox = preload("res://scripts/hitbox.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
+const MobLod = preload("res://scripts/mob_lod.gd")
 const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 
 const GRAVITY := Vector3(0.0, -5.0, 0.0)
@@ -29,6 +30,8 @@ const WORLD := 1
 # The authored wind crest travels 0.9 m above the floor.
 const CREST_HEIGHT := 0.16
 const CONTACT_RESOLUTION := 0.001 # metres along the flight
+const MAX_LIVE_PROCS := 28
+static var _live_procs: Array[Node3D] = []
 
 var kind := "dagger"
 var velocity := Vector3.ZERO
@@ -75,6 +78,16 @@ func _ready() -> void:
 	_query.collision_mask = hit_mask
 	if not visual_only and kind in ["wave", "splinter"]:
 		_prepare_sweep()
+	var kept: Array[Node3D] = []
+	for p in _live_procs:
+		if is_instance_valid(p) and not p.is_queued_for_deletion():
+			kept.append(p)
+	var cap := 14 if MobLod.crowd_count >= 24 else MAX_LIVE_PROCS
+	while kept.size() >= cap:
+		var oldest: Node3D = kept.pop_front()
+		oldest.queue_free()
+	kept.append(self)
+	_live_procs = kept
 
 
 func launch(origin: Vector3, direction: Vector3, speed: float, shot_damage: float) -> void:

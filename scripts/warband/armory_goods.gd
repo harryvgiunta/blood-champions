@@ -9,6 +9,13 @@ const Metal := preload("res://scripts/roguelite/portal_seal.gd")
 const RANGER := "res://assets/characters/ironwood_ranger.glb"
 const MAKESHIFT := "res://assets/characters/armor/ironwood_makeshift.glb"
 const NAKED := "res://assets/characters/armor/ironwood_naked.glb"
+const BIOME_ARMOR := {
+	"briarwood": "res://assets/characters/armor/ironwood_briarwood.glb",
+	"hollow": "res://assets/characters/armor/ironwood_hollow.glb",
+	"sanctuary": "res://assets/characters/armor/ironwood_sanctuary.glb",
+	"causeway": "res://assets/characters/armor/ironwood_causeway.glb",
+	"gorge": "res://assets/characters/armor/ironwood_gorge.glb",
+}
 const GOODS := "res://assets/props/armory_goods/armory_goods.glb"
 const BADGES := "res://assets/props/gates/reward_badges.glb"
 const JEWELRY := {
@@ -31,7 +38,10 @@ static func source_path(item: Dictionary) -> String:
 		return BADGES
 	if item.category != "armor":
 		return GOODS
-	match Armor.SET_IDS[int(item["set"])]:
+	var set_name := String(Armor.SET_IDS[int(item["set"])])
+	if BIOME_ARMOR.has(set_name):
+		return String(BIOME_ARMOR[set_name])
+	match set_name:
 		"makeshift": return MAKESHIFT
 		"naked": return RANGER if item.slot == "head" else NAKED
 	return RANGER

@@ -16,6 +16,7 @@ const WorldStyleScript = preload("res://scripts/world/world_style.gd")
 const Arena = preload("res://scripts/roguelite/arena_layout.gd")
 const Land := preload("res://scripts/roguelite/arena_land.gd")
 const Drift := preload("res://scripts/roguelite/arena_drift.gd")
+const PaleGorgeTwistScript = preload("res://scripts/roguelite/pale_gorge_twist.gd")
 const GroundShade = preload("res://scripts/world/ground_shade.gd")
 var _shade: GroundShade # Build-time only; the two ground materials retain the texture.
 var _sky_tint := Color.WHITE
@@ -60,6 +61,14 @@ const BIOMES := [
 		"faction": "caldera",
 	},
 	{
+		"id": "drowned_causeway", "name": "THE DROWNED CAUSEWAY", "region": "SEA-FORT", "subtitle": "FLOODED SEA-FORT  ·  TIDEBORN",
+		"faction": "tideborn",
+	},
+	{
+		"id": "pale_gorge", "name": "THE PALE GORGE", "region": "GLACIER", "subtitle": "SHATTERED GLACIER  ·  FROSTBOUND",
+		"faction": "frostbound",
+	},
+	{
 		"id": "arena", "name": "THE BLOOD PIT", "subtitle": "ARENA  ·  BLOOD CLONES",
 		"radius": 53.7, "wall_height": 9.5,
 		"earth": Color(0.27, 0.22, 0.17), "sky": Color(0.14, 0.09, 0.08),
@@ -81,6 +90,8 @@ var _dressing: Node3D
 ## and no other, rolled once in `build` and shared by every vertex of the mesh.
 var _floor_phase := Vector3.ZERO
 var arena_layout: ArenaLayout
+## Optional per-biome combat twist controller (Surge Waves, Frozen Monoliths).
+var twist: Node3D = null
 ## A shuffled layout or the fixed finale, independent of biome dressing.
 var _variation := 0
 ## Relative density of the panorama haze and the pit's three mist veils.
@@ -118,15 +129,41 @@ func _set_weather(data: Dictionary) -> void:
 	_sky_tint = look.get("light", Color.WHITE)
 	_fog_scale = float(look.get("fog", 1.0))
 	if biome_id == "wilderness":
-		# The wood cools as the party approaches the descent. No random
+		# The wood cools across its 5-floor act toward The Lich. No random
 		# calls here: prop, combat and loot streams must not move.
-		var dusk := smoothstep(1.0, 10.0, float(floor_number))
+		var act_step := float(posmod(floor_number - 1, 5) + 1)
+		var dusk := smoothstep(1.0, 5.0, act_step)
 		_sky_tint *= Color.WHITE.lerp(Color("dbdeff"), dusk)
 		_fog_scale *= 1.0 + 0.22 * dusk
 
 
+func _ready() -> void:
+	add_to_group("roguelite_stage")
+
+
 func is_sanctuary() -> bool:
 	return biome_id == "sanctuary"
+
+
+func is_causeway() -> bool:
+	return biome_id == "drowned_causeway"
+
+
+func is_gorge() -> bool:
+	return biome_id == "pale_gorge"
+
+
+func surface_at(world_pos: Vector3, is_dashing: bool = false) -> Dictionary:
+	if is_instance_valid(twist) and twist.has_method("surface_at"):
+		return twist.surface_at(world_pos, is_dashing)
+	if biome_id == "pale_gorge":
+		return PaleGorgeTwistScript.query_surface(self, world_pos)
+	return {"traction_scale": 1.0, "roll_boost": 1.0, "slide_boost": 1.0, "current_vel": Vector3.ZERO, "on_ice": false}
+
+
+func on_player_ice_dash(world_pos: Vector3, dir: Vector3) -> void:
+	if is_instance_valid(twist) and twist.has_method("on_player_ice_dash"):
+		twist.on_player_ice_dash(world_pos, dir)
 
 
 ## The shape shown on the floor's title plate.
@@ -209,6 +246,7 @@ func _build_geometry(biome_key: String, run_seed: int, index: int, variation: in
 	_dressing.name = "Dressing"
 	add_child(_dressing)
 	arena_layout = null
+	twist = null
 	_spawn_solids.cells.clear()
 	if biome_key != "arena":
 		arena_layout = Arena.new()
@@ -401,7 +439,7 @@ func entry_posts(count: int) -> Array[Vector3]:
 		var posts: Array[Vector3] = []
 		# A late join probes twice the party width. Fold those extra probes
 		# onto a second row instead of testing points over the magma.
-		var width := mini(count, 9) if is_sanctuary() else count
+		var width := mini(count, 9) if (is_sanctuary() or is_causeway() or is_gorge()) else count
 		for index in count:
 			var offset := float(2 * (index % width) - (width - 1))
 			var row := floori(float(index) / width)
@@ -425,7 +463,7 @@ func reward_point(slot: int, of: int = 3, reach: float = 2.5) -> Vector3:
 		var anchor := arena_layout.marker("Reward")
 		var angle := PI * 0.5 + TAU * float(slot) / float(maxi(1, of))
 		return floor_point(Vector2(anchor.x + cos(angle) * reach, anchor.z + sin(angle) * reach))
-	var anchor := floor_point(Vector2(0.0, radius * 0.34))
+	var anchor := floor_point(Vector2.ZERO)
 	var angle := PI * 0.5 + TAU * float(slot) / float(maxi(1, of))
 	return anchor + Vector3(cos(angle) * reach, 0.0, sin(angle) * reach)
 
@@ -467,24 +505,37 @@ func _first_valid_camp_post(origin_local: Vector2, offsets: Array[Vector2], fall
 	return fallback
 
 
-## Post-clear Risk Shrine position right beside the exit portal arch.
-func risk_shrine_point(gate_slot: int = 1, fan: float = 0.4189, reach: float = 13.5) -> Vector3:
+## Post-clear Risk Shrine position beside the exit portal arch.
+## When `centered` is true (2 branching biome portals on slots 0 & 2), place the
+## shrine symmetrically at center slot 1, slightly inward toward the reward patch.
+func risk_shrine_point(gate_slot: int = 1, fan: float = 0.62, reach: float = 9.0, centered: bool = false) -> Vector3:
 	var main_gate := gate_point(gate_slot, fan, reach)
+	if centered:
+		var c_xz := Vector2(main_gate.x - global_position.x, main_gate.z - global_position.z)
+		var c_inward := Vector2(0.0, 1.4) if arena_layout != null else (-c_xz.normalized() * 1.4 if c_xz.length_squared() > 0.01 else Vector2(0.0, -1.4))
+		for inset: float in [1.4, 0.4, 2.2]:
+			var local := c_xz + c_inward.normalized() * inset
+			if crowd_ground(local, 0.8):
+				var pt := floor_point(local)
+				if pt.is_finite() and contains(pt):
+					return pt
+		if main_gate.is_finite() and contains(main_gate):
+			return main_gate
 	var flank_gate := gate_point(0, fan, reach)
 	var main_xz := Vector2(main_gate.x - global_position.x, main_gate.z - global_position.z)
 	var flank_xz := Vector2(flank_gate.x - global_position.x, flank_gate.z - global_position.z)
 	var span := flank_xz - main_xz
 	var dir := span.normalized() if span.length_squared() > 0.01 else Vector2(-1.0, 0.0)
-	var inward := Vector2(0.0, 1.2) if arena_layout != null else (-main_xz.normalized() * 1.4 if main_xz.length_squared() > 0.01 else Vector2(0.0, -1.2))
-	for dist: float in [5.6, 6.8, 4.6]:
-		var local: Vector2 = main_xz + dir * minf(dist, maxf(4.6, span.length())) + inward
+	var inward := Vector2(0.0, 1.2) if arena_layout != null else (-main_xz.normalized() * 1.2 if main_xz.length_squared() > 0.01 else Vector2(0.0, -1.2))
+	for dist: float in [4.8, 5.8, 4.0]:
+		var local: Vector2 = main_xz + dir * minf(dist, maxf(4.0, span.length())) + inward
 		if crowd_ground(local, 0.8):
 			var pt := floor_point(local)
 			if pt.is_finite() and contains(pt):
 				return pt
 	if flank_gate.is_finite() and contains(flank_gate):
 		return flank_gate
-	return main_gate + Vector3(-5.0, 0.0, 1.2)
+	return main_gate + Vector3(-4.5, 0.0, 1.2)
 
 
 ## The island's rim, for portals, chests and the shop: evenly spaced around the
@@ -498,14 +549,32 @@ func rim_point(index: int, count: int, inset: float = 3.2) -> Vector3:
 	return floor_point(Vector2(cos(angle) * distance, sin(angle) * distance))
 
 
-## Three authored flat anchors, independent of the reward furniture's ring.
+## Place exit portals in a tight arc right behind the Peddler, Skill Tree, and
+## reward chests (never 30-68m away on the far rim after 3x arena scaling).
 func gate_point(slot: int, fan: float, reach: float) -> Vector3:
+	var mid := midway_point()
+	var mid_xz := Vector2(mid.x - global_position.x, mid.z - global_position.z)
+	var eff_fan := maxf(fan, 0.62)
+	var base_dir := Vector2(0.0, -1.0)
+	var target_reach := clampf(reach, 7.5, 11.5)
 	if arena_layout != null:
-		var at := arena_layout.marker("Gate%d" % slot)
-		return floor_point(Vector2(at.x, at.z))
-	var anchor := reward_point(0)
-	var angle := PI * 0.5 + fan * (float(slot) - 1.0)
-	return Vector3(anchor.x + cos(angle) * reach, anchor.y, anchor.z + sin(angle) * reach)
+		var marker_c := arena_layout.marker("Gate1")
+		var to_c := Vector2(marker_c.x - mid_xz.x, marker_c.z - mid_xz.y)
+		if to_c.length_squared() > 1.0:
+			base_dir = to_c.normalized()
+		var base_ang := base_dir.angle() + eff_fan * (float(slot) - 1.0)
+		var slot_dir := Vector2(cos(base_ang), sin(base_ang))
+		for d: float in [target_reach, target_reach + 1.5, target_reach - 1.0, target_reach + 3.5, target_reach + 6.0]:
+			var cand := mid_xz + slot_dir * d
+			if crowd_ground(cand, 1.35):
+				var pt := floor_point(cand)
+				if pt.is_finite() and contains(pt):
+					return pt
+		var fallback := arena_layout.marker("Gate%d" % slot)
+		return floor_point(Vector2(fallback.x, fallback.z))
+	var angle := -PI * 0.5 + eff_fan * (float(slot) - 1.0)
+	var local := mid_xz + Vector2(cos(angle) * target_reach, sin(angle) * target_reach)
+	return floor_point(local)
 
 
 ## Gate openings face the authored entry side.
@@ -519,6 +588,8 @@ func air() -> Environment:
 
 func room_label() -> String:
 	if is_sanctuary(): return variation_name()
+	if is_causeway(): return "FLOODED SEA-FORT"
+	if is_gorge(): return "SHATTERED GLACIER"
 	return "THE " + variation_name() if biome_id == "caves" else ""
 
 
@@ -918,13 +989,20 @@ func _build_pit(_data: Dictionary) -> void:
 				sin(angle + 0.14) * (radius - 5.4))
 			fire.group = Transform3D(Basis.IDENTITY, bowl_at)
 			FireFx.flame_cards(fire, TextureLibrary.flame_material(), fire_rng, 1.30, 1.56)
-			var light := OmniLight3D.new()
-			light.light_color = Color(1.0, 0.58, 0.24)
-			light.light_energy = 2.4
-			light.omni_range = 18.0
-			light.position = bowl_at + Vector3.UP * 1.9
-			embers.append(light.position)
-			_props.add_child(light)
+			embers.append(bowl_at + Vector3.UP * 1.9)
+			# Every second brazier carries a warm OmniLight (3 balanced lights across the pit
+			# instead of 6 overlapping lights — keeps the exact firelight mood at half the GPU cost).
+			if index % 8 == 0:
+				var light := OmniLight3D.new()
+				light.light_color = Color(1.0, 0.58, 0.24)
+				light.light_energy = 2.8
+				light.omni_range = 19.0
+				light.shadow_enabled = false
+				light.distance_fade_enabled = true
+				light.distance_fade_begin = 16.0
+				light.distance_fade_length = 8.0
+				light.position = bowl_at + Vector3.UP * 1.9
+				_props.add_child(light)
 	fire.commit(_props, "BrazierFlames", false)
 	Drift.scatter(_props, embers, _scenery_seed(), true)
 	# Broken stones scattered across the floor: cover, not decoration.
@@ -1099,12 +1177,7 @@ func _gibbet(host: Node3D, mats: Dictionary, iron: Dictionary, solids: StaticBod
 	CampKit.add_beam(m, Vector3(0.62, 3.60, 0.02), Vector3(0.62, 3.22, 0.02), 0.010,
 		mats["rag"], 3)
 	CampKit.add_ball(m, 0.085, Vector3(0.62, 3.14, 0.02), mats["ember"], Vector3(1.0, 1.5, 1.0), 7, 4)
-	var lantern := OmniLight3D.new()
-	lantern.light_color = Color(0.62, 0.78, 1.0)
-	lantern.light_energy = 1.6
-	lantern.omni_range = 9.0
-	lantern.position = Vector3(0.62, 3.1, 0.02)
-	host.add_child(lantern)
+	# Emissive lantern glass reads clearly from the center without adding 3 overlapping rim OmniLights.
 	# The rope, then the cage under it.
 	CampKit.add_beam(m, Vector3(0.0, 3.60, 0.0), Vector3(0.02, 3.02, 0.0), 0.026,
 		mats["rag"], 4)

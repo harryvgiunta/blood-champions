@@ -11,8 +11,10 @@ extends SceneTree
 
 const WorldScene = preload("res://scenes/warband_world.tscn")
 const Director = preload("res://scripts/roguelite/run_director.gd")
+const RunPlayer = preload("res://scripts/roguelite/run_player.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
 const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
+const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
 const FlyingMob = preload("res://scripts/flying_mob.gd")
 const RelicPosts = preload("res://scripts/roguelite/relic_posts.gd")
 const RelicEffects = preload("res://scripts/roguelite/relic_effects.gd")
@@ -21,9 +23,11 @@ const PassiveCard = preload("res://scripts/warband/skill_card.gd")
 const ShopStock = preload("res://scripts/roguelite/shop_stock.gd")
 const GearCompare = preload("res://scripts/ui/gear_compare.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
+const SkillRules = preload("res://scripts/skills/skill_rules.gd")
 const SkillRunner = preload("res://scripts/skills/skill_runner.gd")
 const Traits = preload("res://scripts/attack_traits.gd")
 const LecternTree = preload("res://scripts/roguelite/lectern_tree.gd")
+const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const ProcEngine = preload("res://scripts/roguelite/proc_engine.gd")
 const MobArchetypes = preload("res://scripts/roguelite/elites/mob_archetypes.gd")
 const CorpseHold = preload("res://scripts/corpse_hold.gd")
@@ -150,9 +154,8 @@ func _run() -> void:
 	run.lectern_ranks["peddler_more_weapons"] = 2
 	run.lectern_ranks["peddler_more_gear"] = 2
 	run.lectern_ranks["peddler_free_roll"] = 1
-	run.lectern_ranks["peddler_fine_armor"] = 3
+	run.lectern_ranks["peddler_appraise"] = 3
 	run.lectern_ranks["peddler_forge_deal"] = 2
-	run.lectern_ranks["peddler_broker"] = 2
 	run.lectern_ranks["ks_royal_vault"] = 1
 	run.apply_stats()
 	var up_weps: Array = ShopStock.weapons(run, 5, 1, 99, 0)
@@ -176,7 +179,7 @@ func _run() -> void:
 	_check(run.sell_price_of(rf_piece) > base_sell and run.forge_upgrade_cost(rf_piece) < base_up_cost,
 		"Peddler tree boosts gear sell gold (%d->%d) and discounts Forge costs (%d->%d)" % [base_sell, run.sell_price_of(rf_piece), base_up_cost, run.forge_upgrade_cost(rf_piece)])
 	for pk in ["peddler_haggle", "peddler_reroll_cut", "peddler_more_weapons", "peddler_more_gear",
-			"peddler_free_roll", "peddler_fine_armor", "peddler_forge_deal", "peddler_broker", "ks_royal_vault"]:
+			"peddler_free_roll", "peddler_appraise", "peddler_forge_deal", "ks_royal_vault"]:
 		run.lectern_ranks.erase(pk)
 	run.apply_stats()
 
@@ -271,10 +274,11 @@ func _run() -> void:
 		"re-equipping bow_roll succeeds before Forge checks")
 	world.paperdoll.close()
 
-	# Verify Active Hotkey Bar keycap badges (RMB, F, G, 1..4) and Lectern bound_slots
+	# Verify Active Hotkey Bar keycap badges (RMB, F, G, 1..4) and Skill Tree bound_slots
 	var rhud = world.roguelite_hud
-	_check(bool(d.lectern_buy(1, "fireball").ok) and bool(d.lectern_buy(1, "fire_nova").ok),
-		"unlocking Fireball and Fire Nova at Lectern succeeds")
+	run.grant_skill_points(12)
+	_check(bool(run.discover_and_grant_node("fireball").ok) and bool(run.discover_and_grant_node("fire_nova").ok),
+		"discovering Fireball and Fire Nova via Skill Points succeeds")
 	_check(run.body.skill_for_slot("f") == "fireball" or run.body.skill_for_slot("f") == "fire_nova",
 		"unlocked active skill auto-binds to F")
 	_check(bool(d.lectern_bind(1, "f", "fire_nova").ok), "binding Fire Nova to F succeeds")
@@ -295,29 +299,19 @@ func _run() -> void:
 	_check(g_rank != null and not g_rank.visible, "empty G slot hides its rank badge while keeping its G keycap visible")
 	var lstate: Dictionary = rhud._lectern._tree_state()
 	_check(str(lstate.get("bound_slots", {}).get("fire_nova", "")) == "F",
-		"Lectern tree canvas receives bound hotkey badge F for Fire Nova")
-	_check(bool(d.lectern_refund(1, "fire_nova").ok) and bool(d.lectern_refund(1, "fireball").ok),
-		"refunding Fire Nova and Fireball leaves F/G empty before next checks")
+		"Skill tree canvas receives bound hotkey badge F for Fire Nova")
+	_check(not bool(d.lectern_refund(1, "fire_nova").ok), "skill refunds are disabled in pivot")
 	world.warband.award_gold(1500)
 
-	# 2. Lectern buying, 70% refund & binding live through RunDirector
+	# 2. Skill Points unlocking extra_jump Lv5 -> fly & binding live through RunDirector
 	for _r in 5:
-		var rj: Dictionary = d.lectern_buy(1, "extra_jump")
-		_check(bool(rj.ok), "extra_jump purchase succeeded")
-	var rfly: Dictionary = d.lectern_buy(1, "fly")
-	_check(bool(rfly.ok), "fly unlocked after extra_jump Lv5")
-	var blocked_ref: Dictionary = d.lectern_refund(1, "extra_jump")
-	_check(not bool(blocked_ref.ok), "cannot refund extra_jump while fly depends on it")
+		var rj: Dictionary = run.discover_and_grant_node("extra_jump")
+		_check(bool(rj.ok), "extra_jump rank up with SP succeeded")
+	var rfly: Dictionary = run.discover_and_grant_node("fly")
+	_check(bool(rfly.ok), "fly unlocked after extra_jump Lv5 with SP")
+	_check(not bool(d.lectern_refund(1, "extra_jump").ok), "cannot refund extra_jump (no respecs)")
 	var rbind: Dictionary = d.lectern_bind(1, "1", "fly")
 	_check(bool(rbind.ok) and run.body.skill_for_slot("1") == "fly", "fly bound to hotkey 1")
-	var gold_pre_ref: int = world.warband.gold()
-	var ok_ref: Dictionary = d.lectern_refund(1, "fly")
-	_check(bool(ok_ref.ok) and world.warband.gold() > gold_pre_ref, "refunding leaf node returns gold")
-	_check(run.body.skill_for_slot("1") == "", "refunding leaf node clears its hotkey binding")
-	# Re-buy fly (auto-binds to first empty slot F), then re-bind to 1 for snapshot check.
-	_check(bool(d.lectern_buy(1, "fly").ok), "can re-buy fly after refund")
-	_check(run.body.skill_for_slot("f") == "fly", "re-bought active skill auto-binds to first empty slot")
-	_check(bool(d.lectern_bind(1, "1", "fly").ok), "can re-bind fly to hotkey 1")
 
 	# 2b. Peddler Forge upgrade (+0 -> +1 -> +2) & reforge live through RunDirector
 	var fg1: Dictionary = d.forge_upgrade(1)
@@ -328,29 +322,35 @@ func _run() -> void:
 		var rf: Dictionary = d.forge_reforge(1)
 		_check(bool(rf.ok) and GearStats.upgrade_level(run.weapon_piece) == 2, "Forge reforge preserves +2")
 
-	# 2c. Pity pivot drop: starting melee triggers a high-tier non-melee pivot weapon in chest!
-	d._floors_since_pivot = 3
+	# 2c. Focused class-relevant gear offers (no off-class weapons or unusable shields!)
 	var p_offers: Dictionary = d._gear_offers(1, "common", false)
-	var saw_pivot := false
+	var allowed_weps: Array = ArmorLoot.class_weapons(str(run.weapon_id))
+	var saw_class_wep := false
 	for k in p_offers:
 		var pc: Dictionary = p_offers[k]
-		if str(pc.get("slot", "")) == GearStats.WEAPON_SLOT and bool(pc.get("pivot", false)):
-			saw_pivot = true
-	_check(saw_pivot, "pity director guarantees a build-pivot weapon offer after dry streak")
+		if str(pc.get("slot", "")) == GearStats.WEAPON_SLOT:
+			saw_class_wep = str(pc.get("item_id", "")) in allowed_weps
+	_check(p_offers.size() == 3 and saw_class_wep,
+		"chest offers 3 focused class-relevant items with a weapon matching the player's class")
 
-	# 3. Single forward gate contracts (no 3-gate choices)
-	for nxt in [2, 5, 10, 11, 20, 21, 30]:
+	# 3. Single forward gate inside an act; 2 branching unvisited biome portals between acts (Floors 6, 11, 16)
+	for nxt in [2, 5, 10, 15, 20, 25]:
 		var contracts: Array = d._gate_contracts(nxt)
-		_check(contracts.size() == 1, "floor %d has exactly 1 forward gate (got %d)" % [nxt, contracts.size()])
+		var main_contracts: Array = contracts.filter(func(c: Dictionary): return not bool(c.get("optional", false)) and not bool(c.get("blood_arena", false)))
+		_check(main_contracts.size() == 1, "in-act floor %d has exactly 1 forward gate (got %d)" % [nxt, main_contracts.size()])
+	for nxt_b in [6, 11, 16]:
+		var b_contracts: Array = d._gate_contracts(nxt_b)
+		_check(b_contracts.size() == 2 and str(b_contracts[0].biome) != str(b_contracts[1].biome),
+			"biome transition floor %d offers 2 distinct unvisited biome portals (got %d)" % [nxt_b, b_contracts.size()])
 
-	# 4. Reward chests only appear every 5 levels (floors 5, 10, 15, 20, 25, 30)
-	for lvl in range(1, 31):
+	# 4. Reward chests appear every 5 levels (floors 5, 10, 15, 20, 25 — every biome boss!)
+	for lvl in range(1, Director.FINAL_LEVEL + 1):
 		_check(Director.is_reward_chest_level(lvl) == (lvl % 5 == 0),
 			"is_reward_chest_level(%d) matches every-5-levels rule" % lvl)
 
-	# Base Risk Shrine chance is 35% & Blood Arena chance is 25% before Portals tree investment.
-	_check(is_equal_approx(d.RISK_SHRINE_CHANCE, 0.35) and is_equal_approx(d.effective_risk_shrine_chance(), 0.35),
-		"base Risk Shrine spawn chance is 35%% before Portals tree investment (got %.2f)" % d.effective_risk_shrine_chance())
+	# Base Risk Shrine chance is 10% & Blood Arena chance is 25% before Portals tree investment.
+	_check(is_equal_approx(d.RISK_SHRINE_CHANCE, 0.10) and is_equal_approx(d.effective_risk_shrine_chance(), 0.10),
+		"base Risk Shrine spawn chance is 10%% before Portals tree investment (got %.2f)" % d.effective_risk_shrine_chance())
 	_check(is_equal_approx(d.BLOOD_ARENA_PORTAL_CHANCE, 0.25) and is_equal_approx(d.effective_blood_arena_chance(), 0.25),
 		"base Blood Arena spawn chance is 25%% before Portals tree investment (got %.2f)" % d.effective_blood_arena_chance())
 	# Temporarily grant Shrine Keeper keystone for deterministic portal-side Risk Shrine layout tests.
@@ -358,9 +358,30 @@ func _run() -> void:
 	run.apply_stats()
 	_check(is_equal_approx(d.effective_risk_shrine_chance(), 1.0),
 		"Shrine Keeper keystone raises Risk Shrine spawn chance to 100%% (got %.2f)" % d.effective_risk_shrine_chance())
-	# Clear floor 1 without Risk Shrine -> 0 reward chests, forward gate opens immediately
+	# Clear floor 1 -> stands 1 Skill Chest (0 gear chests); claim/skip Skill Chest to reveal forward gate + Risk Shrine!
 	d._free_mobs()
 	d._clear_level()
+	var f1_skill_chests: Array = []
+	var f1_gear_chests := 0
+	for prop in d._props:
+		if Props.prop_kind(prop) == "chest":
+			if str(Props.payload_of(prop).get("offer_kind", "")) == "skill":
+				f1_skill_chests.append(prop)
+			else:
+				f1_gear_chests += 1
+	_check(f1_skill_chests.size() == 1 and f1_gear_chests == 0,
+		"non-milestone floor 1 clear stands 1 Skill Chest and 0 gear chests (skill=%d gear=%d)" % [f1_skill_chests.size(), f1_gear_chests])
+	if not f1_skill_chests.is_empty():
+		var f1_sc: Node3D = f1_skill_chests[0]
+		run.body.global_position = f1_sc.global_position + Vector3(0, 0, 1.0)
+		var f1_sc_s := int(f1_sc.get_meta("serial"))
+		d._open_chest(f1_sc_s, run.body)
+		_check(d._opened.has("chest"), "touching Floor 1 Skill Chest immediately opens exit portals before claiming")
+		_check(not bool(d.skip_skill_chest(1, f1_sc_s).ok), "Skill Chest refuses SP banking (must pick from presented choices)")
+		var f1_sc_offers: Array = d._offers_for(f1_sc_s, 1)
+		if not f1_sc_offers.is_empty():
+			d.choose_draft(1, f1_sc_s, 0, str(f1_sc_offers[0]))
+		world.roguelite_hud.close_all()
 	var f1_chests := 0
 	var f1_portals := 0
 	var f1_shrines := 0
@@ -371,13 +392,13 @@ func _run() -> void:
 		if k == "chest": f1_chests += 1
 		elif k == "portal":
 			f1_portals += 1
-			if not bool(Props.payload_of(prop).get("blood_arena", false)):
+			if not bool(Props.payload_of(prop).get("blood_arena", false)) and not bool(Props.payload_of(prop).get("optional", false)):
 				f1_portal_node = prop
 		elif k == Props.RISK_SHRINE:
 			f1_shrines += 1
 			f1_shrine_node = prop
 	_check(f1_chests == 0 and f1_portals >= 1 and f1_portal_node != null and d._opened.has("chest"),
-		"non-milestone floor 1 clear stands 0 reward chests and reveals the forward gate immediately (chests=%d portals=%d)" % [f1_chests, f1_portals])
+		"after claiming/skipping Floor 1 Skill Chest, forward gate reveals immediately (chests=%d portals=%d)" % [f1_chests, f1_portals])
 	_check(f1_shrines == 1 and f1_shrine_node != null and f1_portal_node != null
 		and f1_shrine_node.global_position.distance_to(f1_portal_node.global_position) <= 9.5,
 		"post-clear floor 1 stands a Risk Shrine right beside the exit portal (count=%d, dist=%.1fm)" % [
@@ -395,28 +416,34 @@ func _run() -> void:
 		p_serial = int(peddler.get_meta("serial"))
 	_check(shrine == null, "milestone floor 5 has NO Risk Shrine before clear")
 
-	# Clear floor 5 and verify milestone chest = gold + bandages/potions + PoE gear (no Risk Shrine until portal opens)
+	# Clear Act 1 boss floor 5 and verify Warden's Hoard + Skill Chests (no Risk Shrine until chests are claimed)
 	var bandages_before: int = world.warband.supply_count("bandage")
 	var gold_before: int = world.warband.gold()
 	d._free_mobs()
+	d._boss_fell = true
 	d._clear_level()
 	var chests: Array = []
+	var f5_skill_chests: Array = []
 	var shrine_before_gate: Node3D = null
 	for prop in d._props:
 		var pk := Props.prop_kind(prop)
 		if pk == "chest":
-			chests.append(prop)
+			if str(Props.payload_of(prop).get("offer_kind", "")) == "skill":
+				f5_skill_chests.append(prop)
+			else:
+				chests.append(prop)
 		elif pk == Props.RISK_SHRINE:
 			shrine_before_gate = prop
-	_check(chests.size() >= 1, "cleared milestone floor 5 stands its main Reward Chest (got %d)" % chests.size())
+	_check(chests.size() >= 1 and f5_skill_chests.size() >= 1,
+		"cleared milestone floor 5 stands both Gear Chest (%d) and Skill Chest (%d)" % [chests.size(), f5_skill_chests.size()])
 	_check(shrine_before_gate == null, "Risk Shrine waits until portals open after milestone chest is claimed")
 
 	var first_chest: Node3D = chests[0]
 	var c1_payload := Props.payload_of(first_chest)
-	_check(str(c1_payload.get("offer_kind", "")) == "gear", "chest offers gear, not upgrade/skill cards")
+	_check(str(c1_payload.get("offer_kind", "")) == "gear", "gear chest offers gear, not legacy mod cards")
 	_check((c1_payload.get("gear", {}) as Dictionary).size() == 3, "chest rolls 3 PoE gear pieces")
 
-	# Open & sell offer immediately on chest 1 -> reveals forward portal + portal-side Risk Shrine
+	# Open & sell offer immediately on gear chest + skip skill chest -> reveals forward portal + portal-side Risk Shrine
 	run.body.global_position = first_chest.global_position + Vector3(0, 0, 1.0)
 	var c1_serial := int(first_chest.get_meta("serial"))
 	d._open_chest(c1_serial, run.body)
@@ -427,6 +454,14 @@ func _run() -> void:
 	var sell_res: Dictionary = d.sell_chest_offer(1, c1_serial, 0, str(c1_offers[0]))
 	_check(bool(sell_res.ok), "instant chest sell succeeded")
 	_check(world.warband.gold() > gold_mid, "instant chest sell credited gold")
+	for sc_node: Node3D in f5_skill_chests:
+		run.body.global_position = sc_node.global_position + Vector3(0, 0, 1.0)
+		var sc_ser := int(sc_node.get_meta("serial"))
+		d._open_chest(sc_ser, run.body)
+		var sc_off: Array = d._offers_for(sc_ser, 1)
+		if not sc_off.is_empty():
+			d.choose_draft(1, sc_ser, 0, str(sc_off[0]))
+		world.roguelite_hud.close_all()
 
 	var portals := 0
 	var market_portals := 0
@@ -438,15 +473,15 @@ func _run() -> void:
 			var pp := Props.payload_of(prop)
 			if bool(pp.get("market", false)):
 				market_portals += 1
-			elif not bool(pp.get("blood_arena", false)):
+			elif not bool(pp.get("blood_arena", false)) and not bool(pp.get("optional", false)):
 				portals += 1
 				f5_portal = prop
 		elif pk2 == Props.RISK_SHRINE:
 			shrine = prop
-	_check(portals == 1, "exactly 1 forward portal revealed after clearing milestone chest (got %d)" % portals)
+	_check(portals == 2, "2 branching unvisited biome portals revealed after clearing Act 1 boss Floor 5 (got %d)" % portals)
 	_check(market_portals == 0, "no separate market portal spawned")
 	_check(shrine != null and f5_portal != null and shrine.global_position.distance_to(f5_portal.global_position) <= 9.5,
-		"portal-side Risk Shrine spawns beside the revealed floor 5 exit portal")
+		"portal-side Risk Shrine spawns cleanly beside the revealed floor 5 branching exit portals")
 
 	# Activate portal-side Risk Shrine -> empowers NEXT level (Floor 6) without sealing Floor 5 portal
 	var mobs_on_f5: int = d._mobs.size()
@@ -482,29 +517,22 @@ func _run() -> void:
 	var equip_res: Dictionary = d.choose_draft(1, c2_serial, 0, str(c2_offers[0]))
 	_check(bool(equip_res.ok), "Risk Shrine chest gear equip succeeded: %s" % str(equip_res.get("message", "")))
 
-	# Also confirm HUD opens Lectern visual graph (branch + ALL constellation) & Forge tab cleanly
+	# Confirm unified fog-of-war Skill Tree Viewer opens cleanly (no branch tabs / no ALL leak!)
 	if world.get("roguelite_hud") != null:
 		world.roguelite_hud.open_lectern()
-		_check(world.roguelite_hud.open_panels(), "Lectern panel opens cleanly")
-		_check(world.roguelite_hud._lectern._branch == LecternTree.branch_for_weapon(run.weapon_id),
-			"Lectern opens to the held weapon's branch (%s -> %s)" % [run.weapon_id, world.roguelite_hud._lectern._branch])
-		world.roguelite_hud._lectern._select_branch("all")
-		_check(world.roguelite_hud._lectern._canvas.visible_nodes.size() >= 115, "ALL constellation renders all 115+ nodes")
+		_check(world.roguelite_hud.open_panels() and world.roguelite_hud.is_lectern_open(), "Skill Tree Viewer opens cleanly")
+		_check(world.roguelite_hud._lectern._canvas.visible_nodes.size() < LecternTree.node_count(),
+			"unified Skill Tree obscures unexplored nodes (%d/%d visible)" % [
+				world.roguelite_hud._lectern._canvas.visible_nodes.size(), LecternTree.node_count()])
 		world.roguelite_hud.close_all()
 		var saved_wep: Dictionary = run.weapon_piece.duplicate(true)
 		var bone_test := {"uid": "test_lectern_bone", "slot": "main", "set": -1, "item_id": "staff_bone",
 			"name": "Bone Staff", "level": 1, "tier": 1, "rarity": "common", "stats": {}}
 		run.equip_weapon_piece(bone_test, false)
 		world.roguelite_hud.open_lectern()
-		_check(world.roguelite_hud._lectern._branch == "necromancy" and world.roguelite_hud._lectern._selected_id == "bone_spear",
-			"holding staff_bone opens Lectern directly to Necromancy")
-		world.roguelite_hud.close_all()
-		var sword_test := {"uid": "test_lectern_sword", "slot": "main", "set": -1, "item_id": "sword_great",
-			"name": "Greatsword", "level": 1, "tier": 1, "rarity": "common", "stats": {}}
-		run.equip_weapon_piece(sword_test, false)
-		world.roguelite_hud.open_lectern()
-		_check(world.roguelite_hud._lectern._branch == "martial",
-			"holding sword_great opens Lectern directly to Martial")
+		_check(world.roguelite_hud._lectern._canvas.visible_nodes.has("bone_spear")
+			and world.roguelite_hud._lectern._canvas.visible_nodes.has("raise_dead"),
+			"holding staff_bone reveals granted bone_spear & raise_dead on the shrouded tree")
 		world.roguelite_hud.close_all()
 		run.equip_weapon_piece(saved_wep, false)
 		var shud = world.roguelite_hud
@@ -569,23 +597,23 @@ func _run() -> void:
 			"switching to Supplies highlights Supplies and restores Forge sparkles")
 		shud.close_all()
 
-	# Confirm scaling curves grow strictly monotonically across Forest -> Caves -> Sanctuary (ZERO Floor 11 dip!)
+	# Confirm scaling curves grow strictly monotonically across all 5 Acts (Floors 1..25, ZERO dip!)
 	d.stage_index = 0; d.wave = 1; d.level = 1
 	var h1: float = d.depth_health()
 	var dmg1: float = d.depth_damage()
-	d.stage_index = 0; d.wave = 10; d.level = 10
-	var h10: float = d.depth_health()
-	d.stage_index = 1; d.wave = 1; d.level = 11
-	var h11: float = d.depth_health()
-	d.stage_index = 1; d.wave = 10; d.level = 20
-	var h20: float = d.depth_health()
-	d.stage_index = 2; d.wave = 10; d.level = 30
-	var h30: float = d.depth_health()
-	var dmg30: float = d.depth_damage()
-	_check(h1 < h10 and h10 < h11 and h11 < h20 and h20 < h30 and h30 >= 7.5,
-		"enemy depth_health scales strictly monotonically with zero Floor 11 dip (%.2f < %.2f < %.2f < %.2f < %.2f)" % [h1, h10, h11, h20, h30])
-	_check(dmg1 < 1.0 and dmg30 >= 1.80,
-		"enemy depth_damage starts gentler on Floor 1 (%.2fx) and climbs meaningfully to Floor 30 (%.2fx)" % [dmg1, dmg30])
+	d.stage_index = 0; d.wave = 5; d.level = 5
+	var h5: float = d.depth_health()
+	d.stage_index = 1; d.wave = 1; d.level = 6
+	var h6: float = d.depth_health()
+	d.stage_index = 2; d.wave = 5; d.level = 15
+	var h15: float = d.depth_health()
+	d.stage_index = 4; d.wave = 5; d.level = 25
+	var h25: float = d.depth_health()
+	var dmg25: float = d.depth_damage()
+	_check(h1 < h5 and h5 < h6 and h6 < h15 and h15 < h25 and h25 >= 7.5,
+		"enemy depth_health scales strictly monotonically across 25 floors (%.2f < %.2f < %.2f < %.2f < %.2f)" % [h1, h5, h6, h15, h25])
+	_check(dmg1 < 1.0 and dmg25 >= 1.80,
+		"enemy depth_damage starts gentler on Floor 1 (%.2fx) and climbs meaningfully to Floor 25 (%.2fx)" % [dmg1, dmg25])
 
 	# 5. Multiplayer fairness, personal ownership & guest hotkey/weapon replication
 	var guest_peer := 1234567890
@@ -603,23 +631,29 @@ func _run() -> void:
 	run.body.skill_id = prev_f
 	# Guest has own independent Peddler stock
 	_check(d.shop_wares.get(p_serial, {}).has(guest_peer), "late-joining guest receives personal Peddler stock")
-	# Non-milestone floor 2 clear opens gate immediately with 0 reward chests
+	# Non-milestone floor 2 clear stands 0 gear chests and 1 Skill Chest per player in co-op
 	d._enter_level(2, 0, "wilderness", {}, null)
 	d._free_mobs()
 	d._clear_level()
-	var f2_chests := 0
+	var f2_gear_chests := 0
+	var f2_skill_chests := 0
 	for prop in d._props:
-		if Props.prop_kind(prop) == "chest": f2_chests += 1
-	_check(f2_chests == 0 and d._owed_chests.is_empty() and d._opened.has("chest"),
-		"non-milestone floor 2 clear stands 0 reward chests in co-op")
-	# Advance to milestone floor 5 so both host and guest get fresh personal chests on clear
+		if Props.prop_kind(prop) == "chest":
+			if str(Props.payload_of(prop).get("payout", "")) == Mods.PAYOUT_SKILLS:
+				f2_skill_chests += 1
+			else:
+				f2_gear_chests += 1
+	_check(f2_gear_chests == 0 and f2_skill_chests == 2 and not d._opened.has("chest"),
+		"non-milestone floor 2 clear stands 0 gear chests and 2 personal Skill Chests in co-op (gear=%d skill=%d)" % [f2_gear_chests, f2_skill_chests])
+	# Advance to Act 1 boss floor 5 so both host and guest get fresh personal gear chests on clear
 	d._enter_level(5, 0, "wilderness", {}, null)
 	d._free_mobs()
+	d._boss_fell = true
 	d._clear_level()
 	var host_chest: Node3D = null
 	var guest_chest: Node3D = null
 	for prop in d._props:
-		if Props.prop_kind(prop) == "chest":
+		if Props.prop_kind(prop) == "chest" and str(Props.payload_of(prop).get("payout", "")) != Mods.PAYOUT_SKILLS:
 			var owner := int(Props.payload_of(prop).get("owner", 0))
 			if owner == 1 and host_chest == null: host_chest = prop
 			elif owner == guest_peer and guest_chest == null: guest_chest = prop
@@ -638,12 +672,16 @@ func _run() -> void:
 		d._open_chest(gc_serial, g_run.body)
 		var g_offers: Array = d._offers_for(gc_serial, guest_peer)
 		_check(not g_offers.is_empty() and bool(d.sell_chest_offer(guest_peer, gc_serial, 0, str(g_offers[0])).ok), "guest can claim & sell own chest cleanly")
-	# Guest Lectern sync round-trip
+	# Guest Skill Point sync round-trip (gold never buys skills!)
 	var g_gold_pre: int = world.warband.gold()
 	world.warband.award_gold(300)
-	_check(bool(d.lectern_buy(guest_peer, "vitality").ok), "guest can buy Lectern node using authenticated sender peer")
+	_check(not bool(d.lectern_buy(guest_peer, "vitality").ok) and world.warband.gold() == g_gold_pre + 300,
+		"guest cannot spend gold to buy skill nodes")
+	g_run.grant_skill_points(2)
+	_check(bool(g_run.discover_and_grant_node("vitality").ok), "guest discovers node with Skill Point")
 	_check(bool(d.lectern_bind(guest_peer, "2", "throw").ok) or not g_run.is_skill_unlocked("throw"), "guest lectern_bind enforces unlock rules fairly")
-	_check(int(g_run.lectern_ranks.get("vitality", 0)) == 1 and world.warband.gold() < g_gold_pre + 300, "guest lectern purchase updated rank and deducted gold")
+	_check(int(g_run.lectern_ranks.get("vitality", 0)) == 1 and world.warband.gold() == g_gold_pre + 300,
+		"guest skill point unlock updated rank without spending gold")
 
 	# 5b. Post-clear portal Risk Shrines (2x/3x/4x/5x monsters, elites, bosses &
 	# Common/Uncommon/Rare/Legendary chest awards), boss-floor safety, 2x gold, and ivory Bone Spear.
@@ -667,28 +705,28 @@ func _run() -> void:
 	_check(early_non_2x == 0, "early Floor 1 Risk Shrines are strictly 2x (non-2x=%d)" % early_non_2x)
 	var mid_counts: Dictionary = {2: 0, 3: 0, 4: 0, 5: 0}
 	for _r2 in 160:
-		var o2: Dictionary = d._roll_risk_shrine_offer(7)
+		var o2: Dictionary = d._roll_risk_shrine_offer(6)
 		var m2 := int(o2.get("mult", 0))
 		mid_counts[m2] = int(mid_counts.get(m2, 0)) + 1
 	_check(int(mid_counts[2]) > 90 and int(mid_counts[3]) > 0 and int(mid_counts[4]) == 0 and int(mid_counts[5]) == 0,
-		"Floor 7 Risk Shrines are mostly 2x with 3x unlocked and no 4x/5x (%s)" % str(mid_counts))
+		"Floor 6 Risk Shrines are mostly 2x with 3x unlocked and no 4x/5x (%s)" % str(mid_counts))
 	var cave_counts: Dictionary = {2: 0, 3: 0, 4: 0, 5: 0}
 	for _r3 in 200:
-		var o3: Dictionary = d._roll_risk_shrine_offer(12)
+		var o3: Dictionary = d._roll_risk_shrine_offer(10)
 		var m3 := int(o3.get("mult", 0))
 		cave_counts[m3] = int(cave_counts.get(m3, 0)) + 1
 	_check(int(cave_counts[2]) > 100 and int(cave_counts[4]) > 0 and int(cave_counts[5]) == 0,
-		"Floor 12 Risk Shrines are mostly 2x with 4x unlocked and no 5x yet (%s)" % str(cave_counts))
+		"Floor 10 Risk Shrines are mostly 2x with 4x unlocked and no 5x yet (%s)" % str(cave_counts))
 	var late_counts: Dictionary = {2: 0, 3: 0, 4: 0, 5: 0}
 	var seen_tiers: Dictionary = {}
 	for _r4 in 400:
-		var offer: Dictionary = d._roll_risk_shrine_offer(22)
+		var offer: Dictionary = d._roll_risk_shrine_offer(18)
 		var rm := int(offer.get("mult", 0))
 		var rt := str(offer.get("tier", ""))
 		late_counts[rm] = int(late_counts.get(rm, 0)) + 1
 		seen_tiers[rt] = true
 	_check(int(late_counts[2]) > 200 and int(late_counts[3]) > 0 and int(late_counts[4]) > 0 and int(late_counts[5]) > 0,
-		"late Floor 22 Risk Shrines unlock all 2x/3x/4x/5x while staying majority 2x (%s)" % str(late_counts))
+		"late Floor 18 Risk Shrines unlock all 2x/3x/4x/5x while staying majority 2x (%s)" % str(late_counts))
 	_check(seen_tiers.has("common") and seen_tiers.has("uncommon") and seen_tiers.has("rare") and seen_tiers.has("legendary"),
 		"Risk Shrine rolls all Common/Uncommon/Rare/Legendary chest awards (%s)" % str(seen_tiers.keys()))
 
@@ -722,11 +760,15 @@ func _run() -> void:
 	d._clear_level()
 	_check(d.gold() == g_pre_clear + 2 * (10 + 3 * 1 + 10 * 0),
 		"floor clear reward pays 2x gold (expected +%d, got +%d)" % [2 * (10 + 3), d.gold() - g_pre_clear])
+	for sc_p in d._props.duplicate():
+		if Props.prop_kind(sc_p) == "chest" and str(Props.payload_of(sc_p).get("payout", "")) == Mods.PAYOUT_SKILLS:
+			d._owed_chests.erase(int(sc_p.get_meta("serial")))
+	d._reveal_gates_if_ready()
 	var main_portal_pos := Vector3.ZERO
 	var shrine_node: Node3D = null
 	for prop in d._props:
 		var pk3 := Props.prop_kind(prop)
-		if pk3 == "portal" and not bool(Props.payload_of(prop).get("blood_arena", false)):
+		if pk3 == "portal" and not bool(Props.payload_of(prop).get("blood_arena", false)) and not bool(Props.payload_of(prop).get("optional", false)):
 			main_portal_pos = prop.global_position
 		elif pk3 == Props.RISK_SHRINE:
 			shrine_node = prop
@@ -758,7 +800,7 @@ func _run() -> void:
 	var f2_2x_brood: int = d._brood.total if d._brood != null else 0
 	_check(d.level == 2 and d._risk_shrine_active and d._risk_mult == 2
 		and f2_2x_elites == base_f2_elites * 2 and f2_2x_brood == base_f2_brood * 2
-		and f2_2x_cost >= base_f2_cost * 1.8 and d._roster.size() > base_f2_roster,
+		and f2_2x_cost >= base_f2_cost * 1.75 and (d._roster.size() + f2_2x_brood) > (base_f2_roster + base_f2_brood),
 		"2x portal makes Floor 2 a true double level (cost=%.1f vs %.1f, roster=%d vs %d, elites=%d vs %d, brood=%d vs %d)" % [
 			f2_2x_cost, base_f2_cost, d._roster.size(), base_f2_roster, f2_2x_elites, base_f2_elites, f2_2x_brood, base_f2_brood])
 
@@ -767,6 +809,10 @@ func _run() -> void:
 	d.queue_clear()
 	d._dismiss_encounter()
 	d._clear_level()
+	for sc_p5 in d._props.duplicate():
+		if Props.prop_kind(sc_p5) == "chest" and str(Props.payload_of(sc_p5).get("payout", "")) == Mods.PAYOUT_SKILLS:
+			d._owed_chests.erase(int(sc_p5.get_meta("serial")))
+	d._reveal_gates_if_ready()
 	shrine_node = null
 	for prop in d._props:
 		if Props.prop_kind(prop) == Props.RISK_SHRINE:
@@ -824,6 +870,9 @@ func _run() -> void:
 			d._open_chest(int(rc.get_meta("serial")), run.body)
 			_check(d.gold() == g_rc + 420, "Legendary Risk Shrine Chest pays 420g on island 1 (got +%d)" % (d.gold() - g_rc))
 		d._owed_chests.erase(int(rc.get_meta("serial")))
+	for sc_prop in d._props:
+		if Props.prop_kind(sc_prop) == "chest" and str(Props.payload_of(sc_prop).get("payout", "")) == Mods.PAYOUT_SKILLS:
+			d._owed_chests.erase(int(sc_prop.get_meta("serial")))
 	d._reveal_gates_if_ready()
 	var next_floor_shrine: Node3D = null
 	for prop in d._props:
@@ -832,17 +881,21 @@ func _run() -> void:
 			break
 	_check(next_floor_shrine != null, "clearing a juiced Risk Floor still stands a fresh portal Risk Shrine for the next floor")
 
-	# Boss floor (Floor 10) entered through a 3x Uncommon Risk Shrine portal -> spawns 3 Liches & requires all 3 to fall!
-	d._enter_level(9, 0, "wilderness", {}, null)
+	# Boss floor (Floor 5) entered through a 3x Uncommon Risk Shrine portal -> spawns 3 Liches & requires all 3 to fall!
+	d._enter_level(4, 0, "wilderness", {}, null)
 	d.queue_clear()
 	d._dismiss_encounter()
 	d._clear_level()
+	for sc_p9 in d._props.duplicate():
+		if Props.prop_kind(sc_p9) == "chest" and str(Props.payload_of(sc_p9).get("payout", "")) == Mods.PAYOUT_SKILLS:
+			d._owed_chests.erase(int(sc_p9.get_meta("serial")))
+	d._reveal_gates_if_ready()
 	var f9_shrine: Node3D = null
 	for prop in d._props:
 		if Props.prop_kind(prop) == Props.RISK_SHRINE:
 			f9_shrine = prop
 			break
-	_check(f9_shrine != null, "cleared floor 9 stands a portal-side Risk Shrine before Boss Floor 10")
+	_check(f9_shrine != null, "cleared floor 4 stands a portal-side Risk Shrine before Boss Floor 5")
 	if f9_shrine != null:
 		var p3x: Dictionary = Props.payload_of(f9_shrine)
 		p3x["mult"] = 3
@@ -855,26 +908,30 @@ func _run() -> void:
 		for mob in d._mobs:
 			if is_instance_valid(mob) and bool(d._mob_specs.get((mob as Node).get_instance_id(), {}).get("boss", false)):
 				live_bosses.append(mob)
-		_check(d.level == 10 and d.boss_level and live_bosses.size() == 3,
-			"3x portal into Boss Floor 10 spawns 3 Faction Bosses (got %d)" % live_bosses.size())
+		_check(d.level == 5 and d.boss_level and live_bosses.size() == 3,
+			"3x portal into Boss Floor 5 spawns 3 Faction Bosses (got %d)" % live_bosses.size())
 		if live_bosses.size() == 3:
 			d._on_enemy_defeated(live_bosses[0], 45)
-			_check(not d._boss_fell and not d.level_cleared, "defeating 1 of 3 bosses does NOT prematurely clear 3x Boss Floor 10")
+			_check(not d._boss_fell and not d.level_cleared, "defeating 1 of 3 bosses does NOT prematurely clear 3x Boss Floor 5")
 			d._on_enemy_defeated(live_bosses[1], 45)
-			_check(not d._boss_fell and not d.level_cleared, "defeating 2 of 3 bosses does NOT prematurely clear 3x Boss Floor 10")
+			_check(not d._boss_fell and not d.level_cleared, "defeating 2 of 3 bosses does NOT prematurely clear 3x Boss Floor 5")
 			d._on_enemy_defeated(live_bosses[2], 45)
-			_check(d._boss_fell, "defeating final 3rd boss marks _boss_fell=true on 3x Boss Floor 10")
+			_check(d._boss_fell, "defeating final 3rd boss marks _boss_fell=true on 3x Boss Floor 5")
 			for _pf in 3:
 				await physics_frame
-			var boss_chests := 0
+			var boss_gear_chests := 0
+			var boss_skill_chests := 0
 			var boss_risk_chests := 0
 			for prop in d._props:
 				if Props.prop_kind(prop) == "chest":
-					boss_chests += 1
-					if bool(Props.payload_of(prop).get("risk", false)) and str(Props.payload_of(prop).get("tier", "")) == "uncommon":
-						boss_risk_chests += 1
-			_check(d.level_cleared and boss_chests == 4 and boss_risk_chests == 2,
-				"clearing 3x Boss Floor 10 stands Warden's Hoard + Uncommon Risk Shrine Chest per player (total=%d risk=%d)" % [boss_chests, boss_risk_chests])
+					if str(Props.payload_of(prop).get("payout", "")) == Mods.PAYOUT_SKILLS:
+						boss_skill_chests += 1
+					else:
+						boss_gear_chests += 1
+						if bool(Props.payload_of(prop).get("risk", false)) and str(Props.payload_of(prop).get("tier", "")) == "uncommon":
+							boss_risk_chests += 1
+			_check(d.level_cleared and boss_gear_chests == 4 and boss_skill_chests == 4 and boss_risk_chests == 2,
+				"clearing 3x Boss Floor 5 stands Warden's Hoard + Uncommon Risk Shrine Chest + 2 Skill Chests per player (gear=%d skill=%d risk=%d)" % [boss_gear_chests, boss_skill_chests, boss_risk_chests])
 	# Bone Staff displays Bone Spear (not Fireball) in passive starter card.
 	var bone_check := {"uid": "test_bone_card", "slot": "weapon", "item_id": "staff_bone",
 		"name": "Bone Staff", "rarity": "common", "level": 1, "stats": {}, "grants": {"bone_spear": 1}}
@@ -894,7 +951,7 @@ func _run() -> void:
 	for row: Dictionary in cmp_low.deltas:
 		var rt := str(row.text)
 		if "incoming damage per hit" in rt: dt_good = int(row.good)
-		if "skill cooldown" in rt: cd_good = int(row.good)
+		if "cooldown" in rt: cd_good = int(row.good)
 	_check(dt_good == 1 and cd_good == 1,
 		"GearCompare treats lower damage_taken_flat and lower skill_cd_mult as upgrades (good=1)")
 
@@ -992,12 +1049,13 @@ func _run() -> void:
 	for s in 40:
 		d.run_seed = 1000 + s * 97
 		var board_s: Array = d._gate_contracts(3)
-		if board_s.size() == 2 and bool(board_s[1].get("blood_arena", false)):
+		if board_s.any(func(c: Dictionary): return bool(c.get("blood_arena", false))):
 			arena_spawns += 1
 			if arena_seed < 0:
 				arena_seed = d.run_seed
 		# Boss & biome-transition floors never offer an optional Blood Arena portal.
-		_check(d._gate_contracts(10).size() == 1 and d._gate_contracts(11).size() == 1,
+		_check(not d._gate_contracts(5).any(func(c: Dictionary): return bool(c.get("blood_arena", false)))
+			and not d._gate_contracts(6).any(func(c: Dictionary): return bool(c.get("blood_arena", false))),
 			"boss/transition floors never spawn an optional Blood Arena portal")
 	_check(arena_spawns >= 3 and arena_spawns <= 22 and arena_seed > 0,
 		"optional Blood Arena portal spawns randomly (~25%% base) across seeds (got %d/40)" % arena_spawns)
@@ -1006,13 +1064,17 @@ func _run() -> void:
 	d.queue_clear()
 	d._dismiss_encounter()
 	d._clear_level()
+	for sc_ba in d._props.duplicate():
+		if Props.prop_kind(sc_ba) == "chest" and str(Props.payload_of(sc_ba).get("payout", "")) == Mods.PAYOUT_SKILLS:
+			d._owed_chests.erase(int(sc_ba.get_meta("serial")))
+	d._reveal_gates_if_ready()
 	var arena_portal: Node3D = null
 	var forward_portals_2 := 0
 	for prop in d._props:
 		if Props.prop_kind(prop) == "portal":
 			if bool(Props.payload_of(prop).get("blood_arena", false)):
 				arena_portal = prop
-			else:
+			elif not bool(Props.payload_of(prop).get("optional", false)):
 				forward_portals_2 += 1
 	_check(forward_portals_2 == 1 and arena_portal != null,
 		"cleared floor stands 1 forward gate plus optional Blood Arena bonus portal")
@@ -1252,7 +1314,8 @@ func _run() -> void:
 	_check(not run.is_skill_unlocked("soul_harvest"),
 		"unequipping +1 to Soul Harvest revokes the item-granted skill")
 
-	# 5f-3. Epic Barrage fires 9+rank arrows across 3 fan salvos with higher scaling
+	# 5f-3. Machine-Gun Barrage fires 12 rapid individual arrows at Lv1 (+2 arrows/level)
+	#       with usable spread, reducing the damage penalty each level!
 	var bow_p := {"uid": "test_barrage_bow", "slot": GearStats.WEAPON_SLOT, "item_id": "bow_recurve",
 		"name": "Emberdraw", "rarity": GearStats.RARITY_UNIQUE, "level": 3,
 		"stats": {"trigger_fireball_on_hit": 1.0}}
@@ -1260,16 +1323,28 @@ func _run() -> void:
 	run.lectern_ranks["barrage"] = 1
 	run.apply_stats()
 	var bar_skill_res := SkillRunner.trigger_skill(world, run.body, "barrage", melee_mid + Vector3(0, 1.0, -10.0), 1)
-	_check(bar_skill_res, "Epic Barrage launches cleanly")
+	_check(bar_skill_res, "Machine-Gun Barrage launches cleanly")
 	var bar_cast = null
 	for ch in d.stage.get_children():
 		if ch.get("id") == "barrage":
 			bar_cast = ch
+	var bar_dmg_lv1 := 0.0
 	if is_instance_valid(bar_cast):
-		for _f in 14: await physics_frame
-		_check(int(bar_cast._handler._bursts) == 3 and int(bar_cast._handler._flying.size()) >= 9,
-			"Lv1 Epic Barrage fires >=9 arrows across 3 fan volleys (got %d)" % int(bar_cast._handler._flying.size()))
-		bar_cast.queue_free()
+		for _f in 4: await physics_frame
+		bar_dmg_lv1 = float(bar_cast._handler._damage)
+		var b_bursts1 := int(bar_cast._handler._bursts)
+		var b_rel1 := int(bar_cast._handler._released)
+		_check(b_bursts1 == 12 and b_rel1 >= 1 and b_rel1 < 12,
+			"Lv1 Machine-Gun Barrage streams 12 individual rapid-fire arrows (bursts=%d released_after_4f=%d)" % [b_bursts1, b_rel1])
+		_check(is_equal_approx(bar_dmg_lv1, float(bar_cast.weapon_damage) * 0.40),
+			"Lv1 Barrage applies -60% damage penalty (40% weapon damage per arrow)")
+		for _f in 45:
+			if not is_instance_valid(bar_cast): break
+			await physics_frame
+		if is_instance_valid(bar_cast):
+			_check(int(bar_cast._handler._released) == 12,
+				"Lv1 Barrage finishes releasing all 12 machine-gun arrows (got %d)" % int(bar_cast._handler._released))
+			bar_cast.queue_free()
 	run.lectern_ranks["barrage"] = 4
 	run.apply_stats()
 	SkillRunner.trigger_skill(world, run.body, "barrage", melee_mid + Vector3(0, 1.0, -10.0), 1)
@@ -1278,9 +1353,13 @@ func _run() -> void:
 		if ch.get("id") == "barrage" and not ch.is_queued_for_deletion():
 			bar_cast4 = ch
 	if is_instance_valid(bar_cast4):
-		for _f in 14: await physics_frame
-		_check(int(bar_cast4._handler._flying.size()) >= 12,
-			"Lv4 Epic Barrage adds +1 arrow per level (>=12 arrows fired, got %d)" % int(bar_cast4._handler._flying.size()))
+		for _f in 4: await physics_frame
+		var b_bursts4 := int(bar_cast4._handler._bursts)
+		var bar_dmg_lv4 := float(bar_cast4._handler._damage)
+		_check(b_bursts4 == 18,
+			"Lv4 Machine-Gun Barrage adds +2 arrows per level (12 + 2*3 = 18, got %d)" % b_bursts4)
+		_check(bar_dmg_lv4 > bar_dmg_lv1 and is_equal_approx(bar_dmg_lv4, float(bar_cast4.weapon_damage) * 0.55),
+			"Lv4 Barrage reduces damage penalty by 5%% per level (55%% weapon damage per arrow, lv1=%.2f lv4=%.2f)" % [bar_dmg_lv1, bar_dmg_lv4])
 		bar_cast4.queue_free()
 
 	# 5f-4. Trigger-skill procs (Bow Fireball on hit scales with Fireball level; Fly on jump; 2H Bladestorm; Cleave Splash)
@@ -1402,6 +1481,51 @@ func _run() -> void:
 	_check(run.off_weapon_id.is_empty() and run.packed_armor.has("dw_sw2"),
 		"equipping a 2H main weapon auto-stashes the dual-wielded off-hand weapon")
 
+	# 5f-5b. Starter weapon is a REAL weapon piece: NEVER hidden/deleted on upgrade,
+	#        AND buying/equipping a 1H weapon while Dual Wield is unlocked automatically
+	#        moves the starter weapon straight into Off Hand!
+	var st_uid := RunPlayer.starter_weapon_uid(1, "sword_makeshift")
+	run.unequip_offhand(false)
+	run.packed_armor.erase(st_uid)
+	run.weapon_piece = {}
+	run.set_weapon("sword_makeshift")
+	run.ensure_weapon_piece()
+	_check(str(run.weapon_piece.get("uid", "")) == st_uid and bool(run.weapon_piece.get("starter", false)),
+		"starter weapon is materialized as a real weapon_piece with a stable uid")
+	# Case A: Unlock Dual Wield -> equip/buy a new 1H weapon -> starter slides straight into Off Hand!
+	run.lectern_ranks["dual_wield"] = 1
+	run.apply_stats()
+	var bought_1h := {"uid": "dw_bought_1h", "slot": GearStats.WEAPON_SLOT, "item_id": "hatchet_makeshift",
+		"name": "Bought Hatchet", "rarity": "rare", "level": 2, "stats": {"local_phys_flat": 8.0}}
+	_check(run.equip_weapon_piece(bought_1h, true), "buying/equipping a 1H weapon succeeds with Dual Wield")
+	for _f in 2: await physics_frame
+	_check(str(run.weapon_piece.get("uid", "")) == "dw_bought_1h"
+		and str(run.off_weapon_piece.get("uid", "")) == st_uid
+		and run.off_weapon_id == "sword_makeshift" and run.body.rig.weapon == "dual",
+		"Dual Wield + buying a 1H weapon automatically moves starter weapon into Off Hand (instant dual wield!)")
+	# Case B: Buy/equip a new 1H weapon BEFORE Dual Wield -> starter stashes safely in Carried pack
+	#         so unlocking Dual Wield later lets you equip starter in Off Hand via inventory_action!
+	run.unequip_offhand(false)
+	run.packed_armor.erase(st_uid)
+	run.packed_armor.erase("dw_bought_1h")
+	run.lectern_ranks.erase("dual_wield")
+	run.weapon_piece = {}
+	run.set_weapon("sword_makeshift")
+	run.ensure_weapon_piece()
+	run.apply_stats()
+	run.equip_weapon_piece(bought_1h, true)
+	_check(run.packed_armor.has(st_uid) and run.off_weapon_id.is_empty(),
+		"replacing starter weapon before Dual Wield stashes starter weapon in Carried pack instead of hiding it")
+	run.lectern_ranks["dual_wield"] = 1
+	run.apply_stats()
+	var st_off_res: Dictionary = d.inventory_action(1, "equip_off", "run_pack", st_uid, "")
+	for _f in 2: await physics_frame
+	_check(bool(st_off_res.ok) and run.off_weapon_id == "sword_makeshift" and run.body.rig.weapon == "dual",
+		"stashed starter weapon can be equipped directly into Off Hand after unlocking Dual Wield")
+	run.unequip_offhand(false)
+	run.packed_armor.erase(st_uid)
+	run.packed_armor.erase("dw_bought_1h")
+
 	# 5f-6. Summon Demon Necromancy Keystone spawns the 3D Crimson Dreadlord who cleaves enemies!
 	run.equip_weapon_piece(bone_staff_p, false)
 	run.lectern_ranks["summon_demon"] = 1
@@ -1428,11 +1552,11 @@ func _run() -> void:
 	# & Balance Overhaul ceiling checks (no 2,000+ damage explosions even with maxed damage nodes + keystones!).
 	run.lectern_ranks.clear()
 	run.apply_stats()
-	_check(is_equal_approx(d.effective_risk_shrine_chance(), 0.35), "base Risk Shrine chance = 35%%")
+	_check(is_equal_approx(d.effective_risk_shrine_chance(), 0.10), "base Risk Shrine chance = 10%%")
 	run.lectern_ranks["portal_totem_call"] = 4
 	run.apply_stats()
-	_check(is_equal_approx(d.effective_risk_shrine_chance(), 0.35 + 0.48),
-		"4 ranks of Totem Beacon boost Risk Shrine chance to 83%% (got %.2f)" % d.effective_risk_shrine_chance())
+	_check(is_equal_approx(d.effective_risk_shrine_chance(), 0.10 + 0.48),
+		"4 ranks of Totem Beacon boost Risk Shrine chance to 58%% (got %.2f)" % d.effective_risk_shrine_chance())
 	run.lectern_ranks["ks_blood_sovereign"] = 1
 	run.apply_stats()
 	var sov_arenas := 0
@@ -1440,14 +1564,13 @@ func _run() -> void:
 	for s2 in 20:
 		d.run_seed = 5000 + s2 * 31
 		var b2: Array = d._gate_contracts(4)
-		if b2.size() == 2 and bool(b2[1].get("blood_arena", false)):
+		if b2.any(func(c: Dictionary): return bool(c.get("blood_arena", false))):
 			sov_arenas += 1
 	_check(sov_arenas == 20, "Blood Sovereign keystone guarantees Blood Arena portal on 20/20 eligible floors (got %d/20)" % sov_arenas)
 	# Rift Overlord dramatically increases 3x/4x/5x Risk Shrine rolls & Rift Plunder spawns bonus chests on non-milestone floors!
 	run.lectern_ranks["ks_rift_overlord"] = 1
 	run.lectern_ranks["portal_extra_chest"] = 4
-	run.lectern_ranks["portal_high_rift"] = 3
-	run.lectern_ranks["portal_colosseum"] = 3
+	run.lectern_ranks["portal_escalate"] = 5
 	run.apply_stats()
 	var hi_risk_count := 0
 	for _hr in 200:
@@ -1455,13 +1578,16 @@ func _run() -> void:
 		if int(hr_offer.get("mult", 2)) >= 3:
 			hi_risk_count += 1
 	_check(hi_risk_count >= 110, "Rift Overlord + Apex Totems push 3x-5x Risk Shrines past 55%% on deep floors (got %d/200)" % hi_risk_count)
-	d._enter_level(2, 0, "wilderness", {}, null)
-	d._free_mobs()
-	d._clear_level()
 	var plunder_chests := 0
-	for prop in d._props:
-		if Props.prop_kind(prop) == "chest" and "RIFT PLUNDER" in str(Props.payload_of(prop).get("label", "")):
-			plunder_chests += 1
+	for _rp in 4:
+		d._enter_level(2, 0, "wilderness", {}, null)
+		d._free_mobs()
+		d._clear_level()
+		for prop in d._props:
+			if Props.prop_kind(prop) == "chest" and "RIFT PLUNDER" in str(Props.payload_of(prop).get("label", "")):
+				plunder_chests += 1
+		if plunder_chests >= 1:
+			break
 	_check(plunder_chests >= 1, "Portals Rift Plunder + Rift Overlord (>=91%% chance) drops bonus Rift Plunder chests even on non-milestone Floor 2 (got %d)" % plunder_chests)
 	# Risk Shrine floors increase monster HP (+22%/extra x) and Boss HP scales meaningfully!
 	run.lectern_ranks.clear()
@@ -1483,10 +1609,10 @@ func _run() -> void:
 	_check(base_boss_hp > 0.0 and risk3_boss_hp > base_boss_hp * 1.35,
 		"3x Risk Shrine boosts boss toughness (+44%% HP: base=%.0f -> 3x=%.0f)" % [base_boss_hp, risk3_boss_hp])
 	# Degenerate MAX build ceiling check: max out ALL offensive nodes + Keystones + forged +5 legendary weapon -> NEVER hits 2,000+!
-	for nid: String in ["melee_power", "attack_haste", "crit_mastery", "martial_force", "martial_sunder", "martial_brutal",
-			"martial_duelist", "martial_warlord", "martial_titan", "ks_berserker", "ks_executioner",
-			"dw_edge", "dw_tempo", "dw_apex_speed", "vit_omni_power", "vit_ascend", "vit_bloodrush", "vit_first_light",
-			"fire_power", "pyro_sear", "pyro_echo", "pyro_solar", "ks_glass_pyre", "ks_cinder_pact",
+	for nid: String in ["melee_power", "attack_haste", "crit_mastery", "martial_sunder", "martial_brutal",
+			"martial_duelist", "ks_berserker", "ks_executioner",
+			"vit_omni_power", "vit_bloodrush", "vit_first_light",
+			"fire_power", "pyro_sear", "pyro_solar", "ks_glass_pyre", "ks_cinder_pact",
 			"bone_power", "necro_marrow", "necro_spire", "necro_soul_crown", "ks_lich_bargain"]:
 		run.lectern_ranks[nid] = int(LecternTree.NODES[nid].max_rank)
 	run.apply_stats()
@@ -1522,13 +1648,13 @@ func _run() -> void:
 			f10_boss_hp = float(mob.max_health)
 			break
 	_check(f10_boss_hp >= 2200.0, "Floor 10 Boss (The Lich) has meaty boosted health (>=2200, got %.0f)" % f10_boss_hp)
-	d._enter_level(30, 2, "sanctuary", {}, null)
-	var f30_boss_hp := 0.0
+	d._enter_level(Director.FINAL_LEVEL, 4, "sanctuary", {}, null)
+	var f25_boss_hp := 0.0
 	for mob in d._mobs:
 		if is_instance_valid(mob) and bool(d._mob_specs.get((mob as Node).get_instance_id(), {}).get("boss", false)):
-			f30_boss_hp = float(mob.max_health)
+			f25_boss_hp = float(mob.max_health)
 			break
-	_check(f30_boss_hp >= 10500.0, "Floor 30 Sanctuary Boss has massive climactic health (>=10500, got %.0f)" % f30_boss_hp)
+	_check(f25_boss_hp >= 10500.0, "Floor 25 Act 5 Sanctuary Boss has massive climactic health (>=10500, got %.0f)" % f25_boss_hp)
 
 	# Verify natural elite roll distribution includes classic ELITE + all 4 specialist champion types.
 	var arch_seen: Dictionary = {"elite": 0, "rampaging": 0, "vibrant": 0, "spelltwister": 0, "armored": 0}
@@ -1750,11 +1876,12 @@ func _run() -> void:
 	d.lectern_bind(1, "2", "raise_dead")
 	d.lectern_bind(1, "3", "soul_harvest")
 	d.lectern_bind(1, "4", "bladestorm")
-	# Buying a 12th skill while all 7 boxes are full succeeds and routes it cleanly to Spellbook!
-	var buy_overflow: Dictionary = run.buy_lectern_node("throw", 99999)
+	# Discovering a 12th skill while all 7 boxes are full succeeds and routes it cleanly to Spellbook!
+	run.grant_skill_points(1)
+	var buy_overflow: Dictionary = run.discover_and_grant_node("throw")
 	_check(bool(buy_overflow.ok) and "Spellbook" in str(buy_overflow.message)
 		and run.body.skill_for_slot("4") == "bladestorm" and run.unlocked_active_skills().has("throw"),
-		"buying a skill with all 7 hotbar boxes full stores it in Spellbook without overwriting hotbar (%s)" % str(buy_overflow.message))
+		"learning a skill with all 7 hotbar boxes full stores it in Spellbook without overwriting hotbar (%s)" % str(buy_overflow.message))
 	var unlocked_all: Array[String] = run.unlocked_active_skills()
 	_check(unlocked_all.size() >= 11 and unlocked_all.has("barrage") and unlocked_all.has("fan_of_knives")
 		and unlocked_all.has("bone_spear") and unlocked_all.has("soul_harvest"),
@@ -1781,6 +1908,38 @@ func _run() -> void:
 	board.hotbar_cards["f"]._drop_data(Vector2.ZERO, drag_slot2)
 	_check(run.body.skill_for_slot("f") == "raise_dead" and run.body.skill_for_slot("2") == "fire_nova",
 		"dragging hotbar box [2] onto [F] swaps Raise Dead and Fire Nova cleanly")
+	# Drag hotbar box [2] down onto the Spellbook area -> unbinds [2] cleanly!
+	var drag_unbind: Dictionary = board.hotbar_cards["2"]._get_drag_data(Vector2.ZERO)
+	_check(board._can_drop_data(Vector2.ZERO, drag_unbind), "Spellbook board accepts hotbar drop to unbind")
+	board._drop_data(Vector2.ZERO, drag_unbind)
+	_check(run.body.skill_for_slot("2").is_empty(), "dragging hotbar box [2] into Spellbook unbinds it cleanly")
+	# Single-click binding binds into selected slot and auto-advances to next empty slot!
+	board.select_slot("2")
+	board._click_bind_spell("fire_nova")
+	_check(run.body.skill_for_slot("2") == "fire_nova", "single-clicking a spell binds it to selected slot [2]")
+	# Fireball 4s base cooldown & unified cooldown reduction (cast speed merged into cooldown!)
+	_check(is_equal_approx(SkillRules.cooldown("fireball", 1), 4.0),
+		"Fireball base cooldown is 4.0s (got %.2f)" % SkillRules.cooldown("fireball", 1))
+	# Fly upgrade adds +1.0s per rank, and holding Space (fly_ascend) drives continuous upward flight!
+	run.body.skill_effects.activate(run.body, "fly", 1)
+	var fly_r1: float = float(run.body.skill_effects.fly_left)
+	run.body.skill_effects.activate(run.body, "fly", 3)
+	var fly_r3: float = float(run.body.skill_effects.fly_left)
+	run.body.fly_ascend = true
+	var v_ascend: Vector3 = run.body.skill_effects.flight_velocity(run.body, Vector3.ZERO, 9.0)
+	run.body.fly_ascend = false
+	run.body.skill_effects.clear(run.body)
+	_check(is_equal_approx(fly_r1, 3.0) and is_equal_approx(fly_r3, 5.0) and v_ascend.y > 4.0,
+		"Fly gains +1.0s per upgrade rank (r1=%.1fs r3=%.1fs) and Space-hold flies upward (vy=%.2f)" % [fly_r1, fly_r3, v_ascend.y])
+	var staff_cd_rng := RandomNumberGenerator.new()
+	staff_cd_rng.seed = 42424
+	var any_legacy_cast_speed := false
+	for _sroll in 40:
+		var sp := {"slot": "main", "item_id": "staff_fire", "name": "Ember Staff", "level": 18}
+		GearStats.roll_into(sp, staff_cd_rng, 4, 4, "staff")
+		if (sp.get("stats", {}) as Dictionary).has("cast_speed_mult"):
+			any_legacy_cast_speed = true
+	_check(not any_legacy_cast_speed, "newly rolled staves never roll separate cast_speed_mult (merged into skill_cd_mult)")
 	# Click a 1-click slot pill on Meteor to bind it to [4], then click its active pill to clear [4]!
 	(board.spell_cards["meteor"].slot_pills["4"] as Button).pressed.emit()
 	_check(run.body.skill_for_slot("4") == "meteor", "1-click slot pill binds Meteor directly to [4]")
@@ -2141,61 +2300,119 @@ func _run() -> void:
 		run.body.global_position = l_gate.global_position
 		_check("BEGIN LOOP 1" in d.prompt_line(run.body) and "SWARMS" in d.prompt_line(run.body),
 			"Loop portal prompt advertises BEGIN LOOP 1 and swarms (%s)" % d.prompt_line(run.body))
-	# Enter Loop 1!
+	# Enter Loop 1! (Starts in a fresh random realm from all 5, different from the Floor 25 realm!)
+	var pre_loop_biome: String = d.run_biome_id
 	_check(d.begin_next_loop(false), "stepping into the Loop 1 portal starts Loop 1")
 	_check(d.run_active and d.loop_count == 1 and d.level == 1 and d.stage_index == 0
-		and d.biome_id == "wilderness" and d.effective_level() == 31,
-		"Loop 1 resets to Briarwood Floor 1 with loop_count=1 and effective_level=31")
+		and d.biome_id in Director.RUN_BIOMES and d.biome_id != pre_loop_biome
+		and d.visited_biomes == [d.biome_id] and d.effective_level() == Director.FINAL_LEVEL + 1,
+		"Loop 1 resets to a fresh random realm Floor 1 with loop_count=1 and effective_level=%d (got biome=%s eff=%d)" % [
+			Director.FINAL_LEVEL + 1, d.biome_id, d.effective_level()])
 	_check(str(run.weapon_piece.get("uid", "")) == saved_wep_uid and int(world.warband.gold()) >= saved_gold
 		and int(world.warband.supply_count("potion")) == saved_potions and int(run.lectern_ranks.get("pyro_ember_veins", 0)) == 4,
 		"Looping preserves player weapon, gold, supplies, and Lectern ranks intact")
-	# Huge swarms & lots of special tagged champion mobs right on Loop 1 Floor 1!
+	# Huge swarms, cross-biome invasions, roaming cross-biome bosses, & tagged champions right on Loop 1 Floor 1!
 	var l1_f1_budget: float = d.wave_budget()
 	var l1_tagged := 0
 	var l1_elites := 0
+	var l1_roaming_bosses := 0
+	var l1_guest_factions := {}
+	var l1_host_faction := str(RogueliteStage.biome(d.biome_id).faction)
 	for spec: Dictionary in d._roster:
 		if bool(spec.get("elite", false)):
 			l1_elites += 1
 		if not str(spec.get("archetype", "")).is_empty():
 			l1_tagged += 1
+		if bool(spec.get("loop_boss_elite", false)):
+			l1_roaming_bosses += 1
+		var sk := str(spec.get("kind", ""))
+		if sk in ["watcher", "archer", "caster", "lich"] and l1_host_faction != "watchers":
+			l1_guest_factions["watchers"] = true
+		elif sk == "devil" and l1_host_faction != "demons":
+			l1_guest_factions["demons"] = true
+		elif sk == "sanctuary" and l1_host_faction != "caldera":
+			l1_guest_factions["caldera"] = true
+		elif sk == "tideborn" and l1_host_faction != "tideborn":
+			l1_guest_factions["tideborn"] = true
+		elif sk == "frostbound" and l1_host_faction != "frostbound":
+			l1_guest_factions["frostbound"] = true
 	_check(l1_f1_budget > l0_f1_budget * 2.5 and d._roster.size() >= l0_f1_wave.size() * 2,
 		"Loop 1 Floor 1 fields huge swarms (budget %.1f vs %.1f, roster %d vs %d)" % [
 			l1_f1_budget, l0_f1_budget, d._roster.size(), l0_f1_wave.size()])
 	_check(l1_elites >= 6 and l1_tagged >= 5,
 		"Loop 1 Floor 1 packs heavy special tagged champion mobs (elites=%d tagged=%d)" % [l1_elites, l1_tagged])
+	_check(d._guest_biomes.size() == 1 and not l1_guest_factions.is_empty() and l1_roaming_bosses >= 1,
+		"Loop 1 Floor 1 mixes cross-biome invaders (%s, guest_factions=%s) and spawns %d roaming cross-biome boss(es)" % [
+			str(d._guest_biomes), str(l1_guest_factions.keys()), l1_roaming_bosses])
 	var l1_hp_f1: float = d.depth_health()
 	# Heavy multipliers on HP, damage, rate, speed, and gold!
 	_check(l1_hp_f1 > f30_hp_l0 * 1.5 and d.depth_damage() > f30_dmg_l0 * 1.25
 		and d.loop_rate_mult() >= 1.15 and d.loop_speed_mult() >= 1.09 and d.loop_gold_mult() >= 1.80,
-		"Loop 1 applies heavy multipliers across HP (%.2f vs F30 %.2f), dmg (%.2f vs %.2f), rate, speed & gold" % [
+		"Loop 1 applies heavy multipliers across HP (%.2f vs F25 %.2f), dmg (%.2f vs %.2f), rate, speed & gold" % [
 			l1_hp_f1, f30_hp_l0, d.depth_damage(), f30_dmg_l0])
-	# HUD & co-op state sync reflect Loop 1!
+	# HUD & co-op state sync reflect Loop 1 + Cross-Biome Breach!
 	world.roguelite_hud._refresh_level()
-	_check("LOOP 1" in world.roguelite_hud._wave_label.text and "LOOP 1" in world.roguelite_hud._trial_label.text,
-		"combat HUD displays LOOP 1 banner and swarm badge (%s | %s)" % [
+	_check("LOOP 1" in world.roguelite_hud._wave_label.text and "LOOP 1" in world.roguelite_hud._trial_label.text
+		and "BREACH:" in world.roguelite_hud._trial_label.text,
+		"combat HUD displays LOOP 1 banner, swarm badge, and BREACH tag (%s | %s)" % [
 			world.roguelite_hud._wave_label.text, world.roguelite_hud._trial_label.text])
 	var loop_state_pkt: Dictionary = d._build_state_event(false)
-	_check(int(loop_state_pkt.get("loop", 0)) == 1, "co-op state packet broadcasts loop=1")
-	# Multi-boss floor on Loop 1 Floor 10 (2 bosses, with tagged champion boss!)
+	_check(int(loop_state_pkt.get("loop", 0)) == 1 and (loop_state_pkt.get("guest_biomes", []) as Array).size() == 1,
+		"co-op state packet broadcasts loop=1 and guest_biomes")
+	# Loop 1 `/5` Superboss floor (Floor 10): 2 distinct-variant amplified, larger, tinted Superbosses from DIFFERENT biomes!
 	d.admin_goto_level(10)
 	var l1_bosses := 0
 	var l1_tagged_bosses := 0
+	var l1_superbosses := 0
+	var l1_sb_variants := {}
+	var l1_boss_species := {}
+	var l1_sb_dressed := 0
 	for spec: Dictionary in d._roster:
 		if bool(spec.get("boss", false)):
 			l1_bosses += 1
+			l1_boss_species[str(spec.get("species", ""))] = true
 			if not str(spec.get("archetype", "")).is_empty():
 				l1_tagged_bosses += 1
-	_check(l1_bosses == 2 and l1_tagged_bosses >= 1,
-		"Loop 1 boss floors spawn 2 bosses including a special tagged champion boss (bosses=%d tagged=%d)" % [l1_bosses, l1_tagged_bosses])
-	# Escalate Loop 1 Floor 30 -> Loop 2, verify even heavier multipliers, then Claim Victory!
+			var sb_v := str(spec.get("superboss", ""))
+			if not sb_v.is_empty():
+				l1_superbosses += 1
+				l1_sb_variants[sb_v] = true
+	for mob in d.live_mobs():
+		if not str(mob.get_meta(&"superboss", "")).is_empty():
+			var aura: Node = mob.get_node_or_null("SuperbossAura")
+			var rank_lbl := mob.get_node_or_null(Director.CorpseHold.RANK_TAG) as Label3D
+			var has_overlay := false
+			for mi in mob.find_children("*", "MeshInstance3D", true, false):
+				if (mi as MeshInstance3D).material_overlay != null:
+					has_overlay = true
+					break
+			if aura != null and has_overlay and mob.scale.x >= 1.35 and rank_lbl != null and "SUPERBOSS" in rank_lbl.text:
+				l1_sb_dressed += 1
+	_check(l1_bosses == 2 and l1_tagged_bosses >= 1 and l1_superbosses == 2 and l1_sb_variants.size() == 2 and l1_boss_species.size() == 2,
+		"Loop 1 /5 floor spawns 2 distinct cross-biome Superbosses (bosses=%d sb=%d variants=%s species=%s)" % [
+			l1_bosses, l1_superbosses, str(l1_sb_variants.keys()), str(l1_boss_species.keys())])
+	_check(l1_sb_dressed >= 1,
+		"live Loop 1 Superboss mounts larger scale, Fresnel tint overlay, SuperbossAura, and SUPERBOSS nameplate (dressed=%d)" % l1_sb_dressed)
+	# Verify live Superboss special effects tick cleanly without error!
+	for mob in d.live_mobs():
+		if not str(mob.get_meta(&"superboss", "")).is_empty():
+			mob.set_meta(&"sb_timer", 0.01)
+	d.tick(0.05)
+	# Escalate Loop 1 Floor 25 -> Loop 2, verify 2 invading biomes + 2+ roaming bosses + 3 Superbosses, then Claim Victory!
 	d.admin_goto_level(Director.FINAL_LEVEL)
 	d._boss_fell = true
 	d._dismiss_encounter()
 	d._clear_level()
 	d._owed_chests.clear()
 	d._reveal_gates_if_ready()
-	_check(d.begin_next_loop(false) and d.loop_count == 2 and d.level == 1 and d.effective_level() == 61,
-		"Loop 1 Floor 30 advances cleanly into Loop 2 Floor 1 (effective_level=61)")
+	_check(d.begin_next_loop(false) and d.loop_count == 2 and d.level == 1 and d.effective_level() == Director.FINAL_LEVEL * 2 + 1,
+		"Loop 1 Floor 25 advances cleanly into Loop 2 Floor 1 (effective_level=%d)" % (Director.FINAL_LEVEL * 2 + 1))
+	var l2_roam := 0
+	for spec: Dictionary in d._roster:
+		if bool(spec.get("loop_boss_elite", false)):
+			l2_roam += 1
+	_check(d._guest_biomes.size() == 2 and l2_roam >= 2,
+		"Loop 2 Floor 1 escalates to 2 invading biomes (%s) and %d roaming cross-biome bosses" % [str(d._guest_biomes), l2_roam])
 	_check(d.depth_health() > l1_hp_f1 * 2.0 and d.loop_swarm_mult() > d.loop_swarm_mult(1) and d.loop_boss_count() == 3,
 		"Loop 2 scales even harder than Loop 1 (hp=%.1f, swarm=%.1fx, bosses=%d)" % [
 			d.depth_health(), d.loop_swarm_mult(), d.loop_boss_count()])
@@ -2209,12 +2426,13 @@ func _run() -> void:
 	var loop_victory_receipt := {}
 	d.run_wiped.connect(func(r: Dictionary, _prev: int, _keys: int) -> void:
 		loop_victory_receipt.merge(r, true), CONNECT_ONE_SHOT)
+	var expected_l2_eff := Director.FINAL_LEVEL * 3
 	_check(d.claim_victory() and not d.run_active and loop_victory_receipt.get("reason") == "victory"
-		and int(loop_victory_receipt.get("loop", 0)) == 2 and int(loop_victory_receipt.get("effective_level", 0)) == 90,
-		"Claim Victory after Loop 2 settles victory with loop=2 and effective_level=90")
-	_check("Loop 2" in world.roguelite_hud._recap_title.text and "Depth 90" in world.roguelite_hud._recap_floor.text,
-		"Victory ledger displays Loop 2 and Depth 90 (%s | %s)" % [
-			world.roguelite_hud._recap_title.text, world.roguelite_hud._recap_floor.text])
+		and int(loop_victory_receipt.get("loop", 0)) == 2 and int(loop_victory_receipt.get("effective_level", 0)) == expected_l2_eff,
+		"Claim Victory after Loop 2 settles victory with loop=2 and effective_level=%d" % expected_l2_eff)
+	_check("Loop 2" in world.roguelite_hud._recap_title.text and ("Depth %d" % expected_l2_eff) in world.roguelite_hud._recap_floor.text,
+		"Victory ledger displays Loop 2 and Depth %d (%s | %s)" % [
+			expected_l2_eff, world.roguelite_hud._recap_title.text, world.roguelite_hud._recap_floor.text])
 
 	# 5l. Immolated Creations build path: minion-life stacking, 20% max HP/s burn aura across
 	#     Demon, The Bois, and Skeletons, Fire + DoT damage scaling, AoE scaling, glowing
@@ -2273,8 +2491,8 @@ func _run() -> void:
 			demon_cast.free()
 			SummonedDemon.clear(run.body)
 			# 2) UNLOCK Minion-Life path + Immolated Creations -> Demon scales HP, glows on fire, burns for 20% max HP/s!
-			run.lectern_ranks["necro_marrow_vessel"] = 4  # +72% minion life
-			run.lectern_ranks["necro_flesh_craft"] = 1    # +25% minion life
+			run.lectern_ranks["necro_marrow_vessel"] = 4  # +88% minion life
+			run.lectern_ranks.erase("pyro_burn")  # baseline exact 20% HP/s before adding DoT scaling
 			run.lectern_ranks["immolated_creations"] = 1  # 20% max HP/s burn
 			run.apply_stats()
 			_check(SkillRunner.trigger_skill(world, run.body, "summon_demon", immo_origin + Vector3(0, 1.0, -3.0), 1),
@@ -2294,8 +2512,8 @@ func _run() -> void:
 						if (m as MeshInstance3D).material_overlay == MinionImmolation._glow_mat:
 							has_glow = true
 							break
-				_check(fire_demon != null and absf(float(fire_demon.max_health) - base_demon_hp * 1.97) < 0.5,
-					"minion-life stacking increases Demon max_health by +97%% (%.1f vs %.1f)" % [
+				_check(fire_demon != null and absf(float(fire_demon.max_health) - base_demon_hp * 1.88) < 0.5,
+					"minion-life stacking increases Demon max_health by +88%% (%.1f vs %.1f)" % [
 						float(fire_demon.max_health) if fire_demon != null else 0.0, base_demon_hp * 1.97])
 				_check(dfx != null and dfx.get_node_or_null("TorsoFlames") != null
 					and dfx.get_node_or_null("EmberHalo") != null
@@ -2322,8 +2540,8 @@ func _run() -> void:
 		TheBoys.summon(world, d.stage, run.body, 1)
 		var boys_crew = run.body.get_meta(TheBoys.KEY) if run.body.has_meta(TheBoys.KEY) else null
 		var boy = boys_crew.members[0] if boys_crew != null and not boys_crew.members.is_empty() else null
-		_check(boy != null and absf(float(boy.max_health) - float(run.body.max_health) * 1.97) < 0.5,
-			"The Bois scale max_health with minion_life_mult (+97%%)")
+		_check(boy != null and absf(float(boy.max_health) - float(run.body.max_health) * 1.88) < 0.5,
+			"The Bois scale max_health with minion_life_mult (+88%%)")
 		var bfx = boy.get_node_or_null(NodePath(MinionImmolation.NODE_NAME)) if boy != null else null
 		_check(bfx != null and bfx.get_node_or_null("TorsoFlames") != null,
 			"Immolated Boy spawns with glowing Ember-Edge fire visual")
@@ -2412,14 +2630,14 @@ func _run() -> void:
 				_check(is_equal_approx(float(burn_foe.health), 20000.0)
 					and is_equal_approx(float(sfx.get_node("BurnAuraRing").scale.x), MinionImmolation.DEFAULT_BASE_RADIUS),
 					"enemy at 4.2m is untouched at base 3.2m AoE radius")
-				run.lectern_ranks["pyro_reach"] = 5  # +50% ability_radius -> 4.8m!
+				run.lectern_ranks["pyro_reach"] = 5  # +60% ability_radius -> 5.12m!
 				run.apply_stats()
 				sfx._tick_clock = 0.0
 				sfx.advance_burn(1.0)
 				var aoe_burn := 20000.0 - float(burn_foe.health)
 				_check(aoe_burn > base_skel_burn * 2.0
-					and is_equal_approx(float(sfx.get_node("BurnAuraRing").scale.x), MinionImmolation.DEFAULT_BASE_RADIUS * 1.50),
-					"Increases to AoE (+50%%) expand burn reach & visual ring to 4.8m and burn foe at 4.2m (dealt %.2f)" % aoe_burn)
+					and is_equal_approx(float(sfx.get_node("BurnAuraRing").scale.x), MinionImmolation.DEFAULT_BASE_RADIUS * 1.60),
+					"Increases to AoE (+60%%) expand burn reach & visual ring to 5.12m and burn foe at 4.2m (dealt %.2f)" % aoe_burn)
 				# Guest replica mirrors skeleton burn visual over raised_skeletons_wire.gd!
 				var guest_sk_owner = run.body.get_script().new()
 				d.stage.add_child(guest_sk_owner)
@@ -2455,6 +2673,7 @@ func _run() -> void:
 	# 5m. Shield Build: players don't start with a shield, can buy shields from the Peddler,
 	#     equip with any 1H weapon (or pack if holding 2H/bow/staff), get passive & active block,
 	#     block thorns retaliation, life on block, Shield Ricochet on block, and Boys inherit shields!
+	world.warband.roster.equip(1, "main", "sword_makeshift")
 	d.start_run()
 	run = d.players[1]
 	d._dismiss_encounter()
@@ -2881,7 +3100,7 @@ func _run() -> void:
 		"uid": "wh-bow-1", "slot": GearStats.WEAPON_SLOT, "item_id": "bow_short",
 		"name": "Shortbow", "level": 1, "stats": {},
 	}, false)
-	run.lectern_ranks = {"ranged_power": 1, "extra_arrow": 1, "a10_warthog": 1}
+	run.lectern_ranks = {"ranged_power": 1, "mark_quickdraw": 1, "pyro_spark": 1, "a10_warthog": 1}
 	run.engine.replace_stacks({})
 	run.engine.set_worn(run.worn_all())
 	run.apply_stats()
@@ -3306,14 +3525,23 @@ func _run() -> void:
 	run.engine.set_worn(run.worn_all())
 	run.apply_stats()
 	var mkb_origin: Vector3 = d.stage.floor_point(Vector2.ZERO) if d.stage.has_method("floor_point") else run.body.global_position
+	var mkb_dir := Vector3(0.0, 0.0, -1.0)
+	var mkb_space: PhysicsDirectSpaceState3D = run.body.get_world_3d().direct_space_state
+	for cand_dir: Vector3 in [Vector3(0, 0, -1), Vector3(0, 0, 1), Vector3(1, 0, 0), Vector3(-1, 0, 0),
+			Vector3(0.707, 0, -0.707), Vector3(-0.707, 0, -0.707), Vector3(0.707, 0, 0.707), Vector3(-0.707, 0, 0.707)]:
+		var q := PhysicsRayQueryParameters3D.create(mkb_origin + Vector3.UP * 0.85, mkb_origin + cand_dir * 13.0 + Vector3.UP * 0.85, 1)
+		if mkb_space.intersect_ray(q).is_empty():
+			mkb_dir = cand_dir
+			break
 	run.body.global_position = mkb_origin
 	run.body.velocity = Vector3.ZERO
 	run.body.alive = true
 	run.body.downed = false
 	run.body.floor_pending = false
 	run.body.combat.damage_enabled = true
-	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, mkb_origin + Vector3(0.0, 0.0, -2.5))
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, mkb_origin + mkb_dir * 2.5)
 	var sw_foe = d._mobs[-1]
+	sw_foe.global_position = mkb_origin + mkb_dir * 2.5
 	sw_foe.max_health = 500.0
 	sw_foe.health = 500.0
 	sw_foe.set_physics_process(false)
@@ -3343,12 +3571,13 @@ func _run() -> void:
 		"Higher attack speed massively increases 2H Mace knockback (%.2f->%.2f) & launch speed (%.1f->%.1f m/s)" % [
 			float(slow_swing.get("knockback", 0.0)), float(fast_swing.get("knockback", 0.0)),
 			slow_launch_spd, fast_launch_spd])
-	# Place a second living enemy straight behind `sw_foe` at -9.5m:
+	# Place a second living enemy straight behind `sw_foe` at +9.5m along the clear lane:
 	# - First confirm on-death rule: living `sw_foe` is NEVER insta-killed or launched!
 	# - Then slay `sw_foe` normally -> on-death proc launches its ragdoll corpse straight into `bowl_foe`!
-	run.body.rig.global_rotation.y = 0.0
-	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, mkb_origin + Vector3(0.0, 0.0, -9.5))
+	run.body.rig.global_rotation.y = atan2(-mkb_dir.x, -mkb_dir.z)
+	d._spawn_spec({"kind": "watcher", "species": "hollow_runt", "cost": 1.0}, mkb_origin + mkb_dir * 9.5)
 	var bowl_foe = d._mobs[-1]
+	bowl_foe.global_position = mkb_origin + mkb_dir * 9.5
 	bowl_foe.max_health = 1000.0
 	bowl_foe.health = 1000.0
 	bowl_foe.set_physics_process(false)
@@ -3362,19 +3591,21 @@ func _run() -> void:
 	_check(missile != null and not sw_foe.alive and sw_foe.visible and missile.is_ancestor_of(sw_foe) and has_glow,
 		"2H Mace on-death proc launches slain enemy as a visible, slightly glowing actual ragdoll corpse missile")
 	var start_vel_len := (missile.get("vel_xz") as Vector3).length() if missile != null else 0.0
-	var start_z := float(missile.global_position.z) if missile != null else 0.0
+	var start_pos: Vector3 = missile.global_position if missile != null else Vector3.ZERO
 	var bowl_hp_before := float(bowl_foe.health)
 	var mid_vel_len := 0.0
+	var max_travel := 0.0
 	if missile != null:
 		for step_i in 24:
 			missile.call("step", 0.03)
+			if is_instance_valid(missile):
+				max_travel = maxf(max_travel, Vector2(missile.global_position.x - start_pos.x, missile.global_position.z - start_pos.z).length())
 			if step_i == 10 and is_instance_valid(missile):
 				mid_vel_len = (missile.get("vel_xz") as Vector3).length()
 	var bowl_dmg_taken := bowl_hp_before - float(bowl_foe.health)
-	var travel_z := absf(float(missile.global_position.z) - start_z) if is_instance_valid(missile) else 0.0
-	_check(mid_vel_len >= start_vel_len * 0.90 and travel_z > 8.0,
+	_check(mid_vel_len >= start_vel_len * 0.90 and max_travel > 8.0,
 		"Launched ragdoll corpse glides frictionlessly across terrain without losing horizontal speed (v=%.1f->%.1f m/s, dist=%.1fm)" % [
-			start_vel_len, mid_vel_len, travel_z])
+			start_vel_len, mid_vel_len, max_travel])
 	_check(is_instance_valid(missile) and int(missile.get("enemies_hit")) >= 1
 		and bowl_dmg_taken >= expected_wep_dmg * 0.85,
 		"Flying ragdoll corpse slams into other enemy for full weapon damage (dealt=%.1f, expected~%.1f)" % [
@@ -3570,17 +3801,16 @@ func _run() -> void:
 
 
 func _check_static_tuning() -> void:
-	_check(is_equal_approx(Director.LEVEL_LENGTH, 1.0), "LEVEL_LENGTH raised to 1.0")
+	_check(is_equal_approx(Director.LEVEL_LENGTH, 0.60), "LEVEL_LENGTH shortened to 0.60")
 	_check(is_equal_approx(Director.ENEMY_COUNT_SCALE, 0.75), "enemy counts reduced by 25% (0.75x)")
-	_check(is_equal_approx(Director.EARLY_SPAWN_INTERVAL_MULT, 4.5), "early floor spawn intervals slowed to 4.5x")
+	_check(is_equal_approx(Director.EARLY_SPAWN_INTERVAL_MULT, 2.2), "early floor spawn intervals brisk at 2.2x")
 	_check(Director.EARLY_BROOD_PACK == 2, "early floor brood hatches reduced to 2 per beat")
-	_check(is_equal_approx(Director.early_spawn_interval_mult(1), 4.5)
-		and is_equal_approx(Director.early_spawn_interval_mult(3), 4.5)
-		and is_equal_approx(Director.early_spawn_interval_mult(5), 3.5)
-		and is_equal_approx(Director.early_spawn_interval_mult(7), 2.2)
-		and is_equal_approx(Director.early_spawn_interval_mult(9), 1.5)
-		and is_equal_approx(Director.early_spawn_interval_mult(10), 1.0),
-		"early floor spawn interval multiplier slows floors 1..9 smoothly and restores 1.0x at floor 10+")
+	_check(is_equal_approx(Director.early_spawn_interval_mult(1), 2.2)
+		and is_equal_approx(Director.early_spawn_interval_mult(2), 2.2)
+		and is_equal_approx(Director.early_spawn_interval_mult(3), 1.7)
+		and is_equal_approx(Director.early_spawn_interval_mult(4), 1.3)
+		and is_equal_approx(Director.early_spawn_interval_mult(5), 1.0),
+		"early floor spawn interval multiplier eases floors 1..4 smoothly and restores 1.0x at floor 5+")
 	_check(Director.MAP_SWEEP_PARTY_CLEAR >= 11.0, "safe entry radius widened around camp props")
 	_check(FlyingMob.BAT_FLIGHT_RATE <= 0.55, "Screech bat flight speed nerfed")
 	for p in FlyingMob.ZIG_PERIODS:

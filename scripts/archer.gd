@@ -84,10 +84,10 @@ const BOW_DATA = [
 	# Crossbows start loaded. The whole cycle is recoil followed by reload.
 	# Throwing a loaded crossbow still takes a full windup.
 	{"name":"Heavy crossbow", "subtitle":"A windlass prod of iron and horn", "draw_seconds":0.0,
-		"speed":200.0, "length":1.05, "style":"crossbow", "recover_seconds":2.95,
-		"release_seconds":0.16, "throw_seconds":2.4},
+		"speed":200.0, "length":1.05, "style":"crossbow", "recover_seconds":0.96,
+		"release_seconds":0.14, "throw_seconds":1.35},
 	{"name":"Repeater crossbow", "subtitle":"A crank-fed magazine repeater", "draw_seconds":0.0,
-		"speed":70.0, "length":0.95, "style":"crossbow", "recover_seconds":0.32,
+		"speed":70.0, "length":0.95, "style":"crossbow", "recover_seconds":0.24,
 		"release_seconds":0.14, "throw_seconds":0.20, "recoil":0.38},
 	{"name":"Twig bow", "subtitle":"A bent sapling strung with raw sinew", "draw_seconds":1.25,
 		"speed":56.0, "length":1.05, "recover_seconds":0.62, "attack_rate":2.1},
@@ -136,6 +136,7 @@ const STAFF_MELEE_WEIGHT := 0.60
 const STAFF_DATA = [
 	{"name":"Ember staff", "length":1.75, "damage":20.0 * STAFF_MELEE_WEIGHT, "seconds":1.02},
 	{"name":"Bone staff", "length":1.60, "damage":50.0 * STAFF_MELEE_WEIGHT, "seconds":1.02},
+	{"name":"Gnarled staff", "length":1.68, "damage":16.0, "seconds":1.02},
 ]
 ## A shield skill presents the disc ahead of the body. These are the minimum
 ## plane distances in front of the chest and head bones: the skinned chest
@@ -214,7 +215,7 @@ const DIAGONAL_BLADE = [
 ]
 const STAFF_SUPPORT_SPAN := 0.23
 const STAFF_SWEEP_SPAN := 0.46
-const STAFF_REACH = [1.60,1.50]
+const STAFF_REACH = [1.60, 1.50, 1.56]
 const MELEE_VARIANTS = ["overhead","diagonal_left","diagonal_right","stab"]
 # The four entries above are also the two-bit OFF-hand wire alphabet. The two
 # player techniques are single-weapon actions; their right phase is the wire ID.
@@ -290,7 +291,11 @@ var _changing_kit := false
 var armor_pieces := {"head":ArmorData.NONE, "chest":ArmorData.NONE, "hands":ArmorData.NONE,
 	"legs":ArmorData.NONE, "feet":ArmorData.NONE}
 ## 5-bit mask (in ArmorData.SLOTS order) marking slots dressed in zero-bonus starter class garb.
-var starter_armor_mask: int = 0
+var starter_armor_mask: int = 0:
+	set(value):
+		starter_armor_mask = value
+		if _built:
+			_apply_armor_visibility()
 var weapon := "bow"
 ## The primary category stays sword or dagger while `weapon` is dual.
 ## Session mode changes still choose whether that primary is drawn.
@@ -473,6 +478,9 @@ var heading_locked := false
 ## does: it is handed one catalog piece and keeps it. Built on demand, the same
 ## body costs fifteen nodes instead of three hundred and fifty.
 var sparse_props := false
+## Lightweight minion LOD mode (Boys, Raised Skeletons): skips 120 Hz melee
+## substeps and 6-raycast foot IK while keeping smooth authored combat poses.
+var minion_lod := false
 ## Physics ticks per pose solve (`set_pose_stride`). A body the eye only sees
 ## across a room keeps its authored cycle on a coarser clock: the tracks still
 ## advance by the whole elapsed time, sampled every `_pose_stride` ticks.
@@ -518,6 +526,7 @@ var _off_dagger: Node3D
 var _staffs: Array[Node3D] = []
 var _focus_items: Dictionary = {}
 var _armor_meshes: Dictionary = {}
+var _starter_rag_meshes: Dictionary = {}
 var _chest: Node3D
 var _quiver: Node3D
 var _chest_rest_basis := Basis.IDENTITY
@@ -1021,12 +1030,91 @@ const EXTERNAL_ARMOR := {
 			"legs": "Armor_Naked_Legs", "feet": "Armor_Naked_Feet",
 		},
 	},
+	"briarwood": {
+		"scene": "res://assets/characters/armor/ironwood_briarwood.glb",
+		"pieces": {
+			"head": "Armor_Briarwood_Head", "chest": "Armor_Briarwood_Chest",
+			"hands": "Armor_Briarwood_Hands", "legs": "Armor_Briarwood_Legs",
+			"feet": "Armor_Briarwood_Feet",
+		},
+	},
+	"hollow": {
+		"scene": "res://assets/characters/armor/ironwood_hollow.glb",
+		"pieces": {
+			"head": "Armor_Hollow_Head", "chest": "Armor_Hollow_Chest",
+			"hands": "Armor_Hollow_Hands", "legs": "Armor_Hollow_Legs",
+			"feet": "Armor_Hollow_Feet",
+		},
+	},
+	"sanctuary": {
+		"scene": "res://assets/characters/armor/ironwood_sanctuary.glb",
+		"pieces": {
+			"head": "Armor_Sanctuary_Head", "chest": "Armor_Sanctuary_Chest",
+			"hands": "Armor_Sanctuary_Hands", "legs": "Armor_Sanctuary_Legs",
+			"feet": "Armor_Sanctuary_Feet",
+		},
+	},
+	"causeway": {
+		"scene": "res://assets/characters/armor/ironwood_causeway.glb",
+		"pieces": {
+			"head": "Armor_Causeway_Head", "chest": "Armor_Causeway_Chest",
+			"hands": "Armor_Causeway_Hands", "legs": "Armor_Causeway_Legs",
+			"feet": "Armor_Causeway_Feet",
+		},
+	},
+	"gorge": {
+		"scene": "res://assets/characters/armor/ironwood_gorge.glb",
+		"pieces": {
+			"head": "Armor_Gorge_Head", "chest": "Armor_Gorge_Chest",
+			"hands": "Armor_Gorge_Hands", "legs": "Armor_Gorge_Legs",
+			"feet": "Armor_Gorge_Feet",
+		},
+	},
+}
+
+
+const STARTER_RAGS_SCENE := "res://assets/characters/armor/ironwood_starter_rags.glb"
+const STARTER_RAGS_PIECES := {
+	"levy": {
+		"head": "Rags_Levy_Head", "chest": "Rags_Levy_Chest",
+		"hands": "Rags_Levy_Hands", "legs": "Rags_Levy_Legs", "feet": "Rags_Levy_Feet",
+	},
+	"scout": {
+		"head": "Rags_Scout_Head", "chest": "Rags_Scout_Chest",
+		"hands": "Rags_Scout_Hands", "legs": "Rags_Scout_Legs", "feet": "Rags_Scout_Feet",
+	},
+	"mage": {
+		"head": "Rags_Mage_Head", "chest": "Rags_Mage_Chest",
+		"hands": "Rags_Mage_Hands", "legs": "Rags_Mage_Legs", "feet": "Rags_Mage_Feet",
+	},
 }
 
 
 func _attach_external_armor() -> void:
 	for set_name: String in EXTERNAL_ARMOR:
 		_attach_armor_file(set_name, EXTERNAL_ARMOR[set_name] as Dictionary)
+	_attach_starter_rags()
+
+
+func _attach_starter_rags() -> void:
+	if not ResourceLoader.exists(STARTER_RAGS_SCENE):
+		return
+	var packed := load(STARTER_RAGS_SCENE) as PackedScene
+	if packed == null:
+		return
+	var instance := packed.instantiate() as Node3D
+	instance.name = "StarterRags"
+	_model.add_child(instance)
+	for variant: String in STARTER_RAGS_PIECES:
+		_starter_rag_meshes[variant] = {}
+		var slots: Dictionary = STARTER_RAGS_PIECES[variant]
+		for slot: String in slots:
+			var piece := instance.find_child(str(slots[slot]), true, false) as MeshInstance3D
+			if piece == null:
+				continue
+			piece.skeleton = piece.get_path_to(skeleton)
+			piece.visible = false
+			_starter_rag_meshes[variant][slot] = piece
 
 
 ## Every mesh the ranger's own body is made of, outfit and face included: a
@@ -2098,6 +2186,29 @@ func _build_armor_meshes() -> void:
 				if node is MeshInstance3D and not _armor_meshes[slot][set_index].has(node):
 					_armor_meshes[slot][set_index].append(node)
 
+func _starter_rag_variant(slot: String) -> String:
+	if starter_armor_mask == 0 or _starter_rag_meshes.is_empty():
+		return ""
+	var idx := ArmorData.SLOTS.find(slot)
+	if idx < 0 or (starter_armor_mask & (1 << idx)) == 0:
+		return ""
+	var worn := int(armor_pieces.get(slot, ArmorData.NONE))
+	var cloth_idx := ArmorData.SET_IDS.find("cloth")
+	if worn < 0:
+		return ""
+	if worn == cloth_idx or held_main_id == "staff_makeshift":
+		return "mage"
+	if worn in [4, 5]:
+		return "scout"
+	if worn == 1:
+		return "levy"
+	var chest_set := int(armor_pieces.get("chest", ArmorData.NONE))
+	var legs_set := int(armor_pieces.get("legs", ArmorData.NONE))
+	if chest_set == 1 or legs_set == 1 or held_main_id == "sword_makeshift":
+		return "levy"
+	return "scout"
+
+
 func _apply_armor_visibility() -> void:
 	# One body layer, and it is the **naked** set: bare skin, the old shirt and
 	# the shorts. The imported leather outfit is the *leather* set's own meshes
@@ -2112,6 +2223,11 @@ func _apply_armor_visibility() -> void:
 	# bare, so a hauberk with bare hands keeps its hands, mail legs with bare feet
 	# keep their feet, and no kit can leave a body without a limb.
 	var bare := ArmorData.SET_IDS.find("naked")
+	for variant: String in _starter_rag_meshes:
+		for rag_slot: String in _starter_rag_meshes[variant]:
+			var rag_node: Node3D = _starter_rag_meshes[variant][rag_slot]
+			if is_instance_valid(rag_node):
+				rag_node.visible = false
 	if not body_skin.is_empty():
 		# The skin is the body: every slot the ranger could draw goes dark, and
 		# the naked layer with them, or a human face and bare forearms would
@@ -2126,20 +2242,33 @@ func _apply_armor_visibility() -> void:
 		if _looks_face != null:
 			_looks_face.visible = false
 		return
+	var rag_by_slot := {}
+	for slot in ArmorData.SLOTS:
+		var v := _starter_rag_variant(slot)
+		if not v.is_empty() and _starter_rag_meshes.get(v, {}).has(slot):
+			rag_by_slot[slot] = v
 	var skin_on := {}
 	for slot in ArmorData.SLOTS:
-		skin_on[slot] = not _slot_covered(slot)
-	skin_on["hands"] = bool(skin_on["hands"]) or bool(skin_on["chest"])
+		skin_on[slot] = (not _slot_covered(slot)) and not rag_by_slot.has(slot)
+	# Ragged short sleeves & fingerless hand wraps keep bare forearms/fingers visible.
+	skin_on["hands"] = bool(skin_on["hands"]) or bool(skin_on["chest"]) \
+		or rag_by_slot.has("chest") or rag_by_slot.has("hands")
 	skin_on["feet"] = bool(skin_on["feet"]) or bool(skin_on["legs"])
 	for slot in ArmorData.SLOTS:
 		var worn := int(armor_pieces.get(slot, ArmorData.NONE))
+		var use_rag := rag_by_slot.has(slot)
+		if use_rag:
+			var rag_node: Node3D = _starter_rag_meshes[str(rag_by_slot[slot])][slot]
+			if is_instance_valid(rag_node):
+				rag_node.visible = true
 		for set_index: int in _armor_meshes.get(slot, {}):
 			for node: Node3D in _armor_meshes[slot][set_index]:
-				node.visible = set_index == worn \
+				node.visible = (not use_rag and set_index == worn) \
 					or (set_index == bare and bool(skin_on[slot]))
 	# A cut grown off the skull belongs under a helmet, not through one.
+	# Starter rag headbands & dropped neck scarves leave hair visible.
 	if _looks_hair != null:
-		_looks_hair.visible = not _slot_covered("head")
+		_looks_hair.visible = (not _slot_covered("head")) or rag_by_slot.has("head")
 	# The body's livery and trophies follow the kit it now wears.
 	if _flair != null:
 		_flair.dress(armor_pieces)
@@ -2630,7 +2759,7 @@ func melee_reach(hand: String = "") -> float:
 	if main_hand_kind == "dagger":
 		return float(profile_for_hand(key).reach)
 	if _staff_shown():
-		return float(STAFF_REACH[staff_index])
+		return float(STAFF_REACH[clampi(staff_index, 0, STAFF_REACH.size() - 1)])
 	var base := float(SWORD_DATA[sword_index].reach)
 	if is_mace() and meatball_size_mult > 1.0:
 		base *= clampf(meatball_size_mult, 1.0, 2.2)
@@ -3606,6 +3735,18 @@ func _eye_stride() -> int:
 		return 2
 	return 1
 
+func set_shadow_cast(enabled: bool) -> void:
+	if _casts_shadow == enabled:
+		return
+	_casts_shadow = enabled
+	var setting := GeometryInstance3D.SHADOW_CASTING_SETTING_ON if enabled \
+		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for node in find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi != null:
+			mi.cast_shadow = setting
+
+
 ## Solve the pose every `ticks` physics ticks instead of every one. A change
 ## spreads the rigs that share a stride over its ticks, so a room of them never
 ## solves on the same one.
@@ -3644,7 +3785,7 @@ func advance_animation(delta: float) -> void:
 	# They exist for whoever reads the sweeps (a body's `Combat`): a rig nobody
 	# listens to - a watcher, whose brain lands its own blows - draws the same
 	# swing from one solve a tick instead of two.
-	var sample := MELEE_SAMPLE_SECONDS if melee_sweep.has_connections() else INF
+	var sample := MELEE_SAMPLE_SECONDS if (melee_sweep.has_connections() and not minion_lod) else INF
 	var remaining := maxf(delta,0.0)
 	while remaining > 0.000001 and is_melee():
 		var step := minf(remaining,sample)
@@ -3857,7 +3998,7 @@ func _melee_motion_keys(hand: String) -> Array:
 	if hand == "left":
 		if off_weapon_kind != "sword": return WeaponMotion.DAGGERS[off_weapon_index]
 		return WeaponMotion.sword(off_weapon_index, held_off_id, false)
-	if _staff_shown(): return WeaponMotion.STAVES[staff_index]
+	if _staff_shown(): return WeaponMotion.STAVES[clampi(staff_index, 0, WeaponMotion.STAVES.size() - 1)]
 	if main_hand_kind == "dagger": return WeaponMotion.DAGGERS[dagger_index]
 	return WeaponMotion.sword(sword_index, held_main_id, sword_skin == "makeshift")
 
@@ -6212,7 +6353,10 @@ func _diagonal_chamber_wrist(wrist: Vector3, axis: Vector3, lane: Vector3, grip:
 	const BARE := Vector4(0.123,0.142,0.096,0.184)
 	const SHELLS := {"leather":Vector4(0.187,0.167,0.175,0.225),
 		"mail":Vector4(0.199,0.261,0.210,0.327), "plate":Vector4(0.186,0.196,0.235,0.260),
-		"cloth":Vector4(0.264,0.356,0.281,0.429), "makeshift":Vector4(0.196,0.142,0.287,0.334)}
+		"cloth":Vector4(0.264,0.356,0.281,0.429), "makeshift":Vector4(0.196,0.142,0.287,0.334),
+		"briarwood":Vector4(0.1761,0.2522,0.2349,0.2987), "hollow":Vector4(0.1711,0.1648,0.2241,0.2752),
+		"sanctuary":Vector4(0.1698,0.0408,0.2205,0.2217), "causeway":Vector4(0.1657,0.0848,0.2144,0.2168),
+		"gorge":Vector4(0.1669,0.0660,0.1916,0.2117)}
 	var worn := int(armor_pieces.head)
 	var shell := BARE
 	if worn >= 0 and worn < ArmorData.SET_IDS.size() and body_skin.is_empty():
@@ -8666,7 +8810,7 @@ func _shoe_contact_offset(side: int, foot: Transform3D) -> Vector3:
 	return correction*(1.0-smoothstep(0.015,0.075,gap))
 
 func _place_feet() -> void:
-	if not _ground_sampler.is_valid():
+	if minion_lod or not _ground_sampler.is_valid():
 		return
 	var offset_l := _step_foot_offset(0)
 	var offset_r := _step_foot_offset(1)

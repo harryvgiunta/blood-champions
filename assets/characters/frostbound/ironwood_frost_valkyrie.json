@@ -1,0 +1,286 @@
+{
+  "asset": "ironwood_frost_valkyrie.glb",
+  "mob": "frost_valkyrie",
+  "display": "Frost-Valkyrie",
+  "display_name": "Frost-Valkyrie",
+  "skeleton": "FrostValkyrieArmature/Skeleton3D",
+  "bone_count": 30,
+  "bone_names": [
+    "root",
+    "pelvis",
+    "spine_01",
+    "spine_02",
+    "chest",
+    "neck_01",
+    "head",
+    "cloak_01",
+    "cloak_02",
+    "clavicle_l",
+    "upper_arm_l",
+    "lower_arm_l",
+    "hand_l",
+    "wing_01_l",
+    "wing_02_l",
+    "wing_03_l",
+    "clavicle_r",
+    "upper_arm_r",
+    "lower_arm_r",
+    "hand_r",
+    "lance_bone",
+    "wing_01_r",
+    "wing_02_r",
+    "wing_03_r",
+    "thigh_l",
+    "shin_l",
+    "foot_l",
+    "thigh_r",
+    "shin_r",
+    "foot_r"
+  ],
+  "unit": "metres",
+  "forward": [
+    0,
+    0,
+    -1
+  ],
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "authoring_forward": [
+    0,
+    1,
+    0
+  ],
+  "authoring_up": [
+    0,
+    0,
+    1
+  ],
+  "rest_bounds_min": [
+    -1.70814,
+    0.11198,
+    -1.71265
+  ],
+  "rest_bounds_max": [
+    1.70814,
+    2.48069,
+    0.71096
+  ],
+  "height": 2.3687,
+  "wingspan": 3.4163,
+  "animated_bounds_m": {
+    "min": [
+      -1.8978,
+      0.016,
+      -2.49205
+    ],
+    "max": [
+      1.88176,
+      3.17731,
+      1.40001
+    ]
+  },
+  "end_death_bounds_m": {
+    "min": [
+      -0.96241,
+      0.016,
+      -2.31821
+    ],
+    "max": [
+      1.56755,
+      0.64578,
+      0.91531
+    ]
+  },
+  "death_ground_clearance_m": 0.016,
+  "head_rest": [
+    0.0,
+    1.872,
+    -0.018
+  ],
+  "rest_head_position": [
+    0.0,
+    1.872,
+    -0.018
+  ],
+  "head_zone": {
+    "bone": "head",
+    "radius": 0.16,
+    "half_height": 0.12
+  },
+  "aim_height": 1.6512,
+  "walk_speed": 2.7,
+  "run_speed": 5.0233,
+  "mesh_triangles": 11060,
+  "mesh_vertices": 19787,
+  "mesh_count": 1,
+  "surface_count": 4,
+  "max_skin_influences": 4,
+  "materials": [
+    "FrostValkyrie_Cloth",
+    "FrostValkyrie_Armor",
+    "FrostValkyrie_IceGlow",
+    "FrostValkyrie_EyeGlow"
+  ],
+  "embedded_images": 14,
+  "material_maps": [
+    {
+      "name": "FrostValkyrie_Cloth",
+      "atlas_size": 1024,
+      "base_color": {
+        "index": 1
+      },
+      "metallic_roughness": {
+        "index": 2
+      },
+      "normal": {
+        "index": 0
+      },
+      "emission": null,
+      "double_sided": true
+    },
+    {
+      "name": "FrostValkyrie_Armor",
+      "atlas_size": 1024,
+      "base_color": {
+        "index": 4
+      },
+      "metallic_roughness": {
+        "index": 5
+      },
+      "normal": {
+        "index": 3
+      },
+      "emission": null,
+      "double_sided": true
+    },
+    {
+      "name": "FrostValkyrie_IceGlow",
+      "atlas_size": 1024,
+      "base_color": {
+        "index": 8
+      },
+      "metallic_roughness": {
+        "index": 9
+      },
+      "normal": {
+        "index": 7
+      },
+      "emission": {
+        "index": 6
+      },
+      "double_sided": true
+    },
+    {
+      "name": "FrostValkyrie_EyeGlow",
+      "atlas_size": 1024,
+      "base_color": {
+        "index": 12
+      },
+      "metallic_roughness": {
+        "index": 13
+      },
+      "normal": {
+        "index": 11
+      },
+      "emission": {
+        "index": 10
+      },
+      "double_sided": true
+    }
+  ],
+  "texture_convention": "Embedded 1024x1024 PNG; pigment sRGB, OpenGL tangent normal (row-flipped via forest_surface.normal_map(height[::-1])[::-1]) and linear roughness/metallic; 12-pixel dilated islands; no baked lighting or AO.",
+  "uv_map": "UVMap",
+  "animations": {
+    "FrostValkyrie_Idle": 2.0,
+    "FrostValkyrie_Walk": 1.0,
+    "FrostValkyrie_Run": 0.716667,
+    "FrostValkyrie_Attack": 1.25,
+    "FrostValkyrie_Hit": 0.416667,
+    "FrostValkyrie_Death": 1.15
+  },
+  "clips": {
+    "idle": {
+      "name": "FrostValkyrie_Idle",
+      "duration": 2.0,
+      "loop": true,
+      "wingspan": 3.725,
+      "min_y": 0.1753,
+      "max_y": 2.8487,
+      "loop_closure_error": 0.0,
+      "mean_head": [
+        0.0,
+        1.966,
+        -0.0148
+      ]
+    },
+    "walk": {
+      "name": "FrostValkyrie_Walk",
+      "duration": 1.0,
+      "loop": true,
+      "wingspan": 3.7769,
+      "min_y": 0.1998,
+      "max_y": 3.0593,
+      "loop_closure_error": 0.0,
+      "stride": 2.7,
+      "walk_speed": 2.7
+    },
+    "run": {
+      "name": "FrostValkyrie_Run",
+      "duration": 0.716667,
+      "loop": true,
+      "wingspan": 3.6998,
+      "min_y": 0.3377,
+      "max_y": 3.1773,
+      "loop_closure_error": 0.0,
+      "stride": 3.6,
+      "run_speed": 5.0233
+    },
+    "attack": {
+      "name": "FrostValkyrie_Attack",
+      "duration": 1.25,
+      "loop": false,
+      "wingspan": 3.111,
+      "min_y": 0.2068,
+      "max_y": 3.076,
+      "loop_closure_error": 0.0,
+      "release_hand_r": [
+        0.0631,
+        2.1355,
+        -0.8368
+      ],
+      "impact": 0.62,
+      "impact_frame": 37,
+      "release": 0.62
+    },
+    "hit": {
+      "name": "FrostValkyrie_Hit",
+      "duration": 0.416667,
+      "loop": false,
+      "wingspan": 3.4481,
+      "min_y": 0.1595,
+      "max_y": 2.9115,
+      "loop_closure_error": 0.0
+    },
+    "death": {
+      "name": "FrostValkyrie_Death",
+      "duration": 1.15,
+      "loop": false,
+      "wingspan": 3.0592,
+      "min_y": 0.016,
+      "max_y": 2.6997,
+      "loop_closure_error": 0.0
+    }
+  },
+  "authoring_fps": 60,
+  "root_translation_drift": 0.0,
+  "sha256": "37e46ea188122090682cd0d93111dcd6e08d94d183fea75c9ab82949b54bce61",
+  "flight": "Walk/Run are slow/fast in-place flight. Hover offsets live on pelvis; root never translates. Physics owns altitude via FlyingMob.flight_clearance().",
+  "source": "Original procedural dark-fantasy mesh, 1024x1024 rest-space PBR textures, and 60 Hz skeletal animations authored by tools/prepare_frost_valkyrie.py.",
+  "license": "CC-BY-NC-SA-4.0",
+  "authoring_tool": "5.1.2",
+  "seed": 20261230,
+  "reproducer": "\"C:\\Program Files\\Blender Foundation\\Blender 5.1\\blender.exe\" --background --python-exit-code 1 --python tools/prepare_frost_valkyrie.py"
+}

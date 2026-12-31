@@ -37,14 +37,15 @@ class Batch:
 		return mesh
 
 
-static func plant(stage: Node3D, seed_value: int, pace: Callable = Callable(), xz_scale: float = 1.0) -> void:
+static func plant(stage: Node3D, seed_value: int, pace: Callable = Callable(), xz_scale: float = 1.0,
+		ground_y: float = 6.2) -> void:
 	if _mesh == null or seed_value != _last_seed:
 		await _grow(seed_value, pace)
 	var oak := MeshInstance3D.new()
 	oak.name = "BriarWindthrow"
 	oak.mesh = _mesh
-	# Open Bowl: seat the torn stool in the far bank above the doors.
-	oak.position = Vector3(8.5 * xz_scale, 8.0, -35.5 * xz_scale)
+	# Open Bowl: root the torn stool & erratics solidly onto the forested far hilltop.
+	oak.position = Vector3(8.5 * xz_scale, ground_y - 0.85, -39.0 * xz_scale)
 	oak.scale = Vector3.ONE * clampf(xz_scale * 0.78, 1.0, 1.45)
 	oak.rotation.y = 0.14
 	stage.add_child(oak)
@@ -61,9 +62,9 @@ static func _grow(seed_value: int, pace: Callable) -> void:
 	_old_oak(st)
 	# A single granite erratic split into three faces. The oak roots clasp the
 	# biggest piece; moss takes the sloping tops rather than a floating decal.
-	_erratic(st, rng, Vector3(1.9, -0.3, 0.9), Vector3(3.6, 2.7, 2.0))
-	_erratic(st, rng, Vector3(5.5, -0.3, -0.1), Vector3(2.3, 1.7, 1.6))
-	_erratic(st, rng, Vector3(-6.7, -0.3, 0.5), Vector3(2.8, 1.8, 1.9))
+	_erratic(st, rng, Vector3(1.9, -1.25, 0.9), Vector3(3.8, 3.65, 2.3))
+	_erratic(st, rng, Vector3(5.5, -1.25, -0.1), Vector3(2.6, 2.65, 1.9))
+	_erratic(st, rng, Vector3(-6.7, -1.25, 0.5), Vector3(3.1, 2.75, 2.2))
 	if pace.is_valid():
 		await pace.call()
 
@@ -94,7 +95,7 @@ static func _grow(seed_value: int, pace: Callable) -> void:
 static func _old_oak(st: Batch) -> void:
 	# Each Vector4 is (centre x, y, z, radius), in metres. Buttresses and limbs
 	# start inside their parent; torn limbs taper to irregular shards.
-	_limb(st, [Vector4(-3.8,-0.7,0,2.9), Vector4(-4.1,2.6,0.2,2.2),
+	_limb(st, [Vector4(-3.8,-1.55,0,3.2), Vector4(-4.1,2.6,0.2,2.2),
 		Vector4(-3.1,6.6,-0.2,1.9), Vector4(-1.7,9.0,-0.5,1.55),
 		Vector4(1.8,10.7,-0.7,1.45), Vector4(5.5,11.4,0.1,1.1),
 		Vector4(8.7,13.5,0.4,0.76), Vector4(9.9,15.7,0,0.35)], 13, BARK)
@@ -112,11 +113,11 @@ static func _old_oak(st: Batch) -> void:
 		Vector4(5.2,17.1,-1.8,0.40), Vector4(6.4,18.4,-1.3,0.22)], 7, BLEACHED)
 	_limb(st, [Vector4(-3.9,3.8,0.2,1.33), Vector4(-2,2.3,1.1,0.98),
 		Vector4(0.7,2.6,1.2,0.69), Vector4(3.9,1.8,1.7,0.49),
-		Vector4(5.7,0.4,1.9,0.30), Vector4(8.2,-0.15,2.1,0.10)], 9, BARK)
+		Vector4(5.7,0.4,1.9,0.30), Vector4(8.2,-1.25,2.1,0.14)], 9, BARK)
 	_limb(st, [Vector4(-3.9,3.6,0.3,1.26), Vector4(-5.1,1.5,1.0,0.88),
-		Vector4(-7.8,0.9,1.2,0.55), Vector4(-9.8,-0.1,1.9,0.18)], 8, BARK)
+		Vector4(-7.8,0.9,1.2,0.55), Vector4(-9.8,-1.25,1.9,0.18)], 8, BARK)
 	_limb(st, [Vector4(-3.5,3.2,-0.3,1.23), Vector4(-1.9,1.3,-1.5,0.83),
-		Vector4(0.6,0.45,-2.5,0.51), Vector4(3.9,-0.2,-3.1,0.12)], 8, BARK)
+		Vector4(0.6,0.45,-2.5,0.51), Vector4(3.9,-1.25,-3.1,0.14)], 8, BARK)
 
 
 static func _centre(k: Vector4) -> Vector3:

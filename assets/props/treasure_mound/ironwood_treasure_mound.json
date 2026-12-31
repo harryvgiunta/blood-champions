@@ -1,0 +1,39 @@
+{
+  "asset": "ironwood_treasure_mound.glb",
+  "prop": "treasure_mound",
+  "unit": "metres",
+  "forward": [
+    0,
+    0,
+    -1
+  ],
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "bounds_min": [
+    -2.46218,
+    0.0,
+    -2.39608
+  ],
+  "bounds_max": [
+    2.67163,
+    1.96147,
+    2.52392
+  ],
+  "mesh_triangles": 5462,
+  "mesh_vertices": 9012,
+  "materials": [
+    "Treasure_Gold",
+    "Treasure_Wood",
+    "Treasure_Iron",
+    "Treasure_Gems"
+  ],
+  "embedded_images": 14,
+  "atlas_size": 1024,
+  "seed": 51829,
+  "blender": "5.1.2",
+  "sha256": "885984dc6eb1de1b5da93cf24e8e987b6b077c7d8d0e8e155a9f4a5ac5ac2b82",
+  "reproducer": "blender -b --python-exit-code 1 -P tools/prepare_treasure_mound.py"
+}

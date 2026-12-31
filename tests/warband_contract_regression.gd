@@ -174,22 +174,22 @@ func check_armory_copies(warband) -> void:
 	var roster = warband.roster
 	var ash: int = warband.ensure_host_player()
 	var corvin: int = warband.enlist_player("Corvin", [ash])
-	var shiv := "dagger_ironwood"
+	var starter := "sword_makeshift"
 	var host_pack = warband.pack_of(ash)
 	var guest_pack = warband.pack_of(corvin)
-	check(host_pack.add(shiv) < 0 and warband.fit_armory(ash, "main", shiv, true).ok and warband.is_armory_issue(ash, "main"), "The town armory selects an issue and cannot create a physical copy.")
-	check(warband.fit_armory(corvin, "main", shiv, true).get("ok") == true,
+	check(host_pack.add(starter) < 0 and warband.fit_armory(ash, "main", starter, true).ok and warband.is_armory_issue(ash, "main"), "The town armory selects an issue and cannot create a physical copy.")
+	check(warband.fit_armory(corvin, "main", starter, true).get("ok") == true,
 		"a confirmed armory issue equips the second body without a spare")
-	check(roster.equipped_of(ash)["main"] == shiv and roster.equipped_of(corvin)["main"] == shiv
-		and warband.is_armory_issue(corvin, "main") and not host_pack.owns(shiv),
-		"a second issued shiv does not strip the first body or leave a spare")
-	check(not warband.fit_armory(ash, "off", shiv, true).ok and not warband.fit_armory(corvin, "off", shiv, true).ok, "Town armory issues only main-hand starter kits, never offhand loans.")
-	check(roster.equipped_of(ash).chest == "armor_starter_dagger_chest", "Selecting the starter shiv equips zero-bonus Cutthroat starter garb.")
-	check(warband.unequip_player(corvin, "main") == shiv and not guest_pack.owns(shiv) and warband.practice_weapon_of(corvin) == "", "Putting down a practice loan selects unarmed and never creates stock.")
+	check(roster.equipped_of(ash)["main"] == starter and roster.equipped_of(corvin)["main"] == starter
+		and warband.is_armory_issue(corvin, "main") and not host_pack.owns(starter),
+		"a second issued starter sword does not strip the first body or leave a spare")
+	check(not warband.fit_armory(ash, "off", starter, true).ok and not warband.fit_armory(corvin, "off", starter, true).ok, "Town armory issues only main-hand starter kits, never offhand loans.")
+	check(roster.equipped_of(ash).chest == "armor_starter_sword_chest", "Selecting the starter sword equips zero-bonus starter garb.")
+	check(warband.unequip_player(corvin, "main") == starter and not guest_pack.owns(starter) and warband.practice_weapon_of(corvin) == "", "Putting down a practice loan selects unarmed and never creates stock.")
 	check(roster.equipped_of(corvin).off == "" and not warband.is_armory_issue(corvin, "off"), "Taking off the practice main leaves the offhand empty.")
 	warband.enter_field(ash)
 	warband.enter_field(corvin)
-	check(not warband.fit_armory(ash, "main", "staff_fire", true).ok, "A stale armory action cannot change a field kit or its practice choice.")
+	check(not warband.fit_armory(ash, "main", "staff_makeshift", true).ok, "A stale armory action cannot change a field kit or its practice choice.")
 
 	# Separately fitted ordinary copies remain distinct across a save and reload.
 	var blade := "dagger_iron"
@@ -198,7 +198,7 @@ func check_armory_copies(warband) -> void:
 	check(warband.equip_player(ash, "main", blade).ok and warband.equip_player(corvin, "main", blade).ok,
 		"both players take a real copy")
 	var host_off_copy: int = host_pack.add(blade)
-	check(warband.equip_player(ash, "off", blade).ok and not host_pack.owns(shiv), "Owned offhand steel may replace an issue without converting the loan into a spare.")
+	check(warband.equip_player(ash, "off", blade).ok and not host_pack.owns(starter), "Owned offhand steel may replace an issue without converting the loan into a spare.")
 	warband.save_checkpoint("field", "trail", Vector3(0, 0, -90))
 	var saved_copy: Dictionary = warband.to_dict(true)
 	warband.reset_state()
@@ -220,8 +220,8 @@ func check_armory_copies(warband) -> void:
 	warband.enter_town(ash)
 	warband.changed.disconnect(on_changed)
 	var town_gear: Dictionary = warband.roster.equipped_of(ash)
-	check(notifications.size() == 1 and town_gear.main == shiv and town_gear.off == "" and town_gear.head == "armor_starter_dagger_head" and warband.pack_of(ash).counts().is_empty() and warband.is_armory_issue(ash, "main"), "Returning discards field gear once and restores the chosen starter kit and zero-bonus starter garb.")
-	check(not warband.grant_gear(ash, blade).ok and not warband.take_player_drop(ash, "worn", "main", shiv).ok and warband.pack_of(corvin).count(blade) == 1, "Town rejects stale field transactions without stripping another player still in the field.")
+	check(notifications.size() == 1 and town_gear.main == starter and town_gear.off == "" and town_gear.head == "armor_starter_sword_head" and warband.pack_of(ash).counts().is_empty() and warband.is_armory_issue(ash, "main"), "Returning discards field gear once and restores the chosen starter kit and zero-bonus starter garb.")
+	check(not warband.grant_gear(ash, blade).ok and not warband.take_player_drop(ash, "worn", "main", starter).ok and warband.pack_of(corvin).count(blade) == 1, "Town rejects stale field transactions without stripping another player still in the field.")
 	warband.enter_town(corvin)
 	check(warband.roster.equipped_of(corvin).main == "" and warband.pack_of(corvin).counts().is_empty(), "An unarmed practice choice stays unarmed on return.")
 

@@ -34,6 +34,7 @@ var _origins := PackedVector3Array()
 var _member_cds: Array[Dictionary] = []
 var _cast_gaps := PackedFloat32Array()
 var _slot_cursor := PackedInt32Array()
+var _squad_cast_cd := 0.0
 var _scan_left := 0.0
 var _query: PhysicsShapeQueryParameters3D
 var _ray: PhysicsRayQueryParameters3D
@@ -186,6 +187,8 @@ func _body(i: int, at: Vector3, hands: int, armor: int):
 	boy.rig.run_compact_rate = caster.rig.run_compact_rate * ATTACK_RATE
 	boy.rig.bow_draw_scale = caster.rig.bow_draw_scale
 	boy.rig.bow_no_nock = caster.rig.bow_no_nock
+	boy.rig.set_shadow_cast(false)
+	boy.rig.set_pose_stride(4 if members.size() >= 6 else 2)
 	boy.add_to_group(GROUP)
 	return boy
 
@@ -223,6 +226,7 @@ func _physics_process(delta: float) -> void:
 		_dismiss()
 		return
 	if not _host: return
+	_squad_cast_cd = maxf(0.0, _squad_cast_cd - delta)
 	_scan_left -= delta
 	if _scan_left <= 0.0:
 		_scan_left = SCAN_INTERVAL
@@ -265,11 +269,9 @@ func _slot_cooldown_for(boy, slot_key: String, id: String) -> float:
 		var boy_ranks: Dictionary = boy.get_meta(&"boy_skill_ranks", {})
 		if boy_ranks.has(id):
 			rank = maxi(rank, int(boy_ranks[id]))
-	var cdr := clampf(float(run.engine.stat("throw_cooldown_reduction")), -0.5, 0.7) if is_instance_valid(run) else 0.0
-	var cd := Rules.cooldown(id, rank) * (1.0 - cdr)
-	if (slot_key == "rmb" or id in ["fireball", "bone_spear", "fire_ray"]) and is_instance_valid(run):
-		cd /= maxf(0.35, float(run.spell_cast_scale()))
-	return maxf(0.22, cd)
+	if is_instance_valid(run):
+		return float(run.effective_skill_cooldown(id, rank, 0.22))
+	return maxf(0.22, Rules.cooldown(id, rank))
 
 func _pick_ready_skill_slot(boy, i: int, distance: float) -> String:
 	if i >= _member_cds.size():
@@ -322,26 +324,41 @@ func _wants_close_cast(boy, i: int) -> bool:
 			return true
 	return false
 
-## One broad phase for the formation. Layer 2 includes both ordinary practice
-## targets and live mobs; do not require a run, a roster or a wave entry.
+## Fast formation targeting: uses `director.live_mobs()` directly when in a run
+## (zero 512-body physics broadphase query) and fires at most 1 LOS ray per Boy.
 func _scan() -> void:
-	_query.transform = Transform3D(Basis.IDENTITY, caster.global_position)
 	_targets.fill(null)
 	_scores.fill(INF)
+	var active_count := 0
 	for i in members.size():
-		if _standing(members[i]): _origins[i] = members[i].get_aim_position()
-	for hit in get_world_3d().direct_space_state.intersect_shape(_query, 512):
-		var unit = hit.collider
+		if _standing(members[i]):
+			_origins[i] = members[i].get_aim_position()
+			active_count += 1
+	if active_count == 0:
+		return
+	var pool: Array = []
+	var run = caster.roguelite
+	if is_instance_valid(run) and is_instance_valid(run.director) and run.director.has_method("live_mobs"):
+		pool = run.director.live_mobs()
+	if pool.is_empty():
+		_query.transform = Transform3D(Basis.IDENTITY, caster.global_position)
+		for hit in get_world_3d().direct_space_state.intersect_shape(_query, 256):
+			pool.append(hit.collider)
+	var range_sq := RANGE * RANGE
+	for unit in pool:
 		if not _enemy(unit): continue
 		var at := _aim(unit)
-		# A live foe always wins over a closer training fixture.
-		var penalty := RANGE * RANGE if unit.has_method("receive_training_hit") else 0.0
+		var penalty := range_sq if unit.has_method("receive_training_hit") else 0.0
 		for i in members.size():
 			if members[i] == null: continue
 			var d := _origins[i].distance_squared_to(at)
-			if d <= RANGE * RANGE and d + penalty < _scores[i] and _trace(_origins[i], at).is_empty():
+			if d <= range_sq and d + penalty < _scores[i]:
 				_scores[i] = d + penalty
 				_targets[i] = unit
+	# Single cheap LOS confirmation on each Boy's chosen nearest foe.
+	for i in members.size():
+		if _targets[i] != null and not _trace(_origins[i], _aim(_targets[i])).is_empty():
+			_targets[i] = null
 
 func _enemy(unit) -> bool:
 	if not is_instance_valid(unit) or unit.is_queued_for_deletion() or not unit.is_inside_tree() \
@@ -372,8 +389,10 @@ func _drive(boy, i: int) -> void:
 		if rig.phase in ["DRAWING", "HOLDING"]: rig.cancel_draw()
 		return
 	combat.aim_point = aim
-	# Cast ready active spells across ALL hotbar boxes (F, G, 1, 2, 3, 4)!
-	if _cast_gaps[i] <= 0.0 and combat.stagger_time <= 0.0 and is_instance_valid(_world):
+	# Cast ready active spells across ALL hotbar boxes (F, G, 1, 2, 3, 4),
+	# paced by a squad-wide cast cadence when many Boys are out so 10 Boys don't
+	# launch 10 simultaneous spell storms on the exact same tick!
+	if _cast_gaps[i] <= 0.0 and _squad_cast_cd <= 0.0 and combat.stagger_time <= 0.0 and is_instance_valid(_world):
 		var ready_slot := _pick_ready_skill_slot(boy, i, distance)
 		if not ready_slot.is_empty():
 			var sk_id := str(boy.skill_for_slot(ready_slot))
@@ -388,6 +407,7 @@ func _drive(boy, i: int) -> void:
 				if ready_slot in ["f", "g"]:
 					combat.set_skill_cooldown(ready_slot == "g", cd)
 				_cast_gaps[i] = CAST_GAP_SECONDS
+				_squad_cast_cd = 0.28 if members.size() >= 4 else 0.0
 	if distance > reach + 0.2 or boy.ability.active: return
 	if rig.staff_active:
 		boy.cast_staff_primary(_world, aim)

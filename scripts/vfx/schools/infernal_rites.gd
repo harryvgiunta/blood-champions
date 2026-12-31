@@ -143,8 +143,9 @@ static func patch(root: Node3D, radius: float, age: float = 0.0) -> Array[Shader
 	var paints: Array[ShaderMaterial] = [boundary.material_override as ShaderMaterial, core.material_override as ShaderMaterial]
 	# Only these instance paints erode; the shared particle stock stays immutable.
 	for p: GPUParticles3D in [rain, embers, boundary.motes] + core.find_children("*", "GPUParticles3D", true, false):
-		p.material_override = p.material_override.duplicate()
-		paints.append(p.material_override as ShaderMaterial)
+		if p.material_override != null:
+			p.material_override = p.material_override.duplicate()
+			paints.append(p.material_override as ShaderMaterial)
 	Fx.seek(root, age)
 	return paints
 
@@ -152,10 +153,13 @@ static func release(parent: Node3D, at: Vector3, axis: Vector3, radius: float, a
 	if age >= 1.2: return null
 	if arc_degrees <= 0.0:
 		var burst := Fx.impact(parent, at, Palette.colour("fireball"), radius, axis, true)
-		Fx.seek(burst, age)
+		if burst != null:
+			Fx.seek(burst, age)
 		return burst
 	var colour := Palette.colour("hellfire_breath")
 	var root := Fx.impact(parent, at, colour, radius, Vector3.UP, true)
+	if root == null:
+		return null
 	root.name = "HellfireBlast"
 	root.global_basis = _flat(axis)
 	root.core.mesh = Stock.mesh("twisted_funnel")

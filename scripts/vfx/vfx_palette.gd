@@ -37,7 +37,12 @@ const COLOURS := {
 	"blood_spawn": Color("f63258"), "brood_birth": Color("e9599c"),
 	"lich_soul_volley": Color("28f0b0"), "lich_grave_eruption": Color("24d89e"),
 	"lich_blight_nova": Color("44ffc8"), "lich_summon": Color("32e6a8"),
-	"lich_phase_pulse": Color("69ffe8")}
+	"lich_phase_pulse": Color("69ffe8"),
+	"water_shockwave": Color("38e2f5"), "abyssal_acid": Color("68ff2e"),
+	"fin_breach": Color("2cead8"), "surge_wave": Color("66eaf7"),
+	"glacier_wake": Color("64d8ff"), "shard_shatter": Color("7ce8ff"),
+	"frost_lance": Color("58ccff"), "monolith_shatter": Color("94ecff"),
+	"ice_sling": Color("b8f4ff")}
 const CORES := {
 	"fireball": "fractured_orb", "cinder_lance": "energy_spike", "bone_spear": "crystal_shard",
 	"grave_bloom": "fractured_orb", "splinter_bolt": "sharp_splinter", "orrery_seed": "warped_torus",
@@ -53,7 +58,12 @@ const CORES := {
 	"glass_march": "crystal_shard", "scissor_gates": "energy_spike", "gambler_tiles": "diamond_ember",
 	"blood_spawn": "fractured_orb", "brood_birth": "twisted_funnel", "energy_shield": "warped_torus",
 	"ember_ward": "twisted_funnel", "stone_skin": "crystal_shard", "focus": "diamond_ember",
-	"charge": "muzzle_burst", "dash": "spiral_bolt", "bandage": "diamond_ember", "healing_potion": "diamond_ember"}
+	"charge": "muzzle_burst", "dash": "spiral_bolt", "bandage": "diamond_ember", "healing_potion": "diamond_ember",
+	"water_shockwave": "radial_shell", "abyssal_acid": "fractured_orb",
+	"fin_breach": "muzzle_burst", "surge_wave": "radial_shell",
+	"glacier_wake": "crystal_shard", "shard_shatter": "crystal_shard",
+	"frost_lance": "sharp_splinter", "monolith_shatter": "crystal_shard",
+	"ice_sling": "spiral_bolt"}
 
 static func colour(id: String) -> Color:
 	assert(COLOURS.has(id), "No authored VFX palette: " + id)

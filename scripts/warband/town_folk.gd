@@ -113,6 +113,8 @@ static func _dress(keeper: Keeper, profile: Dictionary, row: Dictionary) -> Node
 	# carries is baked in when the skeleton is measured.
 	rig.appearance = profile
 	keeper.add_child(rig)
+	rig.set_pose_stride(6)
+	rig.set_shadow_cast(false)
 	keeper.add_child(RigPresence.new(rig))
 	var set_index := ArmorData.SET_IDS.find(str(row["armor"]))
 	var pieces := {}

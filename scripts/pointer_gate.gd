@@ -78,7 +78,8 @@ static func handle_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.pressed \
 			and event.button_index == MOUSE_BUTTON_LEFT:
-		armed = true
+		if DisplayServer.window_is_focused():
+			armed = true
 		return
 	if event is InputEventKey and event.pressed and not event.echo \
 			and event.keycode == KEY_ESCAPE \
@@ -88,10 +89,15 @@ static func handle_input(event: InputEvent) -> void:
 
 
 ## A window that is no longer the one in front has no business holding the
-## pointer; the scene asks again next frame and is refused until focus returns.
+## pointer; disarm too so alt-tabbing out or back in never steals the mouse
+## until the player deliberately clicks inside the game window again.
 static func handle_notification(what: int) -> void:
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT \
 			or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		armed = false
+		release()
+	elif (what == NOTIFICATION_WM_WINDOW_FOCUS_IN \
+			or what == NOTIFICATION_APPLICATION_FOCUS_IN) and not armed:
 		release()
 
 

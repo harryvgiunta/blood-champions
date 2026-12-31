@@ -7,9 +7,9 @@
  "material": "AstralChasing, UVMap, 1024 square sRGB pigment, tangent +Y normal, linear ORM",
  "tempest": "768 square, linear RGBA: cloud density, leading edge, dust, lightning",
  "tempest_sha256": "08901b7b0a7cf721fa0c490c4e6b418854afbc8f64e15c064f58d5a34310d477",
- "sha256": "703a600e948c09168c4e7a42d5ef2be5fe61536717f363f96d9e69c89a64c44e",
- "bytes": 7902988,
- "triangles": 34590,
+ "sha256": "85dfbd4ad4d535f0b74731f95796066ebc9162246b34d1d51cc026d9eca359ea",
+ "bytes": 8772124,
+ "triangles": 41862,
  "seals": {
   "Seal_health": {
    "vertices": 4188,
@@ -303,6 +303,34 @@
     0.5,
     0.5,
     0.11253
+   ]
+  },
+  "Seal_drowned_causeway": {
+   "vertices": 13633,
+   "triangles": 5596,
+   "min": [
+    -0.5,
+    -0.45929,
+    -0.09922
+   ],
+   "max": [
+    0.5,
+    0.45929,
+    0.09922
+   ]
+  },
+  "Seal_pale_gorge": {
+   "vertices": 3522,
+   "triangles": 1676,
+   "min": [
+    -0.45045,
+    -0.5,
+    -0.11352
+   ],
+   "max": [
+    0.45045,
+    0.5,
+    0.11352
    ]
   }
  }

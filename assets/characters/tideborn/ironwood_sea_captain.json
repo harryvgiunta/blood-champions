@@ -1,0 +1,182 @@
+{
+  "asset": "ironwood_sea_captain.glb",
+  "mob": "sea_captain",
+  "display": "Rotten Sea Captain",
+  "skeleton": "SeaCaptainArmature/Skeleton3D",
+  "bone_names": [
+    "root",
+    "hips",
+    "spine",
+    "chest",
+    "neck",
+    "head",
+    "shoulder_l",
+    "upper_arm_l",
+    "lower_arm_l",
+    "hand_l",
+    "shoulder_r",
+    "upper_arm_r",
+    "lower_arm_r",
+    "hand_r",
+    "anchor_bone",
+    "upper_leg_l",
+    "lower_leg_l",
+    "foot_l",
+    "upper_leg_r",
+    "lower_leg_r",
+    "foot_r",
+    "coat_tail_l",
+    "coat_tail_r",
+    "coat_tail_b"
+  ],
+  "bone_count": 24,
+  "unit": "metres",
+  "forward": [
+    0,
+    0,
+    -1
+  ],
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "rest_bounds_min": [
+    -0.86684,
+    0.00259,
+    -2.09353
+  ],
+  "rest_bounds_max": [
+    0.56592,
+    2.45103,
+    0.77306
+  ],
+  "animated_bounds_m": {
+    "min": [
+      -2.6106,
+      0.00282,
+      -3.41366
+    ],
+    "max": [
+      2.6106,
+      3.61051,
+      2.65342
+    ]
+  },
+  "shoulder_height": 1.8898,
+  "head_rest": [
+    0.0,
+    2.1,
+    -0.08
+  ],
+  "head_radius": 0.22,
+  "head_half": 0.16,
+  "aim_height": 1.56,
+  "mesh_triangles": 9866,
+  "mesh_vertices": 13714,
+  "materials": [
+    "SeaCaptain_Coat",
+    "SeaCaptain_Skin",
+    "SeaCaptain_Iron",
+    "SeaCaptain_Brass",
+    "SeaCaptain_EyeGlow"
+  ],
+  "embedded_images": 16,
+  "atlas_size": 1024,
+  "clips": {
+    "idle": {
+      "name": "SeaCaptain_Idle",
+      "duration": 2.4,
+      "loop": true
+    },
+    "walk": {
+      "name": "SeaCaptain_Walk",
+      "duration": 1.15,
+      "loop": true,
+      "stride": 1.9,
+      "duty": 0.56,
+      "speed": 1.652
+    },
+    "run": {
+      "name": "SeaCaptain_Run",
+      "duration": 0.75,
+      "loop": true,
+      "stride": 3.0,
+      "duty": 0.42,
+      "speed": 4.0
+    },
+    "attack": {
+      "name": "SeaCaptain_Attack",
+      "duration": 1.45,
+      "loop": false,
+      "impact": 0.78,
+      "impact_frame": 47
+    },
+    "whistle": {
+      "name": "SeaCaptain_Whistle",
+      "duration": 1.35,
+      "loop": false,
+      "impact": 0.65,
+      "impact_frame": 39
+    },
+    "stomp": {
+      "name": "SeaCaptain_Stomp",
+      "duration": 1.1,
+      "loop": false,
+      "impact": 0.55,
+      "impact_frame": 33
+    },
+    "yank": {
+      "name": "SeaCaptain_Yank",
+      "duration": 1.3,
+      "loop": false,
+      "impact": 0.68,
+      "impact_frame": 41
+    },
+    "spin": {
+      "name": "SeaCaptain_Spin",
+      "duration": 0.9,
+      "loop": true
+    },
+    "hit": {
+      "name": "SeaCaptain_Hit",
+      "duration": 0.416667,
+      "loop": false
+    },
+    "death": {
+      "name": "SeaCaptain_Death",
+      "duration": 1.4,
+      "loop": false
+    }
+  },
+  "animations": {
+    "SeaCaptain_Idle": 2.4,
+    "SeaCaptain_Walk": 1.15,
+    "SeaCaptain_Run": 0.75,
+    "SeaCaptain_Attack": 1.45,
+    "SeaCaptain_Whistle": 1.35,
+    "SeaCaptain_Stomp": 1.1,
+    "SeaCaptain_Yank": 1.3,
+    "SeaCaptain_Spin": 0.9,
+    "SeaCaptain_Hit": 0.416667,
+    "SeaCaptain_Death": 1.4
+  },
+  "authoring_fps": 60,
+  "root_translation_drift": 0.0,
+  "max_stance_target_error_m": {
+    "idle": 0.00037,
+    "walk": 0.024904,
+    "run": 0.009436,
+    "attack": 0.034327,
+    "whistle": 0.00037,
+    "stomp": 0.00037,
+    "yank": 0.00037,
+    "spin": 0.0,
+    "hit": 0.00037,
+    "death": 0.0
+  },
+  "seed": 77421,
+  "blender": "5.1.2",
+  "sha256": "c8b578edabd9ed07b689136e9f45bb32fedc9f90ebeded81b907749ffd7327ae",
+  "reproducer": "blender -b --python-exit-code 1 -P tools/prepare_sea_captain.py"
+}

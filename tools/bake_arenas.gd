@@ -18,6 +18,8 @@ func _bake() -> void:
 			for variation in Layout.IDS.size():
 				ids.append(Layout.asset_id(biome, variation))
 		ids.append(Layout.Sanctuary.ID)
+		ids.append(Layout.Causeway.ID)
+		ids.append(Layout.Gorge.ID)
 	for id: String in ids:
 		var packed := load(DIR + id + ".glb") as PackedScene
 		if packed == null:
@@ -32,6 +34,10 @@ func _bake() -> void:
 			# Include the upright ward, not just the deck. Otherwise Recast
 			# counts partially filled cells across diagonal notches as open.
 			if id == Layout.Sanctuary.ID and not Layout.Sanctuary.solid(mesh.name):
+				continue
+			if id == Layout.Causeway.ID and not Layout.Causeway.solid(mesh.name):
+				continue
+			if id == Layout.Gorge.ID and not Layout.Gorge.solid(mesh.name):
 				continue
 			if str(mesh.name).begins_with("Roof"):
 				continue
@@ -57,7 +63,7 @@ func _bake() -> void:
 		nav.cell_size = 0.30
 		nav.cell_height = 0.15
 		# Allow one more raster cell at the star's sharp inside corners.
-		nav.agent_radius = Layout.NAV_RADIUS + (nav.cell_size if id == Layout.Sanctuary.ID else 0.0)
+		nav.agent_radius = Layout.NAV_RADIUS + (nav.cell_size if id in [Layout.Sanctuary.ID, Layout.Causeway.ID, Layout.Gorge.ID] else 0.0)
 		nav.agent_height = 5.0
 		nav.agent_max_climb = 0.30
 		nav.agent_max_slope = 35.0

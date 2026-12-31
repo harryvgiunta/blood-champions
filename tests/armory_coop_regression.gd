@@ -1,15 +1,14 @@
 extends "res://tests/warband_coop_campaign_regression.gd"
 ## Two ENet processes, two sealed ledgers, one lent band:
-## Verifies the rebuilt 6-kit Starter Armory in real multiplayer — independent
+## Verifies the 3-kit Starter Armory in real multiplayer — independent
 ## hall movement, zero-key starter kit selection, zero-bonus starter armor
 ## replication, refusal of stale/remote/retired-lectern/non-starter requests,
 ## clean floor 1 entry with zero unearned F/G skills, and town medicine trade.
 
-const KIT := "staff_fire"
+const KIT := "staff_makeshift"
 const OTHER := "sword_makeshift"
 const STAND := "armory_item:" + KIT
 const OTHER_STAND := "armory_item:" + OTHER
-const DAGGER_STAND := "armory_item:dagger_ironwood"
 const BOW_STAND := "armory_item:bow_twig"
 const Campaign = preload("res://scripts/warband/warband_state.gd")
 
@@ -113,9 +112,9 @@ func _play_with_guest(peer: int, _roster: Array[int]) -> void:
 		"a stale field and invented receipt cannot change guest starter kit")
 	if not await _probe_guest(peer, "armory_select"): return
 	check(warband.roster.equipped_of(player_id).main == KIT
-		and warband.roster.equipped_of(player_id).chest == "armor_starter_ember_chest"
+		and warband.roster.equipped_of(player_id).chest == "armor_starter_staff_chest"
 		and is_zero_approx(guest.rig.armor_reduction()) and meta.keys == 0,
-		"guest selects Ember Staff + zero-bonus Ember Acolyte starter garb cleanly")
+		"guest selects Gnarled Staff + zero-bonus Novice starter garb cleanly")
 	var carried_copies: int = warband.pack_of(player_id).count(KIT)
 	if not await _probe_guest(peer, "armory_repeat"): return
 	check(warband.pack_of(player_id).count(KIT) == carried_copies, "repeated press minted no spare copy")
@@ -131,7 +130,7 @@ func _play_with_guest(peer: int, _roster: Array[int]) -> void:
 	check(world.roguelite.admin_goto_town().ok and guest.global_position.is_equal_approx(before_run),
 		"returning to town restores the guest's stand position")
 	if not await _probe_guest(peer, "armory_return"): return
-	_stage(guest, hall.service_point(DAGGER_STAND))
+	_stage(guest, hall.service_point(BOW_STAND))
 	if not await _probe_guest(peer, "armory_invalid_slot"): return
 	check(warband.roster.equipped_of(player_id).main == KIT and warband.roster.equipped_of(player_id).off.is_empty(),
 		"offhand/invalid slots cannot mutate the guest's starter kit")
@@ -193,9 +192,9 @@ func _on_probe(tag: String) -> void:
 					ok = await _wait_until(func(): return warband.supply_count("bandage") == doses + 1 and board.status_text().contains("Bought"), 3.0)
 				board.close()
 		"armory_invalid_slot":
-			ok = await _wait_until(func(): return hall.can_use(actor, DAGGER_STAND), 3.0)
-			if ok: ok = await _refused_request(false, false, DAGGER_STAND, "off")
-			if ok: ok = await _refused_request(false, false, DAGGER_STAND, "head")
+			ok = await _wait_until(func(): return hall.can_use(actor, BOW_STAND), 3.0)
+			if ok: ok = await _refused_request(false, false, BOW_STAND, "off")
+			if ok: ok = await _refused_request(false, false, BOW_STAND, "head")
 		"armory_late":
 			meta.reset()
 			ok = await _wait_until(func():
@@ -222,7 +221,8 @@ func _on_probe(tag: String) -> void:
 			ok = ok and meta.keys == 0
 		"armory_retired":
 			for bad_service: String in ["armory_skills", "armory_skill:meteor", "armory_skill:f:fly",
-					"armory_starter:staff_fire:fireball", "armory_item:xbow_heavy",
+					"armory_starter:staff_fire:fireball", "armory_item:staff_fire", "armory_item:staff_bone",
+					"armory_item:hatchet_makeshift", "armory_item:dagger_ironwood", "armory_item:xbow_heavy",
 					"armory_item:sword_arming", "armory_item:shield_kite", "armory_item:armor_plate_chest"]:
 				if not await _refused_request(false, false, bad_service):
 					ok = false

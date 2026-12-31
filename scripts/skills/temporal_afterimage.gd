@@ -383,11 +383,9 @@ func _skill_cooldown_for(sk: String) -> float:
 	var rank := Rules.level(clone) if is_instance_valid(clone) else 1
 	if is_instance_valid(run) and run.has_method("effective_skill_level"):
 		rank = maxi(rank, int(run.effective_skill_level(sk)))
-	var cdr := clampf(float(run.engine.stat("throw_cooldown_reduction")), -0.5, 0.7) if is_instance_valid(run) else 0.0
-	var cd := Rules.cooldown(sk, rank) * (1.0 - cdr)
-	if sk in ["fireball", "bone_spear", "fire_ray"] and is_instance_valid(run):
-		cd /= maxf(0.35, float(run.spell_cast_scale()))
-	return maxf(0.25, cd)
+	if is_instance_valid(run):
+		return float(run.effective_skill_cooldown(sk, rank, 0.25))
+	return maxf(0.25, Rules.cooldown(sk, rank))
 
 
 func _on_clone_downed() -> void:

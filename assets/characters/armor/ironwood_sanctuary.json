@@ -1,0 +1,76 @@
+{
+  "asset": "ironwood_sanctuary.glb",
+  "set_id": "sanctuary",
+  "biome": "sanctuary",
+  "name": "Caldera Sovereign",
+  "materials": [
+    "M_Sanc_Obsidian",
+    "M_Sanc_Gold",
+    "M_Sanc_Ember",
+    "M_Sanc_Velvet"
+  ],
+  "head_shell": {
+    "radial": 0.1698,
+    "below": 0.0408,
+    "above": 0.2205,
+    "sphere": 0.2217
+  },
+  "total_triangles": 59264,
+  "pieces": {
+    "Armor_Sanctuary_Head": {
+      "slot": "head",
+      "triangles": 5146,
+      "vertices": 2995,
+      "materials": [
+        "M_Sanc_Obsidian",
+        "M_Sanc_Gold",
+        "M_Sanc_Ember",
+        "M_Sanc_Velvet"
+      ]
+    },
+    "Armor_Sanctuary_Chest": {
+      "slot": "chest",
+      "triangles": 22956,
+      "vertices": 12937,
+      "materials": [
+        "M_Sanc_Velvet",
+        "M_Sanc_Obsidian",
+        "M_Sanc_Gold",
+        "M_Sanc_Ember"
+      ]
+    },
+    "Armor_Sanctuary_Hands": {
+      "slot": "hands",
+      "triangles": 10950,
+      "vertices": 6657,
+      "materials": [
+        "M_Sanc_Velvet",
+        "M_Sanc_Obsidian",
+        "M_Sanc_Gold",
+        "M_Sanc_Ember"
+      ]
+    },
+    "Armor_Sanctuary_Legs": {
+      "slot": "legs",
+      "triangles": 10144,
+      "vertices": 6084,
+      "materials": [
+        "M_Sanc_Velvet",
+        "M_Sanc_Gold",
+        "M_Sanc_Obsidian",
+        "M_Sanc_Ember"
+      ]
+    },
+    "Armor_Sanctuary_Feet": {
+      "slot": "feet",
+      "triangles": 10068,
+      "vertices": 5804,
+      "materials": [
+        "M_Sanc_Obsidian",
+        "M_Sanc_Gold",
+        "M_Sanc_Ember",
+        "M_Sanc_Velvet"
+      ]
+    }
+  }
+}

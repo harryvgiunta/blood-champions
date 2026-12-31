@@ -9,6 +9,10 @@ const Blood = preload("res://scripts/roguelite/blood_spawn.gd")
 const Flying = preload("res://scripts/flying_mob.gd")
 const Ocular = preload("res://scripts/ocular_mob.gd")
 const Lich = preload("res://scripts/warband/the_lich.gd")
+const Tideborn = preload("res://scripts/tideborn_mob.gd")
+const SeaCaptain = preload("res://scripts/sea_captain_mob.gd")
+const Frostbound = preload("res://scripts/frostbound_mob.gd")
+const GlacierSovereign = preload("res://scripts/glacier_sovereign_mob.gd")
 const MAX_LIVE := 24
 const MAX_ISSUED := 64 # Includes every Matriarch birth. Bounds corpses and terminal stamps, too.
 const SESSION_SECONDS := 180.0
@@ -128,7 +132,7 @@ func _stand(spec: Dictionary, at: Vector3):
 			mob.ruptured.connect(_burst)
 		"watcher", "caster", "archer":
 			mob = director._build_watcher(spec, at, life, 1.0, 1.0, spec.kind == "archer", spec.kind == "caster", stage)
-		"devil", "native", "flying", "ocular", "lich": mob = director._build_devil(spec, at, life, 1.0, 1.0, stage)
+		"devil", "native", "flying", "ocular", "lich", "tideborn", "frostbound", "gorge": mob = director._build_devil(spec, at, life, 1.0, 1.0, stage)
 		"clone":
 			mob = director._build_clone(spec, at, life, 1.0, stage)
 			spec.ai_tier = mob.ai_tier
@@ -146,7 +150,7 @@ func _stand(spec: Dictionary, at: Vector3):
 	if mob.has_signal("fire_stage"): mob.fire_stage.connect(_fire.bind(label))
 	if ranked:
 		director._mark_elite(mob, boss)
-		if not mob is Blood and not mob is Flying and not mob is Ocular and not mob is Lich: elite_rites.register(mob, str(spec.school), boss, maxi(1, director.level), run_seed)
+		if not mob is Blood and not mob is Flying and not mob is Ocular and not mob is Lich and not mob is Tideborn and not mob is SeaCaptain and not mob is Frostbound and not mob is GlacierSovereign: elite_rites.register(mob, str(spec.school), boss, maxi(1, director.level), run_seed)
 	# First pose and pool arrive with the reliable constructor; ordinary lossy
 	# snapshots take over from there, using the same name in world.guards.
 	_send("spawn", event.merged({"snapshot": mob.snapshot()}))

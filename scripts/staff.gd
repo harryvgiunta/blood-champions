@@ -61,7 +61,7 @@ func _place_ember_edge() -> void:
 func _build() -> void:
 	# Ember Edge stays separate: neither flame card may extend the shaft sweep.
 	var model := get_node_or_null("Model") as MeshInstance3D
-	var id := "staff_fire" if staff_kind == 0 else "staff_bone"
+	var id := "staff_fire" if staff_kind == 0 else ("staff_bone" if staff_kind == 1 else "staff_makeshift")
 	if model == null:
 		model = Art.mount(self, id)
 	else:

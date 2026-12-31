@@ -71,7 +71,7 @@ func _visual_script():
 
 
 func voice_id() -> String:
-	return "hollow_warden"
+	return "the_lich"
 
 
 func fire_damage_source() -> int:

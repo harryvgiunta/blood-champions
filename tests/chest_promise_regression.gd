@@ -65,8 +65,8 @@ func execute() -> void:
 			host.players[GUEST].ability_levels[id] = Rules.MAX_PROC_LEVEL
 		host.admin_kill_all()
 		host.tick(0.2)
-		check(host._owed_chests.is_empty() and host._opened.has("chest"),
-			"clearing floor 1 stands no reward chest and unseals the gate immediately")
+		check(not host._owed_chests.is_empty() and not host._opened.has("chest"),
+			"clearing floor 1 stands personal Skill Chests sealing the gate")
 		host.admin_goto_level(5)
 		host.admin_kill_all()
 		host.tick(0.2)
@@ -320,15 +320,23 @@ func _check_trading() -> void:
 			var rf: Dictionary = host.forge_reforge(1)
 			check(rf.get("ok", false) and GearStats.upgrade_level(buyer.weapon_piece) == 1,
 				"Forge reforge keeps +1 upgrade level")
-			# Verify Lectern buy + guest spoof rejection + replica sync.
-			var lec_buy: Dictionary = host.lectern_buy(GUEST, "fire_power")
+			# Verify Skill Point spending (no gold buying/refunds) + guest replica sync.
+			var gold_pre_sp: int = host.gold()
+			check(not host.lectern_buy(GUEST, "fire_power").get("ok", false) and host.gold() == gold_pre_sp,
+				"gold cannot buy undiscovered skill node for guest")
+			other.grant_skill_points(2)
+			var lec_buy: Dictionary = other.discover_and_grant_node("fire_power")
 			check(lec_buy.get("ok", false) and int(other.lectern_ranks.get("fire_power", 0)) == 1,
-				"guest buys Lectern node with gold")
+				"guest discovers node with Skill Point")
+			var lec_up: Dictionary = host.lectern_buy(GUEST, "fire_power")
+			check(lec_up.get("ok", false) and int(other.lectern_ranks.get("fire_power", 0)) == 2 and host.gold() == gold_pre_sp,
+				"guest ranks up discovered node with bonus SP and 0 gold spent")
 			guest._floor_serial = host._floor_serial
 			guest.apply_event(host._inventory_event(other))
-			check(int(guest.players[GUEST].lectern_ranks.get("fire_power", 0)) == 1,
-				"guest replica mirrors Lectern ranks")
+			check(int(guest.players[GUEST].lectern_ranks.get("fire_power", 0)) == 2
+				and guest.players[GUEST].skill_points_earned == other.skill_points_earned,
+				"guest replica mirrors skill ranks and earned SP")
 			var lec_ref: Dictionary = host.lectern_refund(GUEST, "fire_power")
-			check(lec_ref.get("ok", false) and not other.lectern_ranks.has("fire_power"),
-				"guest can refund Lectern node for 70% gold")
+			check(not lec_ref.get("ok", false),
+				"skill tree refunds are disabled")
 	hud.close_all()

@@ -365,8 +365,9 @@ func stats() -> Dictionary:
 		out[key] = float(out.get(key, 0.0)) + float(gear_stats[key])
 	for key in lectern_stats:
 		out[key] = float(out.get(key, 0.0)) + float(lectern_stats[key])
-	out["spell_cast_mult"] = float(out.get("spell_cast_mult", 0.0)) + float(out.get("cast_speed_mult", 0.0))
-	out["throw_cooldown_reduction"] = float(out.get("throw_cooldown_reduction", 0.0)) - float(out.get("skill_cd_mult", 0.0))
+	var legacy_cast := float(out.get("cast_speed_mult", 0.0))
+	out["spell_cast_mult"] = float(out.get("spell_cast_mult", 0.0)) + legacy_cast
+	out["throw_cooldown_reduction"] = float(out.get("throw_cooldown_reduction", 0.0)) - float(out.get("skill_cd_mult", 0.0)) + legacy_cast
 	out["air_jumps"] = minf(float(out.get("air_jumps", 0.0)), 7.0)
 	out["split_shots"] = minf(float(out.get("split_shots", 0.0)), 5.0)
 	out["dodge_chance"] = clampf(float(out.get("dodge_chance", 0.0)), 0.0, 0.65)

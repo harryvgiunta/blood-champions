@@ -51,10 +51,13 @@ const EMBER := [
 const BONE := [
 	Vector4(5, -5, 2, -8), Vector4(2, 2, 1, 4),
 	Vector4(-6, -4, 0, -6), Vector4(1, 3, -2, -3), Vector4(-0.08, -0.07, 8, 0.14)]
+const GNARLED := [
+	Vector4(4, -3, 1, -7), Vector4(3, 4, 2, 6),
+	Vector4(-5, -2, 0, -5), Vector4(2, 5, -2, 2), Vector4(-0.03, -0.02, 7, 0.11)]
 
 const SWORDS := [SHORT, ARMING, GREAT, CLUB, BRANCH, AXE, JAVELIN, SHORT]
 const DAGGERS := [IRON, SHIV, KNIFE]
-const STAVES := [EMBER, BONE]
+const STAVES := [EMBER, BONE, GNARLED]
 const RHYTHM := 4
 
 static func sword(index: int, item: String, makeshift: bool) -> Array:

@@ -83,7 +83,9 @@ func begin(c) -> void:
 		return
 	if c.id == "fire_ray":
 		var dps := damage * 0.90
-		var life := 1.05 + 0.08 * float(bonus)
+		var held_channel: bool = not bool(c.actor.get("is_boy")) and not bool(c.pinned_origin) \
+			and not str(c.actor.get("fire_ray_held_slot")).is_empty()
+		var life := FireRay.CHANNEL_MAX_SECONDS if held_channel else (1.05 + 0.08 * float(bonus))
 		var tick := float(effect.get("tick_seconds", 0.2))
 		var reach := 13.5 + 0.50 * float(bonus)
 		var radius := maxf(0.05, 0.34 + 0.02 * float(bonus) + float(plan.get("radius", 0.0)) * 0.5)
@@ -93,9 +95,23 @@ func begin(c) -> void:
 		ray.strike = c.strike
 		c.get_parent().add_child(ray)
 		var actor_ref = c.actor
-		ray.set_hold_source(func() -> bool:
-			return is_instance_valid(actor_ref) and actor_ref.alive and not actor_ref.downed \
-				and (actor_ref.combat == null or actor_ref.combat.stagger_time <= 0.0))
+		if held_channel:
+			var drain_rate := FireRay.CHANNEL_STAMINA_PER_SECOND * maxf(0.50, 1.0 - 0.04 * float(bonus))
+			ray.set_channel_mode(drain_rate)
+			actor_ref.set("fire_ray_channeling", true)
+			ray.tree_exiting.connect(func() -> void:
+				if is_instance_valid(actor_ref):
+					actor_ref.set("fire_ray_channeling", false), CONNECT_ONE_SHOT)
+			ray.set_hold_source(func() -> bool:
+				return is_instance_valid(actor_ref) and actor_ref.alive and not actor_ref.downed \
+					and (actor_ref.combat == null or actor_ref.combat.stagger_time <= 0.0) \
+					and (actor_ref.roll == null or not actor_ref.roll.active) \
+					and not str(actor_ref.get("fire_ray_held_slot")).is_empty() \
+					and float(actor_ref.get("stamina")) > 0.0)
+		else:
+			ray.set_hold_source(func() -> bool:
+				return is_instance_valid(actor_ref) and actor_ref.alive and not actor_ref.downed \
+					and (actor_ref.combat == null or actor_ref.combat.stagger_time <= 0.0))
 		ray.launch(c.actor, c.actor.combat, c.actor.rig, dps, life, tick, reach, radius, float(effect.get("stagger", 0.0)), max_targets)
 		ray.open_ink(ray.beam_origin, ray.beam_direction)
 		_beam = ray

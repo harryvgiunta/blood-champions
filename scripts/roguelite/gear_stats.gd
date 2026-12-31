@@ -15,11 +15,50 @@ extends RefCounted
 ## - Any weapon can be upgraded at the Peddler's Forge (`+1`..`+5`) and reforged
 ##   (rerolling random affixes while preserving `+level` and implicits).
 
+const LecternTree = preload("res://scripts/roguelite/lectern_tree.gd")
+const AbilityRules = preload("res://scripts/ability_rules.gd")
+
 const JEWELRY := {"ring": "ring_blood", "neck": "neck_ember"}
 const WEAPON_SLOT := "main"
 const SHIELD_SLOT := "off"
 const SHIELD_IDS := ["shield_buckler", "shield_kite", "shield_tower"]
 const MAX_UPGRADE := 5
+const MAX_GEAR_LEVEL := 60
+const MAX_GEAR_TIER := 10
+const TIER_NAMES := [
+	"", "Initiate", "Ironbound", "Veteran", "Warden", "Sanctified",
+	"Ascendant", "Runeforged", "Dreadnought", "Mythic", "Godslayer",
+]
+const TIER_PREFIXES := {
+	5: ["Sanctified", "Reliquary", "Hallowed", "Sunborn", "Gilded"],
+	6: ["Ascendant", "Astral", "Stormbound", "Dawnforged", "Valor"],
+	7: ["Runeforged", "Voidtouched", "Aether", "Riftborn", "Soulfire"],
+	8: ["Dreadnought", "Abyssal", "Sovereign", "Worldbreaker", "Bloodlord's"],
+	9: ["Mythic", "Eternal", "Empyrean", "Cataclysm", "Titanborn"],
+	10: ["Godslayer", "Celestial", "Apotheosis", "Immortal", "Omniscient"],
+}
+const TIER_SUFFIXES := {
+	5: ["of the Warden", "of Ash", "of Vigor", "of Precision", "of Iron"],
+	6: ["of the Sky", "of Ruin", "of Storms", "of the Phoenix", "of Valor"],
+	7: ["of the Rift", "of the Ossuary", "of Runes", "of Annihilation", "of Wrath"],
+	8: ["of Dominion", "of the Abyss", "of Blood", "of the Colossus", "of Conquest"],
+	9: ["of Eternity", "of the Pantheon", "of Cataclysm", "of Starlight", "of Kings"],
+	10: ["of Heaven's Edge", "of the Final Dawn", "of Oblivion", "of Ascension", "of Gods"],
+}
+const NO_SCALE_KEYS := [
+	"liar_growth", "screaming_meatball", "a10_warthog", "mace_knockback_build",
+	"dual_wield_unlock", "minion_immolation", "overheat_level", "ossuary_chain_cap",
+	"axe_throw_chance", "all_skills", "air_jumps", "trigger_fly_on_jump",
+]
+
+## Skill-Tier x Item-Level rules for `+N to [Random Skill]` rolls on weapons & gear.
+## Higher-tier skills unlock at higher item levels and grant fewer raw +levels than
+## Tier 1 skills on the same item level; higher-level weapons push +levels up smoothly.
+const SKILL_TIER_MIN_LEVEL := {1: 1, 2: 5, 3: 12, 4: 22}
+const SKILL_TIER_LEVEL_STEP := {1: 11, 2: 13, 3: 16, 4: 20}
+const SKILL_TIER_WEAPON_CAP := {1: 6, 2: 5, 3: 4, 4: 3}
+const SKILL_TIER_ARMOR_CAP := {1: 4, 2: 3, 3: 3, 4: 2}
+const SKILL_TIER_WEIGHT := {1: 1.00, 2: 0.85, 3: 0.65, 4: 0.42}
 const UPGRADE_COSTS := [45, 75, 120, 185, 275]
 const REFORGE_BASE := 45
 const REFORGE_PER_LEVEL := 15
@@ -32,6 +71,7 @@ const UNIQUE_COLOR := Color("ff7a2e")
 const ITEM_ARCHETYPE := {
 	"staff_fire": "staff",
 	"staff_bone": "staff",
+	"staff_makeshift": "staff",
 	"bow_twig": "bow",
 	"bow_short": "bow",
 	"bow_recurve": "bow",
@@ -68,16 +108,19 @@ const ARCHETYPE_LABELS := {
 ## Archetype-specific affix & skill-bonus pools (zero dead cross-archetype rolls!).
 const WEAPON_POOL_BY_ARCH := {
 	"staff": {
-		"specialties": ["fire_damage_mult", "spell_damage_mult", "cast_speed_mult", "ability_radius", "dot_damage_mult"],
-		"bone_specialties": ["spell_damage_mult", "minion_damage_mult", "minion_duration_mult", "minion_life_mult", "cast_speed_mult", "dot_damage_mult"],
-		"extras": ["fire_damage_mult", "spell_damage_mult", "cast_speed_mult", "crit_chance", "crit_mult_flat",
+		"specialties": ["fire_damage_mult", "spell_damage_mult", "skill_cd_mult", "ability_radius", "dot_damage_mult",
+			"local_phys_flat", "local_phys_pct", "local_attack_speed"],
+		"bone_specialties": ["spell_damage_mult", "minion_damage_mult", "minion_duration_mult", "minion_life_mult", "skill_cd_mult", "dot_damage_mult",
+			"local_phys_flat", "local_phys_pct", "local_attack_speed"],
+		"extras": ["fire_damage_mult", "spell_damage_mult", "local_phys_flat", "local_phys_pct", "local_attack_speed", "attack_mult",
+			"crit_chance", "crit_mult_flat",
 			"ability_radius", "dot_damage_mult", "skill_cd_mult", "stamina_regen",
 			"trigger_fireball_on_crit", "trigger_meteor_on_crit", "trigger_bone_spear_on_hit",
 			"trigger_fire_nova_on_hit", "trigger_corpse_explosion_on_kill", "trigger_raise_dead_on_kill",
 			"minion_damage_mult", "minion_duration_mult", "minion_life_mult", "luck", "currency_mult", "chest_chance"],
-		"skills": ["fireball", "fire_ray", "fire_nova", "flame_wall", "meteor", "fire_tornado", "phoenix",
+		"skills": ["fireball", "ember_edge", "fire_ray", "fire_nova", "flame_wall", "meteor", "fire_tornado", "phoenix", "pyromancer",
 			"bone_spear", "bone_shrapnel", "bone_prison", "soul_harvest", "raise_dead", "corpse_explosion", "summon_demon"],
-		"fire_skills": ["fireball", "fire_ray", "fire_nova", "flame_wall", "meteor", "fire_tornado", "phoenix", "pyromancer"],
+		"fire_skills": ["fireball", "ember_edge", "fire_ray", "fire_nova", "flame_wall", "meteor", "fire_tornado", "phoenix", "pyromancer"],
 		"bone_skills": ["bone_spear", "bone_shrapnel", "bone_prison", "soul_harvest", "raise_dead", "corpse_explosion", "summon_demon"],
 	},
 	"bow": {
@@ -87,7 +130,7 @@ const WEAPON_POOL_BY_ARCH := {
 			"trigger_fireball_on_hit", "trigger_fireball_on_crit", "trigger_bone_spear_on_hit",
 			"trigger_arrow_rain_on_hit", "trigger_fan_knives_on_hit", "trigger_meteor_on_crit",
 			"projectile_speed_mult", "move_mult", "luck", "currency_mult"],
-		"skills": ["barrage", "arrow_rain", "big_arrow", "fan_of_knives", "grapple_hook", "ambush", "fly"],
+		"skills": ["barrage", "arrow_rain", "big_arrow", "fly"],
 	},
 	"xbow": {
 		"specialties": ["local_phys_flat", "local_phys_pct", "local_attack_speed", "local_crit_chance", "arrow_damage_mult"],
@@ -95,7 +138,7 @@ const WEAPON_POOL_BY_ARCH := {
 			"arrow_damage_mult", "crit_mult_flat", "damage_far_mult", "extra_attack_chance",
 			"trigger_fireball_on_hit", "trigger_fireball_on_crit", "trigger_bone_spear_on_hit",
 			"trigger_arrow_rain_on_hit", "projectile_speed_mult", "knockback_mult", "luck", "currency_mult"],
-		"skills": ["barrage", "arrow_rain", "big_arrow", "grapple_hook"],
+		"skills": ["barrage", "arrow_rain", "big_arrow", "fly"],
 	},
 	"melee": {
 		"specialties": ["local_phys_flat", "local_phys_pct", "local_attack_speed", "local_crit_chance", "melee_damage_mult"],
@@ -114,7 +157,7 @@ const WEAPON_POOL_BY_ARCH := {
 			"extra_attack_chance", "move_mult", "damage_on_kill",
 			"trigger_fan_knives_on_hit", "trigger_whirlwind_on_hit", "trigger_ember_edge_on_crit",
 			"trigger_bone_spear_on_hit", "flat_heal_on_kill", "dot_damage_mult", "luck", "currency_mult"],
-		"skills": ["fan_of_knives", "ambush", "blade_dance", "throw", "ember_edge", "fly"],
+		"skills": ["fan_of_knives", "blade_dance", "throw", "ember_edge", "ambush", "grapple_hook", "fly", "bladestorm"],
 	},
 }
 
@@ -127,7 +170,7 @@ const SHIELD_BASE := "passive_block_chance"
 const SPECIALTIES := {
 	"head": ["damage_taken_mult", "stamina_regen", "stamina", "flat_heal_on_kill", "max_stamina_mult", "minion_life_mult", "luck"],
 	"chest": ["max_hp_flat", "damage_taken_mult", "stamina", "flat_heal_on_kill", "max_stamina_mult", "max_hp_mult", "minion_life_mult"],
-	"hands": ["attack_mult", "crit_chance", "damage_fresh", "damage_on_kill", "melee_damage_mult", "melee_splash_pct", "offhand_damage_mult", "cast_speed_mult", "minion_damage_mult", "trigger_fan_knives_on_hit"],
+	"hands": ["attack_mult", "crit_chance", "damage_fresh", "damage_on_kill", "melee_damage_mult", "melee_splash_pct", "offhand_damage_mult", "skill_cd_mult", "minion_damage_mult", "trigger_fan_knives_on_hit"],
 	"legs": ["damage_moving", "damage_fresh", "power", "damage_wounded", "arrow_damage_mult", "dodge_chance", "trigger_earthquake_on_hit"],
 	"feet": ["stamina_regen", "stamina_on_kill", "stamina", "damage_taken_mult", "luck", "air_jumps", "trigger_fly_on_jump"],
 	"ring": ["damage_wounded", "damage_on_kill", "crit_chance", "attack_mult", "fire_damage_mult", "dot_damage_mult", "minion_damage_mult", "minion_life_mult", "trigger_fireball_on_crit", "trigger_corpse_explosion_on_kill", "luck", "chest_chance"],
@@ -137,19 +180,20 @@ const SPECIALTIES := {
 const SHIELD_EXTRA := ["max_hp_flat", "max_hp_mult", "damage_taken_flat", "damage_taken_mult",
 	"shield_thorns", "block_heal_flat", "shield_damage_mult", "trigger_shield_ricochet_on_block",
 	"melee_damage_mult", "knockback_mult", "stamina", "stamina_regen", "flat_heal_on_kill", "luck"]
-const SHIELD_SKILL_POOL := ["shield_ricochet", "earthquake", "bladestorm", "earthsplitter", "avatar"]
+const SHIELD_SKILL_POOL := ["shield_ricochet", "throw", "blade_dance", "earthsplitter", "impale", "earthquake", "bladestorm", "avatar"]
 const EXTRA := ["max_hp_flat", "stamina", "move_mult", "stamina_regen", "damage_taken_mult",
 	"stamina_on_kill", "currency_mult", "max_stamina_mult", "luck", "chest_chance",
 	"fire_damage_mult", "spell_damage_mult", "melee_damage_mult", "arrow_damage_mult",
 	"dot_damage_mult", "ability_radius",
 	"minion_damage_mult", "minion_duration_mult", "minion_life_mult",
-	"cast_speed_mult", "extra_attack_chance", "flat_heal_on_kill", "dodge_chance", "skill_cd_mult"]
+	"extra_attack_chance", "flat_heal_on_kill", "dodge_chance", "skill_cd_mult"]
 
 const ARMOR_SKILL_POOL := [
-	"fireball", "fire_ray", "fire_nova", "meteor", "bone_spear", "raise_dead",
-	"soul_harvest", "corpse_explosion", "whirling_axe", "blade_dance", "earthquake",
-	"shield_ricochet", "barrage", "arrow_rain", "big_arrow", "fan_of_knives", "fly", "the_boys",
-	"temporal_afterimage", "spectral_orbit",
+	"fireball", "ember_edge", "fire_ray", "fire_nova", "flame_wall", "fire_tornado", "meteor", "phoenix", "pyromancer",
+	"bone_spear", "bone_shrapnel", "bone_prison", "raise_dead", "soul_harvest", "corpse_explosion", "summon_demon",
+	"throw", "whirling_axe", "blade_dance", "shield_ricochet", "earthsplitter", "impale", "bladestorm", "earthquake", "avatar",
+	"barrage", "arrow_rain", "fan_of_knives", "ambush", "grapple_hook", "big_arrow", "fly",
+	"the_boys", "temporal_afterimage", "spectral_orbit",
 ]
 
 ## Complete stat catalog (values stored in combat units: points for flat, signed fractions for %).
@@ -190,7 +234,7 @@ const STATS := {
 	"dot_damage_mult": {"label": "burn/bleed/dot damage", "low": 10, "high": 28, "title": "Searing"},
 	"melee_reach": {"label": "melee reach (m)", "low": 20, "high": 50, "scale": 0.01, "title": "Longarm"},
 	"knockback_mult": {"label": "knockback", "low": 12, "high": 32, "title": "Breaker's"},
-	"skill_cd_mult": {"label": "skill cooldown", "low": -4, "high": -10, "title": "Hasty"},
+	"skill_cd_mult": {"label": "skill & spell cooldown", "low": -5, "high": -14, "title": "Hasty"},
 	"all_skills": {"label": "to all skills", "low": 1, "high": 1, "flat": true, "title": "Archmage's"},
 	# PoE-style local weapon modifiers (scale this weapon's own base).
 	"local_phys_flat": {"label": "physical damage", "low": 3, "high": 14, "flat": true, "local": true, "title": "Tempered"},
@@ -202,7 +246,7 @@ const STATS := {
 	"spell_damage_mult": {"label": "spell damage", "low": 10, "high": 28, "title": "Runic"},
 	"melee_damage_mult": {"label": "melee damage", "low": 10, "high": 28, "title": "Brutal"},
 	"arrow_damage_mult": {"label": "projectile damage", "low": 10, "high": 28, "title": "Fletcher's"},
-	"cast_speed_mult": {"label": "cast speed", "low": 7, "high": 20, "title": "Arcane"},
+	"cast_speed_mult": {"label": "cooldown reduction", "low": 7, "high": 20, "title": "Arcane"},
 	"extra_attack_chance": {"label": "extra swing/shot chance", "low": 5, "high": 14, "title": "Twin-Edge"},
 	# Minion modifiers (apply to Raise Dead skeletons, The Boys, and summoned allies).
 	"minion_damage_mult": {"label": "minion damage", "format": "Minions deal %s more damage", "low": 14, "high": 38, "title": "Commander's"},
@@ -257,13 +301,256 @@ static func is_local(key: String) -> bool:
 	return bool(STATS.get(key, {}).get("local", false))
 
 
-static func roll_into(piece: Dictionary, rng: RandomNumberGenerator, rank: int, count: int) -> void:
+const CLASS_OFF_STATS := {
+	"staff": [
+		"arrow_damage_mult", "bow_draw_mult", "melee_damage_mult", "melee_splash_pct",
+		"offhand_damage_mult", "passive_block_chance", "shield_thorns", "block_heal_flat",
+		"shield_damage_mult", "trigger_earthquake_on_hit", "trigger_fan_knives_on_hit",
+		"trigger_whirlwind_on_hit", "trigger_whirling_axe_on_hit", "trigger_shield_ricochet_on_block",
+	],
+	"ranged": [
+		"melee_damage_mult", "melee_splash_pct", "offhand_damage_mult", "spell_damage_mult",
+		"minion_damage_mult", "minion_duration_mult", "minion_life_mult",
+		"passive_block_chance", "shield_thorns", "block_heal_flat", "shield_damage_mult",
+		"trigger_earthquake_on_hit", "trigger_whirlwind_on_hit", "trigger_whirling_axe_on_hit",
+		"trigger_corpse_explosion_on_kill", "trigger_raise_dead_on_kill", "trigger_shield_ricochet_on_block",
+	],
+	"melee": [
+		"arrow_damage_mult", "bow_draw_mult", "spell_damage_mult",
+		"minion_damage_mult", "minion_duration_mult", "minion_life_mult",
+		"trigger_corpse_explosion_on_kill", "trigger_raise_dead_on_kill",
+	],
+	"dagger": [
+		"arrow_damage_mult", "bow_draw_mult", "spell_damage_mult",
+		"minion_damage_mult", "minion_duration_mult", "minion_life_mult",
+		"trigger_corpse_explosion_on_kill", "trigger_raise_dead_on_kill",
+	],
+}
+
+const CLASS_ARMOR_SKILLS := {
+	"staff": ["fireball", "ember_edge", "fire_ray", "fire_nova", "flame_wall", "fire_tornado", "meteor", "phoenix", "pyromancer",
+		"bone_spear", "bone_shrapnel", "bone_prison", "raise_dead", "soul_harvest", "corpse_explosion", "summon_demon",
+		"fly", "the_boys", "temporal_afterimage", "spectral_orbit"],
+	"ranged": ["barrage", "arrow_rain", "big_arrow", "fly",
+		"the_boys", "temporal_afterimage", "spectral_orbit"],
+	"melee": ["throw", "whirling_axe", "blade_dance", "shield_ricochet", "ember_edge", "earthsplitter", "impale",
+		"bladestorm", "earthquake", "avatar", "fly", "the_boys", "temporal_afterimage", "spectral_orbit"],
+	"dagger": ["fan_of_knives", "blade_dance", "throw", "whirling_axe", "ember_edge", "ambush", "grapple_hook",
+		"shield_ricochet", "bladestorm", "fly", "the_boys", "temporal_afterimage", "spectral_orbit"],
+}
+
+
+static func class_group(weapon_id: String) -> String:
+	var arch := archetype_of(weapon_id)
+	if arch == "staff":
+		return "staff"
+	if arch in ["bow", "xbow"]:
+		return "ranged"
+	if arch == "dagger":
+		return "dagger"
+	return "melee"
+
+
+static func slot_allowed_for_class(slot: String, weapon_id: String) -> bool:
+	if slot == SHIELD_SLOT:
+		return class_group(weapon_id) in ["melee", "dagger"]
+	return true
+
+
+static func filter_stats_for_class(pool: Array, class_grp: String) -> Array:
+	if class_grp.is_empty() or not CLASS_OFF_STATS.has(class_grp):
+		return pool
+	var banned: Array = CLASS_OFF_STATS[class_grp]
+	var out: Array = []
+	for entry in pool:
+		if not (str(entry) in banned):
+			out.append(entry)
+	return out if not out.is_empty() else pool
+
+
+static func filter_skills_for_class(pool: Array, class_grp: String) -> Array:
+	if class_grp.is_empty() or not CLASS_ARMOR_SKILLS.has(class_grp):
+		return pool
+	var allowed: Array = CLASS_ARMOR_SKILLS[class_grp]
+	var out: Array = []
+	for entry in pool:
+		if str(entry) in allowed:
+			out.append(entry)
+	return out if not out.is_empty() else pool
+
+
+static func tier_for_level(level: int) -> int:
+	return clampi(1 + int((clampi(level, 1, MAX_GEAR_LEVEL) - 1) / 6), 1, MAX_GEAR_TIER)
+
+
+static func tier_name(tier: int) -> String:
+	return str(TIER_NAMES[clampi(tier, 1, MAX_GEAR_TIER)])
+
+
+static func skill_tier(skill_id: String) -> int:
+	if LecternTree.NODES.has(skill_id):
+		return clampi(int(LecternTree.NODES[skill_id].get("tier", 1)), 1, 4)
+	return 1
+
+
+static func skill_display_name(skill_id: String) -> String:
+	if LecternTree.NODES.has(skill_id):
+		return str(LecternTree.NODES[skill_id].get("name", skill_id.replace("_", " ").capitalize()))
+	return skill_id.replace("_", " ").capitalize()
+
+
+static func max_skill_tier_for_level(item_level: int) -> int:
+	var lv := maxi(1, item_level)
+	if lv >= int(SKILL_TIER_MIN_LEVEL[4]):
+		return 4
+	if lv >= int(SKILL_TIER_MIN_LEVEL[3]):
+		return 3
+	if lv >= int(SKILL_TIER_MIN_LEVEL[2]):
+		return 2
+	return 1
+
+
+## Exact [min, max] `+N` skill-level roll for `skill_id` on an item of `item_level`.
+## Returns Vector2i.ZERO if the item's level is below the skill tier's unlock threshold.
+static func skill_bonus_range(skill_id: String, item_level: int, is_weapon: bool,
+		affix_count: int = 3) -> Vector2i:
+	var lv := clampi(item_level, 1, MAX_GEAR_LEVEL)
+	var st := skill_tier(skill_id)
+	var min_lv := int(SKILL_TIER_MIN_LEVEL.get(st, 1))
+	if lv < min_lv:
+		return Vector2i.ZERO
+	var step := int(SKILL_TIER_LEVEL_STEP.get(st, 11))
+	var excess := maxi(0, lv - min_lv)
+	var cap := int((SKILL_TIER_WEAPON_CAP if is_weapon else SKILL_TIER_ARMOR_CAP).get(st, 3))
+	var weapon_max := 1 + int(excess / step)
+	var rare_bump := 0
+	if st == 1 and affix_count >= 4 and lv >= min_lv + 4:
+		rare_bump = 1
+	elif st == 2 and affix_count >= 5 and lv >= min_lv + 6:
+		rare_bump = 1
+	elif st == 3 and affix_count >= 5 and lv >= min_lv + 10:
+		rare_bump = 1
+	elif st == 4 and affix_count >= 5 and lv >= 48:
+		rare_bump = 1
+	var max_bonus := mini(cap, weapon_max + rare_bump) if is_weapon else mini(cap, maxi(1, weapon_max + rare_bump - 1))
+	var min_bonus := maxi(1, max_bonus - (2 if max_bonus >= 4 else 1))
+	return Vector2i(min_bonus, max_bonus)
+
+
+## Roll 1..N distinct random `+levels to [Skill]` bonuses gated by skill tier & item level.
+static func roll_random_skill_bonuses(rng: RandomNumberGenerator, pool: Array, item_level: int,
+		is_weapon: bool, affix_count: int, roll_slots: int) -> Dictionary:
+	var out := {}
+	if pool.is_empty() or roll_slots <= 0:
+		return out
+	var lv := clampi(item_level, 1, MAX_GEAR_LEVEL)
+	var max_st := max_skill_tier_for_level(lv)
+	var eligible: Array[String] = []
+	for raw in pool:
+		var sk := str(raw)
+		if skill_tier(sk) <= max_st and not (sk in eligible):
+			eligible.append(sk)
+	if eligible.is_empty():
+		for raw in pool:
+			var sk := str(raw)
+			if not (sk in eligible):
+				eligible.append(sk)
+	var remaining := eligible.duplicate()
+	for _slot in mini(roll_slots, remaining.size()):
+		var total_w := 0.0
+		var weights: Array[float] = []
+		for sk in remaining:
+			var st := skill_tier(sk)
+			var w := float(SKILL_TIER_WEIGHT.get(st, 0.7))
+			# Deep endgame gear softens the tier rarity curve so T3/T4 skills show up more often.
+			if lv >= 32 and st >= 3:
+				w = minf(1.0, w + 0.18)
+			weights.append(w)
+			total_w += w
+		var pick := rng.randf_range(0.0, total_w)
+		var chosen_idx := remaining.size() - 1
+		for i in remaining.size():
+			pick -= weights[i]
+			if pick <= 0.0:
+				chosen_idx = i
+				break
+		var chosen_sk: String = remaining.pop_at(chosen_idx)
+		var rng_bounds := skill_bonus_range(chosen_sk, lv, is_weapon, affix_count)
+		var amt := 1 if rng_bounds.y <= 1 else rng.randi_range(rng_bounds.x, rng_bounds.y)
+		out[chosen_sk] = amt
+	return out
+
+
+## Smooth continuous stat scaling past Tier 1 (LV 1-6 = 1.00x) all the way up to Level 60!
+static func flat_scale_for_level(level: int) -> float:
+	var over := clampf(float(maxi(1, mini(level, MAX_GEAR_LEVEL)) - 6) / 54.0, 0.0, 1.0)
+	return 1.0 + over * 2.60
+
+
+static func pct_scale_for_level(level: int) -> float:
+	var over := clampf(float(maxi(1, mini(level, MAX_GEAR_LEVEL)) - 6) / 54.0, 0.0, 1.0)
+	return 1.0 + over * 1.15
+
+
+static func _clamp_scaled_stat(key: String, value: float) -> float:
+	match key:
+		"damage_taken_mult": return maxf(-0.22, value)
+		"skill_cd_mult": return maxf(-0.30, value)
+		"dodge_chance": return minf(0.18, value)
+		"passive_block_chance": return minf(0.36, value)
+		"trigger_shield_ricochet_on_block": return minf(0.65, value)
+		"crit_chance": return minf(0.28, value)
+		"local_crit_chance": return minf(0.42, value)
+		"extra_attack_chance": return minf(0.35, value)
+		"move_mult": return minf(0.28, value)
+		"melee_splash_pct": return minf(1.25, value)
+		"two_hand_ww_chance": return minf(0.40, value)
+		"mace_launch_chance": return minf(0.60, value)
+		"chest_chance": return minf(0.45, value)
+	if key.begins_with("trigger_"):
+		return minf(0.45, value)
+	return value
+
+
+static func scale_unique_stats(base_stats: Dictionary, level: int) -> Dictionary:
+	var lv := maxi(1, mini(level, MAX_GEAR_LEVEL))
+	if lv <= 6:
+		return base_stats.duplicate()
+	var f_scale := flat_scale_for_level(lv)
+	var p_scale := pct_scale_for_level(lv)
+	var out := {}
+	for key_v in base_stats:
+		var key := str(key_v)
+		var val := float(base_stats[key])
+		if key in NO_SCALE_KEYS:
+			out[key] = val
+			continue
+		var row: Variant = STATS.get(key)
+		if row == null or val < 0.0 and key in ["max_hp_mult", "damage_taken_mult", "skill_cd_mult"]:
+			out[key] = _clamp_scaled_stat(key, val * (1.0 + (p_scale - 1.0) * 0.45)) if key in ["damage_taken_mult", "skill_cd_mult"] else val
+			continue
+		if row.has("scale"):
+			out[key] = float(roundi(val * (1.0 + (p_scale - 1.0) * 0.55) * 100.0)) / 100.0
+		elif row.get("flat", false):
+			if key in ["split_shots", "pierce", "ricochet"]:
+				out[key] = float(mini(5, roundi(val) + (1 if lv >= 30 else 0) + (1 if lv >= 48 else 0)))
+			elif key == "luck":
+				out[key] = float(roundi(val * (1.0 + (p_scale - 1.0) * 0.70)))
+			else:
+				out[key] = float(roundi(val * f_scale))
+		else:
+			out[key] = _clamp_scaled_stat(key, float(roundi(val * p_scale * 100.0)) / 100.0)
+	return out
+
+
+static func roll_into(piece: Dictionary, rng: RandomNumberGenerator, rank: int, count: int,
+		class_grp: String = "") -> void:
 	var weapon := str(piece.slot) == WEAPON_SLOT
 	var item_id := str(piece.get("item_id", ""))
 	var arch := archetype_of(item_id)
 	var arch_cfg: Dictionary = WEAPON_POOL_BY_ARCH.get(arch, WEAPON_POOL_BY_ARCH["melee"])
 	var options: Array = arch_cfg.bone_specialties if (weapon and item_id == "staff_bone" and arch_cfg.has("bone_specialties")) \
-		else (arch_cfg.specialties if weapon else SPECIALTIES[piece.slot])
+		else (arch_cfg.specialties if weapon else filter_stats_for_class(SPECIALTIES[piece.slot], class_grp))
 	var signature: String = str(options[rng.randi_range(0, options.size() - 1)])
 	var base_key: String = SHIELD_BASE if str(piece.slot) == SHIELD_SLOT else str(BASE.get(piece.slot, "max_hp_flat"))
 	var keys: Array = [signature] if weapon else [base_key, signature]
@@ -272,43 +559,91 @@ static func roll_into(piece: Dictionary, rng: RandomNumberGenerator, rank: int, 
 		keys.append("trigger_fly_on_jump")
 	if count > keys.size():
 		var is_shield := str(piece.slot) == SHIELD_SLOT
-		var pool: Array = (arch_cfg.extras if weapon else (SHIELD_EXTRA if is_shield else EXTRA)).duplicate()
+		var pool: Array = (arch_cfg.extras if weapon else (SHIELD_EXTRA if is_shield else filter_stats_for_class(EXTRA, class_grp))).duplicate()
 		if weapon and item_id in ["sword_great", "branch_heavy", "javelin_iron", "mace_iron", "mace_maul"]:
 			pool.append("two_hand_ww_chance")
 		for key in keys:
 			pool.erase(key)
 		while keys.size() < count and not pool.is_empty():
 			keys.append(pool.pop_at(rng.randi_range(0, pool.size() - 1)))
-	# Level and quality smoothly push rolls upward across Forest -> Caves -> Sanctuary.
-	var strength := clampf((rank - 2) * 0.12 + (int(piece.level) - 1) * 0.024, 0.0, 0.88)
+	var lv := maxi(1, int(piece.level))
+	var tier := tier_for_level(lv)
+	# Level and quality smoothly push rolls upward all the way from Level 1 to Level 60 (Tiers 1-10).
+	var strength := clampf((rank - 2) * 0.10 + (mini(lv, MAX_GEAR_LEVEL) - 1) * 0.022, 0.0, 1.0)
+	var f_scale := flat_scale_for_level(lv)
+	var p_scale := pct_scale_for_level(lv)
 	var stats := {}
 	for key_v in keys:
 		var key := str(key_v)
 		var row: Dictionary = STATS[key]
 		var step := int(row.get("step", 1))
 		var roll := lerpf(float(row.low), float(row.high), clampf(strength + rng.randf() * 0.28, 0.0, 1.0))
+		if not (key in NO_SCALE_KEYS) and lv > 6:
+			if row.has("scale"):
+				roll *= 1.0 + (p_scale - 1.0) * 0.55
+			elif row.get("flat", false):
+				if key in ["split_shots", "pierce", "ricochet"]:
+					roll += (1.0 if lv >= 30 else 0.0) + (1.0 if lv >= 48 else 0.0)
+				elif key == "luck":
+					roll *= 1.0 + (p_scale - 1.0) * 0.70
+				else:
+					roll *= f_scale
+			else:
+				roll *= p_scale
 		var points := roundi(roll / float(step)) * step
 		if row.has("scale"):
 			stats[key] = float(points) * float(row.scale)
 		elif row.get("flat", false):
 			stats[key] = float(points)
 		else:
-			stats[key] = float(points) / 100.0
+			stats[key] = _clamp_scaled_stat(key, float(points) / 100.0)
 	_apply_implicits(piece, stats)
-	# Roll smart skill bonuses on 3+ affix pieces (never dead cross-archetype skills!).
-	var skill_chance := (0.60 if count >= 4 else 0.38) if weapon else (0.35 if count >= 4 else 0.18)
-	if count >= 3 and rng.randf() < skill_chance:
-		var s_pool: Array = arch_cfg.skills if weapon else (SHIELD_SKILL_POOL if str(piece.slot) == SHIELD_SLOT else ARMOR_SKILL_POOL)
+	# Roll `+N to [Random Skill]` bonuses scaled by skill tier & item level (replaces flat +Skill Points).
+	var is_skill_slot := not weapon and str(piece.slot) in ["head", "neck", "ring"]
+	var skill_chance := 0.0
+	if weapon:
+		skill_chance = 0.92 if count >= 5 else (0.78 if count == 4 else (0.55 if count == 3 else 0.25))
+	elif count >= 3:
+		skill_chance = 0.70 if count >= 5 else (0.50 if count == 4 else 0.28)
+		if is_skill_slot:
+			skill_chance = minf(0.90, skill_chance * 1.35)
+	if tier >= 6 and skill_chance > 0.0:
+		skill_chance = minf(0.96, skill_chance + 0.10)
+	if skill_chance > 0.0 and rng.randf() < skill_chance:
+		var s_pool: Array = arch_cfg.skills if weapon else (SHIELD_SKILL_POOL if str(piece.slot) == SHIELD_SLOT else filter_skills_for_class(ARMOR_SKILL_POOL, class_grp))
 		if weapon and item_id == "staff_fire":
 			s_pool = arch_cfg.fire_skills
 		elif weapon and item_id == "staff_bone":
 			s_pool = arch_cfg.bone_skills
-		var bonus_skill := str(s_pool[rng.randi_range(0, s_pool.size() - 1)])
-		piece["skill_bonus"] = {bonus_skill: 2 if count >= 4 and rng.randf() < 0.40 else 1}
+		var bonus_slots := 1
+		if weapon:
+			if count >= 5 and rng.randf() < 0.55:
+				bonus_slots += 1
+				if lv >= 36 and rng.randf() < 0.25:
+					bonus_slots += 1
+			elif count == 4 and rng.randf() < 0.30:
+				bonus_slots += 1
+		else:
+			var second_chance := (0.45 if count >= 5 else (0.25 if count == 4 else 0.0)) * (1.30 if is_skill_slot else 1.0)
+			if second_chance > 0.0 and rng.randf() < minf(0.70, second_chance):
+				bonus_slots += 1
+		var rolled_skills := roll_random_skill_bonuses(rng, s_pool, lv, weapon, count, bonus_slots)
+		if not rolled_skills.is_empty():
+			piece["skill_bonus"] = rolled_skills
+	piece.erase("skill_points")
 	piece["base_name"] = str(piece.get("base_name", piece.name))
-	piece["name"] = "%s %s" % [str(STATS[signature].get("title", "Forged")), str(piece["base_name"])]
+	if tier >= 5 and TIER_PREFIXES.has(tier):
+		var prefs: Array = TIER_PREFIXES[tier]
+		var sufs: Array = TIER_SUFFIXES[tier]
+		piece["name"] = "%s %s %s" % [
+			str(prefs[rng.randi_range(0, prefs.size() - 1)]),
+			str(piece["base_name"]),
+			str(sufs[rng.randi_range(0, sufs.size() - 1)]),
+		]
+	else:
+		piece["name"] = "%s %s" % [str(STATS[signature].get("title", "Forged")), str(piece["base_name"])]
 	piece["stats"] = stats
-	piece["tier"] = clampi(1 + int((int(piece.level) - 1) / 8), 1, 4)
+	piece["tier"] = tier
 
 
 static func _apply_implicits(piece: Dictionary, stats: Dictionary) -> void:
@@ -333,12 +668,23 @@ static func upgrade_cost(piece: Dictionary) -> int:
 
 static func upgrade_preview(piece: Dictionary) -> Dictionary:
 	var arch := archetype_of(str(piece.get("item_id", "")))
+	var f_scale := flat_scale_for_level(int(piece.get("level", 1)))
+	var p_scale := pct_scale_for_level(int(piece.get("level", 1)))
 	if arch == "staff":
-		var out := {"spell_damage_mult": 0.10, "cast_speed_mult": 0.04}
+		var out := {
+			"spell_damage_mult": snappedf(0.10 * p_scale, 0.01),
+			"skill_cd_mult": -snappedf(0.03 * minf(1.5, p_scale), 0.01),
+			"local_phys_flat": float(roundi(2.0 * f_scale)),
+			"local_attack_speed": snappedf(0.03 * minf(1.5, p_scale), 0.01),
+		}
 		if str(piece.get("item_id", "")) == "staff_fire":
-			out["fire_damage_mult"] = 0.08
+			out["fire_damage_mult"] = snappedf(0.08 * p_scale, 0.01)
 		return out
-	return {"local_phys_flat": 3.0, "local_phys_pct": 0.10, "local_attack_speed": 0.03}
+	return {
+		"local_phys_flat": float(roundi(3.0 * f_scale)),
+		"local_phys_pct": snappedf(0.10 * p_scale, 0.01),
+		"local_attack_speed": snappedf(0.03 * minf(1.6, p_scale), 0.01),
+	}
 
 
 static func upgrade_weapon(piece: Dictionary) -> bool:
@@ -375,6 +721,7 @@ static func reforge_weapon(piece: Dictionary, rng: RandomNumberGenerator) -> boo
 	var saved_rarity := str(piece.get("rarity", "common"))
 	var stat_count := clampi(int((piece.get("stats", {}) as Dictionary).size()), 2, 5)
 	piece.erase("skill_bonus")
+	piece.erase("skill_points")
 	var rank_map := {"common": 2, "uncommon": 3, "rare": 4, "epic": 5, "legendary": 6}
 	var rank := int(rank_map.get(saved_rarity, 3))
 	roll_into(piece, rng, rank, clampi(stat_count, 2, 5))
@@ -401,10 +748,33 @@ static func total(worn: Dictionary) -> Dictionary:
 		var piece: Dictionary = worn[slot]
 		var stats: Dictionary = piece.get("stats", {})
 		for key in stats:
-			if is_local(str(key)):
+			if is_local(str(key)) or str(key) == "skill_points":
 				continue
 			out[key] = float(out.get(key, 0.0)) + float(stats[key])
 	return out
+
+
+## Compute base & local-modified physical weapon damage for display across UI cards.
+static func weapon_phys_damage(item_id: String, piece: Dictionary = {}) -> Dictionary:
+	var base := float(AbilityRules.ITEM_DAMAGE.get(item_id, 0.0))
+	if base <= 0.0:
+		return {}
+	var local := local_stats(piece)
+	var flat := float(local.get("local_phys_flat", 0.0))
+	var pct := float(local.get("local_phys_pct", 0.0))
+	var eff := (base + flat) * (1.0 + pct)
+	return {"base": base, "effective": eff, "flat": flat, "pct": pct}
+
+
+static func weapon_phys_line(item_id: String, piece: Dictionary = {}) -> String:
+	var dmg := weapon_phys_damage(item_id, piece)
+	if dmg.is_empty():
+		return ""
+	var eff := roundi(float(dmg.effective))
+	var base := roundi(float(dmg.base))
+	if eff != base:
+		return "Physical Damage: %d  (base %d)" % [eff, base]
+	return "Physical Damage: %d" % base
 
 
 ## Extract local weapon modifiers from a single weapon piece dictionary.
@@ -458,9 +828,16 @@ static func sell_price(piece: Dictionary) -> int:
 		"epic": rar_bonus = 50
 		"legendary": rar_bonus = 82
 		RARITY_UNIQUE: rar_bonus = 135
-	var bonus := 20 if piece.has("skill_bonus") else 0
+	var bonus := 0
+	var sb_raw: Variant = piece.get("skill_bonus", {})
+	if sb_raw is Dictionary and not (sb_raw as Dictionary).is_empty():
+		var lv_sum := 0
+		for sk_v in sb_raw:
+			lv_sum += maxi(0, int(sb_raw[sk_v]))
+		bonus = 12 + lv_sum * 10
 	var weapon_bonus := 14 if str(piece.get("slot", "")) == WEAPON_SLOT else 0
-	return maxi(14, 14 + count * 8 + lv * 4 + rar_bonus + bonus + weapon_bonus + up * 22)
+	var tier_bonus := maxi(0, int(piece.get("tier", tier_for_level(lv))) - 1) * 18
+	return maxi(14, 14 + count * 8 + lv * 4 + rar_bonus + bonus + weapon_bonus + tier_bonus + up * 22)
 
 
 ## Chest inscriptions, Peddler cards, Forge preview and tooltips quote the same roll.
@@ -470,11 +847,20 @@ static func lines(stats: Dictionary, piece: Dictionary = {}) -> PackedStringArra
 		out.append("\"%s\"" % str(piece.flavor))
 	if piece.has("grants") and piece.grants is Dictionary:
 		for sk: String in piece.grants:
-			out.append("Grants Lv%d %s" % [int(piece.grants[sk]), sk.replace("_", " ").capitalize()])
+			out.append("Grants Lv%d %s" % [int(piece.grants[sk]), skill_display_name(sk)])
 	if piece.has("skill_bonus") and piece.skill_bonus is Dictionary:
-		for sk: String in piece.skill_bonus:
-			out.append("+%d to %s" % [int(piece.skill_bonus[sk]), sk.replace("_", " ").capitalize()])
+		var sb_keys: Array[String] = []
+		for sk in piece.skill_bonus:
+			sb_keys.append(str(sk))
+		sb_keys.sort_custom(func(a: String, b: String) -> bool:
+			var va := int(piece.skill_bonus[a])
+			var vb := int(piece.skill_bonus[b])
+			return va > vb if va != vb else skill_display_name(a) < skill_display_name(b))
+		for sk: String in sb_keys:
+			out.append("+%d to %s" % [int(piece.skill_bonus[sk]), skill_display_name(sk)])
 	for key in stats:
+		if str(key) == "skill_points":
+			continue
 		var row: Variant = STATS.get(key)
 		if row == null:
 			out.append("%s: %s" % [str(key).capitalize(), stats[key]])

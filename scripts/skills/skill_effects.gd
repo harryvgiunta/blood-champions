@@ -36,6 +36,7 @@ class Strike:
 
 var hidden := false
 var fly_left := 0.0
+var _fly_duration := FLIGHT
 var avatar_left := 0.0
 var root_left := 0.0
 var grapple := Grapple.new()
@@ -48,7 +49,7 @@ var _avatar_query := PhysicsShapeQueryParameters3D.new()
 var _avatar_sphere := SphereShape3D.new()
 static var _silver: ShaderMaterial
 
-func activate(actor, id: String) -> void:
+func activate(actor, id: String, rank: int = 1) -> void:
 	match id:
 		"ambush":
 			hidden = true
@@ -59,7 +60,8 @@ func activate(actor, id: String) -> void:
 			actor.roll.reset()
 			actor.jump_requested = false
 			actor.air.strike_flight = false
-			fly_left = FLIGHT
+			_fly_duration = FLIGHT + 1.0 * float(maxi(0, rank - 1))
+			fly_left = _fly_duration
 		"avatar":
 			_set_avatar(actor, AVATAR)
 
@@ -91,6 +93,8 @@ func advance(actor, dt: float) -> void:
 		if fly_left < 0.000001:
 			fly_left = 0.0
 			actor.velocity.y = 0.0
+			if actor.get("fly_ascend") != null:
+				actor.fly_ascend = false
 	if avatar_left > 0.0:
 		var left := avatar_left - dt
 		_set_avatar(actor, left if left > 0.000001 else 0.0)
@@ -105,7 +109,9 @@ func flight_velocity(actor, direction: Vector3, speed: float) -> Vector3:
 	var travel := direction
 	if absf(ray.y) > 0.12:
 		travel += (ray - forward) * direction.dot(forward)
-	if fly_left > FLIGHT - LIFT:
+	if bool(actor.get("fly_ascend")):
+		travel.y = maxf(travel.y, 0.90) + 0.20
+	if fly_left > _fly_duration - LIFT:
 		travel.y = maxf(travel.y, 0.65)
 	return travel.limit_length() * speed
 

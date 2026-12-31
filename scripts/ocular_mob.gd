@@ -73,6 +73,7 @@ func _profiles() -> Dictionary: return OCULAR_PROFILES
 func _group_name() -> String: return "ocular_mobs"
 func _node_prefix() -> String: return "Ocular_"
 func _visual_script(): return preload("res://scripts/ocular_mob_visual.gd")
+func voice_id() -> String: return "ocular"
 func _eye_height() -> float: return float(profile.get("aim", 1.3))
 func _contact_range() -> float: return float(profile.reach)
 func _charge_reach() -> float: return 5.0 if _baby() else 16.0
@@ -170,6 +171,10 @@ func begin_ocular_attack(action: String, victim: CharacterBody3D) -> bool:
 	velocity.z = 0.0
 	profile["cast_windup"] = float(TIMINGS[action].x)
 	_sign("begin", action)
+	if action in ["gaze", "stare"]:
+		SfxScript.play("ocular_gaze", get_aim_position())
+	elif action in ["skewer", "bite"]:
+		SfxScript.play("ocular_chitter", get_aim_position())
 	return true
 
 func _advance_strike(delta: float) -> void:
@@ -186,6 +191,7 @@ func _advance_strike(delta: float) -> void:
 		_released = true
 		_sign("release", _action)
 		if _action == "leap":
+			SfxScript.play("ocular_leap", global_position)
 			velocity = _launch
 			_airborne = true
 		else:

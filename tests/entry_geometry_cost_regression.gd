@@ -4,7 +4,7 @@ extends SceneTree
 ## alone cannot fix first entry. Isolate architecture from actors, UI and saves.
 const Gallery = preload("res://scripts/warband/town_armory.gd")
 # Cover each weapon family displayed in the starter armory hall.
-const ITEMS := ["bow_twig", "sword_makeshift", "staff_fire"]
+const ITEMS := ["bow_twig", "sword_makeshift", "staff_makeshift"]
 var failures := 0
 var observed := {} # Instance IDs only; don't keep measured resources alive.
 

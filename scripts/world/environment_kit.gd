@@ -24,16 +24,15 @@ var _key := DirectionalLight3D.new()
 func _ready() -> void:
 	_key.name = "PaintedSkyKey"
 	_key.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
-	# Two short cascades give the square a close contact pass and a softer
-	# roof/tree pass. The more expensive, much larger combat maps stay baked.
-	_key.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	_key.directional_shadow_split_1 = 0.35
-	_key.directional_shadow_blend_splits = true
-	_key.directional_shadow_max_distance = 42.0
+	# Single crisp orthogonal shadow pass for the town square keeps draw calls
+	# and vertex submissions low while preserving grounded architectural shadows.
+	_key.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	_key.directional_shadow_blend_splits = false
+	_key.directional_shadow_max_distance = 18.0
 	_key.directional_shadow_fade_start = 0.78
 	_key.shadow_normal_bias = 1.35
 	_key.shadow_bias = 0.035
-	_key.shadow_blur = 1.25
+	_key.shadow_blur = 0.75
 	add_child(_key)
 	if not initial_place.is_empty():
 		outdoors(initial_place)
@@ -66,15 +65,13 @@ func outdoors(place: String, tint: Color = Color.WHITE, haze_scale: float = 1.0)
 	air.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	air.ambient_light_color = look.fill
 	air.ambient_light_energy = look.ambient
-	air.reflected_light_source = Environment.REFLECTION_SOURCE_SKY if town else Environment.REFLECTION_SOURCE_DISABLED
+	air.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	air.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	air.tonemap_exposure = 1.06
 	air.fog_enabled = true
-	# Modest bloom lifts HDR spell rims without washing out terrain colour.
-	air.glow_enabled = true
-	air.glow_intensity = 0.35
-	air.glow_bloom = 0.0
-	air.glow_hdr_threshold = 0.95
+	# Disable multi-pass Compatibility fullscreen bloom by default: emissive
+	# spell rims & additive halos carry the pop at a fraction of the GPU cost.
+	air.glow_enabled = false
 	air.fog_mode = Environment.FOG_MODE_DEPTH
 	var depth: Vector2 = look.depth
 	air.fog_depth_begin = depth.x
@@ -86,17 +83,11 @@ func outdoors(place: String, tint: Color = Color.WHITE, haze_scale: float = 1.0)
 	air.fog_aerial_perspective = 0.0 # the fog pigment already matches the painted ridge
 	air.fog_density = 0.86 # the mode setter resets density; write it last
 	if town:
-		# Leave headroom for sunlit stone and enamel in the Compatibility
-		# renderer. Only the bright portal edge and lamps should bloom.
 		air.background_energy_multiplier = 0.81
-		air.tonemap_exposure = 0.87
+		air.tonemap_exposure = 0.90
 		air.fog_light_energy = 0.82
 		air.fog_sun_scatter = 0.12
-		air.adjustment_enabled = true
-		air.adjustment_contrast = 1.055
-		air.adjustment_saturation = 1.15
-		air.glow_intensity = 0.29
-		air.glow_hdr_threshold = 1.18
+		air.adjustment_enabled = false
 	environment = air
 	_key.shadow_enabled = town
 	var source: Vector3 = look.toward

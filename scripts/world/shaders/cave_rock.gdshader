@@ -5,9 +5,9 @@ shader_type spatial;
 render_mode cull_back, diffuse_lambert;
 
 uniform sampler2D rock_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D rock_orh : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D rock_orh : hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform sampler2D rock_normal : hint_normal, filter_linear_mipmap, repeat_enable;
-uniform sampler2D floor_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D floor_albedo : source_color, filter_linear_mipmap, repeat_enable;
 // Linear data, not colour: R broad, G medium, B fine/clumpy, A broad.
 uniform sampler2D noise_texture : hint_default_white, filter_linear_mipmap, repeat_enable;
 
@@ -64,7 +64,7 @@ void fragment() {
 	vec2 dy_z = dFdy(uv_z);
 	vec3 albedo, orh;
 	vec3 relief = vec3(0.0);
-	float distance_fade = smoothstep(4.0, 36.0, -VERTEX.z);
+	float distance_fade = smoothstep(4.0, 22.0, -VERTEX.z);
 	// Tangent offsets only: no flat-map component to bias a blended face
 	// towards its dominant axis. Match the signed projection on each plane.
 	vec3 tx = vec3(0.0, 0.0, -sg.x);

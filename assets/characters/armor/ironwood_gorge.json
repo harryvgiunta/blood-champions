@@ -1,0 +1,75 @@
+{
+  "asset": "ironwood_gorge.glb",
+  "set_id": "gorge",
+  "biome": "pale_gorge",
+  "name": "Glacier Valkyrie",
+  "materials": [
+    "M_Gorge_Crystal",
+    "M_Gorge_Steel",
+    "M_Gorge_Fur",
+    "M_Gorge_Trim"
+  ],
+  "head_shell": {
+    "radial": 0.1669,
+    "below": 0.066,
+    "above": 0.1916,
+    "sphere": 0.2117
+  },
+  "total_triangles": 39940,
+  "pieces": {
+    "Armor_Gorge_Head": {
+      "slot": "head",
+      "triangles": 3614,
+      "vertices": 2138,
+      "materials": [
+        "M_Gorge_Steel",
+        "M_Gorge_Crystal",
+        "M_Gorge_Trim"
+      ]
+    },
+    "Armor_Gorge_Chest": {
+      "slot": "chest",
+      "triangles": 16052,
+      "vertices": 9646,
+      "materials": [
+        "M_Gorge_Steel",
+        "M_Gorge_Trim",
+        "M_Gorge_Crystal",
+        "M_Gorge_Fur"
+      ]
+    },
+    "Armor_Gorge_Hands": {
+      "slot": "hands",
+      "triangles": 6510,
+      "vertices": 4287,
+      "materials": [
+        "M_Gorge_Steel",
+        "M_Gorge_Fur",
+        "M_Gorge_Trim",
+        "M_Gorge_Crystal"
+      ]
+    },
+    "Armor_Gorge_Legs": {
+      "slot": "legs",
+      "triangles": 7544,
+      "vertices": 4672,
+      "materials": [
+        "M_Gorge_Steel",
+        "M_Gorge_Fur",
+        "M_Gorge_Trim",
+        "M_Gorge_Crystal"
+      ]
+    },
+    "Armor_Gorge_Feet": {
+      "slot": "feet",
+      "triangles": 6220,
+      "vertices": 3820,
+      "materials": [
+        "M_Gorge_Steel",
+        "M_Gorge_Fur",
+        "M_Gorge_Trim",
+        "M_Gorge_Crystal"
+      ]
+    }
+  }
+}

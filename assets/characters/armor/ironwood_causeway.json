@@ -1,0 +1,76 @@
+{
+  "asset": "ironwood_causeway.glb",
+  "set_id": "causeway",
+  "biome": "drowned_causeway",
+  "name": "Tideborn Corsair",
+  "materials": [
+    "M_Cause_Iron",
+    "M_Cause_Coat",
+    "M_Cause_Brass",
+    "M_Cause_Coral"
+  ],
+  "head_shell": {
+    "radial": 0.1657,
+    "below": 0.0848,
+    "above": 0.2144,
+    "sphere": 0.2168
+  },
+  "total_triangles": 54812,
+  "pieces": {
+    "Armor_Causeway_Head": {
+      "slot": "head",
+      "triangles": 6098,
+      "vertices": 3623,
+      "materials": [
+        "M_Cause_Iron",
+        "M_Cause_Brass",
+        "M_Cause_Coral",
+        "M_Cause_Coat"
+      ]
+    },
+    "Armor_Causeway_Chest": {
+      "slot": "chest",
+      "triangles": 21576,
+      "vertices": 12296,
+      "materials": [
+        "M_Cause_Coat",
+        "M_Cause_Brass",
+        "M_Cause_Iron",
+        "M_Cause_Coral"
+      ]
+    },
+    "Armor_Causeway_Hands": {
+      "slot": "hands",
+      "triangles": 8538,
+      "vertices": 5433,
+      "materials": [
+        "M_Cause_Coat",
+        "M_Cause_Iron",
+        "M_Cause_Brass",
+        "M_Cause_Coral"
+      ]
+    },
+    "Armor_Causeway_Legs": {
+      "slot": "legs",
+      "triangles": 9844,
+      "vertices": 5876,
+      "materials": [
+        "M_Cause_Coat",
+        "M_Cause_Brass",
+        "M_Cause_Iron",
+        "M_Cause_Coral"
+      ]
+    },
+    "Armor_Causeway_Feet": {
+      "slot": "feet",
+      "triangles": 8756,
+      "vertices": 5142,
+      "materials": [
+        "M_Cause_Iron",
+        "M_Cause_Coat",
+        "M_Cause_Brass",
+        "M_Cause_Coral"
+      ]
+    }
+  }
+}

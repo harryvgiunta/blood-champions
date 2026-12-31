@@ -285,8 +285,8 @@ func ranged(item: String) -> void:
 		"bow_short": [1.0 / 3.0, 1.755 / 3.0],
 		"bow_recurve": [2.0 / 2.25, 3.23 / 2.25],
 		"bow_long": [2.0, 4.23 / 1.5],
-		"xbow_heavy": [0.0, 3.11],
-		"xbow_auto": [0.0, 0.46],
+		"xbow_heavy": [0.0, 1.10],
+		"xbow_auto": [0.0, 0.34],
 	}
 	check(is_equal_approx(draw, expected[item][0]) and is_equal_approx(cycle, expected[item][1]),
 		item + ": outside-run draw, release and recovery use the balanced cadence")

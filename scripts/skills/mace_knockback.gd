@@ -286,10 +286,10 @@ class RagdollMissile extends Node3D:
 			var intensity := clampf(0.75 + spd * 0.035, 0.75, 2.2)
 			Meatball.GoreMass.step_corpse_ragdoll(_ragdoll_entry, dt, age * 1.5, whip, intensity)
 
-		# Subtle glowing skid trail wisps along the path.
+		# Subtle glowing skid trail wisps along the path (throttled so 18 missiles don't flood MeshVfx).
 		_trail_cd -= dt
 		if _trail_cd <= 0.0:
-			_trail_cd = clampf(0.11 - vel_xz.length() * 0.001, 0.045, 0.11)
+			_trail_cd = clampf(0.28 - vel_xz.length() * 0.002, 0.18, 0.28)
 			if is_instance_valid(get_parent()):
 				ProcFx.ring(get_parent() as Node3D, global_position, GLOW_COLOR, 0.42)
 

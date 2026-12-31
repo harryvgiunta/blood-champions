@@ -16,6 +16,8 @@ const NATIVE := [RANGER, "ironwood_wolf.glb",
 	"forest/ironwood_gallowsroot.glb", "forest/ironwood_hollow_warden.glb",
 	"forest/ironwood_ossuary_stalker.glb"]
 const REBOUND := ["armor/ironwood_makeshift.glb", "armor/ironwood_naked.glb",
+	"armor/ironwood_briarwood.glb", "armor/ironwood_hollow.glb",
+	"armor/ironwood_sanctuary.glb", "armor/ironwood_causeway.glb", "armor/ironwood_gorge.glb",
 	"devils/fitted/ironwood_devil_gargoyle.glb", "devils/fitted/ironwood_devil_hell_goat.glb",
 	"devils/fitted/ironwood_devil_spawn.glb", "devils/fitted/ironwood_devil_succubus.glb",
 	"watchers/ironwood_watcher_gallowsroot.glb", "watchers/ironwood_watcher_hollow_warden.glb",

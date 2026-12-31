@@ -37,6 +37,8 @@ static func item_icon(id: String) -> Texture2D:
 		texture = load(path) as Texture2D
 	elif icon_key in ["mace_iron", "mace_maul"]:
 		texture = _mace_icon(icon_key == "mace_maul")
+	elif icon_key == "staff_makeshift":
+		texture = _gnarled_staff_icon()
 	else:
 		if _equipment_regions.is_empty():
 			_equipment_regions = _layout("equipment")
@@ -130,6 +132,55 @@ static func _mace_icon(is_maul: bool) -> ImageTexture:
 		draw_disc.call(head.x - 1.5, head.y - 1.5, 7.2, iron)
 		draw_disc.call(head.x - 3.0, head.y - 3.0, 3.2, steel)
 		draw_disc.call(head.x + 2.5, head.y + 1.5, 1.8, steel_hi)
+	return ImageTexture.create_from_image(img)
+
+
+static func _gnarled_staff_icon() -> ImageTexture:
+	var sz := 64
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0, 0, 0, 0))
+	var outline := Color("120e0b")
+	var wood_dark := Color("3d2c1e")
+	var wood := Color("634932")
+	var wood_hi := Color("876747")
+	var twine := Color("a89066")
+	var draw_disc := func(cx: float, cy: float, r: float, c: Color) -> void:
+		var r2 := r * r
+		for y in range(maxi(0, int(floor(cy - r))), mini(sz, int(ceil(cy + r)) + 1)):
+			for x in range(maxi(0, int(floor(cx - r))), mini(sz, int(ceil(cx + r)) + 1)):
+				var dx := float(x) - cx
+				var dy := float(y) - cy
+				if dx * dx + dy * dy <= r2:
+					img.set_pixel(x, y, c)
+	var draw_seg := func(a: Vector2, b: Vector2, r: float, c: Color) -> void:
+		var steps := maxi(1, int(ceil(a.distance_to(b) * 2.5)))
+		for i in steps + 1:
+			var p := a.lerp(b, float(i) / float(steps))
+			draw_disc.call(p.x, p.y, r, c)
+	var pts: Array[Vector2] = [
+		Vector2(10, 56), Vector2(21, 44), Vector2(30, 36),
+		Vector2(41, 24), Vector2(48, 18), Vector2(54, 10),
+	]
+	for i in range(pts.size() - 1):
+		draw_seg.call(pts[i], pts[i + 1], 4.2, outline)
+	# Snapped twig forks near the head
+	draw_seg.call(pts[3], Vector2(36, 13), 2.8, outline)
+	draw_seg.call(pts[4], Vector2(57, 20), 2.8, outline)
+	draw_disc.call(pts[4].x, pts[4].y, 6.2, outline)
+	for i in range(pts.size() - 1):
+		draw_seg.call(pts[i], pts[i + 1], 2.7, wood_dark)
+		draw_seg.call(pts[i] + Vector2(-0.6, -0.6), pts[i + 1] + Vector2(-0.6, -0.6), 1.5, wood)
+		draw_seg.call(pts[i] + Vector2(-1.1, -1.1), pts[i + 1] + Vector2(-1.1, -1.1), 0.7, wood_hi)
+	draw_seg.call(pts[3], Vector2(36, 13), 1.6, wood)
+	draw_seg.call(pts[4], Vector2(57, 20), 1.6, wood)
+	draw_disc.call(pts[4].x, pts[4].y, 4.6, wood_dark)
+	draw_disc.call(pts[4].x - 1.0, pts[4].y - 1.0, 2.8, wood)
+	# Hemp twine wraps
+	for frac in [0.32, 0.56, 0.80]:
+		var idx := mini(pts.size() - 2, int(floor(frac * float(pts.size() - 1))))
+		var p := pts[idx].lerp(pts[idx + 1], 0.5)
+		draw_disc.call(p.x, p.y, 3.8, outline)
+		draw_disc.call(p.x, p.y, 2.7, twine)
 	return ImageTexture.create_from_image(img)
 
 

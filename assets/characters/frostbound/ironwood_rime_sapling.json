@@ -1,0 +1,75 @@
+{
+  "mob": "rime_sapling",
+  "prefix": "RimeSapling",
+  "glb": "assets/characters/frostbound/ironwood_rime_sapling.glb",
+  "sha256": "02b2d190d4b5bc35e8561596629cee0e48b52232362b7c12b5e45b0681cc5f19",
+  "triangles": 8211,
+  "vertices": 4284,
+  "bones": 20,
+  "bounds_m": {
+    "min": [
+      -0.3965,
+      -0.2212,
+      0.0
+    ],
+    "max": [
+      0.3939,
+      0.1816,
+      1.2274
+    ]
+  },
+  "animated_bounds_m": {
+    "min": [
+      -0.5365,
+      0.0,
+      -0.3616
+    ],
+    "max": [
+      0.5339,
+      1.2874,
+      0.4012
+    ]
+  },
+  "clips": {
+    "idle": {
+      "name": "RimeSapling_Idle",
+      "duration": 2.0,
+      "loop": true
+    },
+    "walk": {
+      "name": "RimeSapling_Walk",
+      "duration": 0.8,
+      "loop": true
+    },
+    "run": {
+      "name": "RimeSapling_Run",
+      "duration": 0.48,
+      "loop": true
+    },
+    "attack_left": {
+      "name": "RimeSapling_AttackLeft",
+      "duration": 0.75,
+      "loop": false
+    },
+    "attack_right": {
+      "name": "RimeSapling_AttackRight",
+      "duration": 0.75,
+      "loop": false
+    },
+    "attack_whip": {
+      "name": "RimeSapling_AttackWhip",
+      "duration": 1.15,
+      "loop": false
+    },
+    "hit": {
+      "name": "RimeSapling_Hit",
+      "duration": 0.38,
+      "loop": false
+    },
+    "death": {
+      "name": "RimeSapling_Death",
+      "duration": 0.95,
+      "loop": false
+    }
+  }
+}

@@ -30,7 +30,7 @@ class Batch:
 	var dye := PackedColorArray()
 
 	func mount(parent: Node3D, label: String, mesh: ArrayMesh, paint: ShaderMaterial,
-			shadows := true) -> void:
+			shadows := false) -> void:
 		var field := MultiMesh.new()
 		field.transform_format = MultiMesh.TRANSFORM_3D
 		field.use_custom_data = true
@@ -44,7 +44,7 @@ class Batch:
 		view.multimesh = field
 		view.material_override = paint
 		view.extra_cull_margin = 0.22 # wind at full extension
-		view.visibility_range_end = 70.0
+		view.visibility_range_end = 36.0
 		if not shadows:
 			view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		parent.add_child(view)

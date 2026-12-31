@@ -1,0 +1,239 @@
+{
+  "asset": "ironwood_abyssal_mortar.glb",
+  "mob": "abyssal_mortar",
+  "display": "Abyssal Mortar",
+  "skeleton": "AbyssalMortarArmature/Skeleton3D",
+  "bone_count": 31,
+  "bone_names": [
+    "root",
+    "pelvis",
+    "spine_01",
+    "turret_base",
+    "head",
+    "jaw",
+    "mandible_l",
+    "eyestalk_l",
+    "mandible_r",
+    "eyestalk_r",
+    "sac_l",
+    "sac_r",
+    "sac_back",
+    "leg_l1_upper",
+    "leg_l1_lower",
+    "leg_l1_claw",
+    "leg_l2_upper",
+    "leg_l2_lower",
+    "leg_l2_claw",
+    "leg_l3_upper",
+    "leg_l3_lower",
+    "leg_l3_claw",
+    "leg_r1_upper",
+    "leg_r1_lower",
+    "leg_r1_claw",
+    "leg_r2_upper",
+    "leg_r2_lower",
+    "leg_r2_claw",
+    "leg_r3_upper",
+    "leg_r3_lower",
+    "leg_r3_claw"
+  ],
+  "forward": [
+    0,
+    0,
+    -1
+  ],
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "unit": "metres",
+  "rest_bounds_min": [
+    -1.05246,
+    0.004,
+    -1.02253
+  ],
+  "rest_bounds_max": [
+    1.05246,
+    2.15937,
+    1.0
+  ],
+  "animated_bounds_m": {
+    "min": [
+      -1.13253,
+      0.004,
+      -1.35516
+    ],
+    "max": [
+      1.13253,
+      2.36492,
+      1.24792
+    ]
+  },
+  "clip_bounds_m": {
+    "idle": {
+      "min": [
+        -1.05781,
+        0.004,
+        -1.08349
+      ],
+      "max": [
+        1.05781,
+        2.18281,
+        1.04396
+      ]
+    },
+    "walk": {
+      "min": [
+        -1.05116,
+        0.004,
+        -1.08417
+      ],
+      "max": [
+        1.05116,
+        2.16559,
+        1.05211
+      ]
+    },
+    "run": {
+      "min": [
+        -1.03206,
+        0.004,
+        -1.19794
+      ],
+      "max": [
+        1.03206,
+        2.12749,
+        1.06615
+      ]
+    },
+    "attack": {
+      "min": [
+        -1.13253,
+        0.004,
+        -1.19586
+      ],
+      "max": [
+        1.13253,
+        2.36492,
+        1.08213
+      ]
+    },
+    "hit": {
+      "min": [
+        -1.05246,
+        0.004,
+        -1.02253
+      ],
+      "max": [
+        1.08356,
+        2.19178,
+        1.24792
+      ]
+    },
+    "death": {
+      "min": [
+        -1.09217,
+        0.006,
+        -1.35516
+      ],
+      "max": [
+        1.09408,
+        2.33843,
+        1.15271
+      ]
+    }
+  },
+  "head_rest": [
+    0.0,
+    1.38166,
+    -0.23599
+  ],
+  "head_radius": 0.42,
+  "head_half": 0.24,
+  "aim_height": 1.35,
+  "aim": 1.35,
+  "muzzle_rest": [
+    0.0,
+    1.84016,
+    -0.78359
+  ],
+  "muzzle_direction_rest": [
+    0.0,
+    0.682,
+    -0.73135
+  ],
+  "muzzle_attack_release": [
+    0.0,
+    2.18198,
+    -0.31948
+  ],
+  "mesh_triangles": 9800,
+  "mesh_vertices": 12612,
+  "materials": [
+    "AbyssalMortar_Chitin",
+    "AbyssalMortar_Iron",
+    "AbyssalMortar_AcidGlow",
+    "AbyssalMortar_EyeGlow"
+  ],
+  "embedded_images": 14,
+  "atlas_size": 1024,
+  "clips": {
+    "idle": {
+      "name": "AbyssalMortar_Idle",
+      "duration": 2.4,
+      "loop": true
+    },
+    "walk": {
+      "name": "AbyssalMortar_Walk",
+      "duration": 1.0,
+      "loop": true,
+      "stride": 0.5,
+      "duty": 0.8,
+      "speed": 0.5
+    },
+    "run": {
+      "name": "AbyssalMortar_Run",
+      "duration": 0.8,
+      "loop": true,
+      "stride": 0.8,
+      "duty": 0.8,
+      "speed": 1.0
+    },
+    "attack": {
+      "name": "AbyssalMortar_Attack",
+      "duration": 1.5,
+      "loop": false,
+      "impact": 0.82,
+      "impact_frame": 49
+    },
+    "hit": {
+      "name": "AbyssalMortar_Hit",
+      "duration": 0.416667,
+      "loop": false
+    },
+    "death": {
+      "name": "AbyssalMortar_Death",
+      "duration": 1.2,
+      "loop": false
+    }
+  },
+  "animations": {
+    "AbyssalMortar_Idle": 2.4,
+    "AbyssalMortar_Walk": 1.0,
+    "AbyssalMortar_Run": 0.8,
+    "AbyssalMortar_Attack": 1.5,
+    "AbyssalMortar_Hit": 0.416667,
+    "AbyssalMortar_Death": 1.2
+  },
+  "authoring_fps": 60,
+  "root_translation_channels": 6,
+  "root_translation_drift": 0.0,
+  "death_min_y_m": 0.006,
+  "seed": 20261230,
+  "blender": "5.1.2",
+  "source": "Original Ironwood procedural crustacean-turret mesh, 1024x1024 PBR fields, 31-bone IK rig and 60 Hz clips; no external inputs.",
+  "license": "CC BY-NC-SA 4.0",
+  "sha256": "2ada742b80b28f32c421803c1b51d8256148a9cd73d1d9b8860383511d085fcc",
+  "reproducer": "blender --background --python-exit-code 1 --python tools/prepare_abyssal_mortar.py"
+}

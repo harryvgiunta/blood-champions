@@ -53,4 +53,7 @@ func _look() -> void:
 	if posing == _posing:
 		return
 	_posing = posing
-	rig.set_physics_process(posing)
+	if rig.get("view_paced") == true:
+		rig.set_process(posing)
+	else:
+		rig.set_physics_process(posing)

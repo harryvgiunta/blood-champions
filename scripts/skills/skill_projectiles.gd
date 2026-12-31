@@ -21,6 +21,7 @@ var _flying: Array[Bolt] = []
 var _released := 0
 var _bursts := 1
 var _interval := 0.0
+var _barrage_rng := RandomNumberGenerator.new()
 var _offset: Vector3
 var _radius: float
 var _scenery_radius := 0.14
@@ -88,12 +89,20 @@ func begin(c) -> void:
 			_reach = 20.0
 			_damage = c.weapon_damage * (0.9 + 0.05 * rank)
 		"barrage":
-			_radius = 0.12
-			_speed = 82.0
-			_reach = 42.0
-			_damage = c.weapon_damage * (0.70 + 0.10 * rank)
-			_bursts = 3
-			_interval = maxf(0.036, 0.068 - 0.003 * rank)
+			# Bow machine-gun stream: 12 arrows at Lv 1, +2 arrows per level (+ split_shots),
+			# starting at 40% weapon damage (-60% penalty) and reducing the penalty by 5% per level.
+			var extra_split := 0
+			if is_instance_valid(c.run) and c.run.engine != null:
+				extra_split = maxi(0, int(round(float(c.run.engine.stat("split_shots")))))
+			var total_arrows := 12 + 2 * rank + extra_split
+			var dmg_scale := (0.40 + 0.05 * float(rank)) if rank <= 12 else (1.0 + 0.03 * float(rank - 12))
+			_radius = 0.13
+			_speed = 92.0
+			_reach = 46.0
+			_damage = c.weapon_damage * dmg_scale
+			_bursts = total_arrows
+			_interval = clampf(0.054 - 0.0014 * float(rank), 0.036, 0.054)
+			_barrage_rng.seed = int(c.get_instance_id()) ^ (rank * 7919) ^ (c.copy_index * 3571) ^ 0x42415252
 		"bone_shrapnel":
 			_radius = 0.09
 			_speed = 46.0
@@ -156,26 +165,35 @@ func _release(c, index: int, travel: float) -> void:
 			for i in range(-half, half + 1):
 				_launch(c, at, _spread(c, 44.0 * i / half), travel)
 		"barrage":
-			# Epic multi-salvo arrow storm: 9 arrows at Lv1 + 1 arrow per level (+ split_shots bonus!).
-			var extra_split := 0
-			if is_instance_valid(c.run) and c.run.engine != null:
-				extra_split = maxi(0, int(round(float(c.run.engine.stat("split_shots")))))
-			var total_arrows: int = 9 + c.bonus + extra_split
-			var base_per: int = total_arrows / _bursts
-			var rem: int = total_arrows % _bursts
-			var count: int = base_per + (1 if index < rem else 0)
-			if index == 0:
-				c.fx("ring", at, c.forward, 2.8, 0.28)
-			var spread_step := 3.1
-			var half_span := float(count - 1) * 0.5
-			var right_axis: Vector3 = c.forward.cross(Vector3.UP).normalized()
-			if right_axis.is_zero_approx():
+			# True bow machine gun: fires directly out of the bow muzzle, tracks live crosshair aim,
+			# and blooms into a tight, controllable rapid-fire cone with staccato bowstring audio!
+			var muzzle := at
+			if not c.pinned_origin and is_instance_valid(c.actor) and is_instance_valid(c.actor.rig) \
+					and str(c.actor.rig.get("weapon")) == "bow" and c.actor.rig.has_method("get_arrow_origin"):
+				muzzle = c.actor.rig.get_arrow_origin()
+			var base_dir: Vector3 = c.direction
+			if not c.pinned_origin and is_instance_valid(c.actor) and c.actor.get("combat") != null:
+				var live_aim: Vector3 = c.actor.combat.aim_point
+				if live_aim.is_finite() and live_aim.distance_squared_to(muzzle) > 0.25:
+					base_dir = (live_aim - muzzle).normalized()
+			var right_axis: Vector3 = base_dir.cross(Vector3.UP)
+			if right_axis.length_squared() < 0.0001:
 				right_axis = Vector3.RIGHT
-			var pitch_nudge := deg_to_rad(0.75 * float(index - 1))
-			for i in count:
-				var yaw_deg := (float(i) - half_span) * spread_step + (0.6 if index % 2 == 1 else -0.6)
-				var dir: Vector3 = _spread(c, yaw_deg).rotated(right_axis, pitch_nudge).normalized()
-				_launch(c, at, dir, travel)
+			else:
+				right_axis = right_axis.normalized()
+			var up_axis: Vector3 = right_axis.cross(base_dir).normalized()
+			# Smooth recoil ramp: tight initial lock-on (shots 0-2), settling into a usable +/-2.9° H / +/-1.7° V cone.
+			var bloom := lerpf(0.45, 1.0, clampf(float(index) / 4.0, 0.0, 1.0))
+			var yaw_deg := _barrage_rng.randf_range(-2.9, 2.9) * bloom
+			var pitch_deg := _barrage_rng.randf_range(-1.7, 1.7) * bloom
+			var dir := base_dir.rotated(up_axis, deg_to_rad(yaw_deg)).rotated(right_axis, deg_to_rad(pitch_deg)).normalized()
+			if index == 0:
+				c.fx("ring", muzzle, dir, 1.65, 0.20)
+			elif index % 3 == 0:
+				c.fx("ring", muzzle, dir, 0.85, 0.14)
+			if index > 0 and index % 2 == 0:
+				c.fx("release", muzzle, dir, 0.0, 0.0)
+			_launch(c, muzzle, dir, travel)
 		_:
 			_launch(c, at, c.direction, travel)
 
@@ -256,7 +274,10 @@ func _first(bolt: Bolt, distance: float) -> Dictionary:
 		return hit
 	var clear := 0.0
 	var blocked := distance
-	while blocked - clear > CONTACT_EPSILON:
+	# Three bisection refinements resolve fast impacts within ~0.08m at 1/3 the physics cost.
+	for _step in 3:
+		if blocked - clear <= CONTACT_EPSILON:
+			break
 		var mid := (clear + blocked) * 0.5
 		var earlier := _contact(bolt, mid)
 		if earlier.is_empty():

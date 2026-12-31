@@ -282,7 +282,7 @@ func _passage(spec: Dictionary, shell: TriangleMesh) -> void:
 	var half_width := float(spec.width_m) * 0.5
 	var clear := float(_layout.metadata.layout.tunnel_min_full_width_headroom_m)
 	var s: float = _layout.XZ_SCALE
-	_lamp(centre + Vector3.UP * 4.9, _look.gills, 3.0, 12.0 * s)
+	_lamp(centre + Vector3.UP * 4.9, _look.gills, 3.0, 9.5 * s)
 	for sign_x: float in [-1.0, 1.0]:
 		var side := face.x * sign_x
 		# Small floor chips OUTSIDE each mouth. Leave the whole width, not
@@ -382,7 +382,7 @@ func _light_court() -> void:
 		var raw_at: Vector3 = _look.pools[i]
 		var at := Vector3(raw_at.x * s, raw_at.y, raw_at.z * s)
 		if i % 2 == 0:
-			_lamp(at, _look.key, 4.8, 24.0 * s)
+			_lamp(at, _look.key, 4.4, 19.0 * s)
 			var roof := _roof(at)
 			var drop := roof.y - _ground(at).y
 			_put("DustShaft", roof - Vector3.UP * drop * 0.5, Basis.from_scale(Vector3(1.35, drop, 1.35)))
@@ -391,7 +391,7 @@ func _light_court() -> void:
 				var centre := at + Vector3.UP * _rng.randf_range(-0.2, 0.9)
 				_put("Bat", centre, _turn() * 1.2, Color(1, _rng.randf(), _rng.randf(), _rng.randf_range(1.3, 2.9)))
 		else:
-			_lamp(at, _look.fill, 3.6, 20.0 * s)
+			_lamp(at, _look.fill, 3.2, 16.0 * s)
 		for j in (14 if _area == "rooted" else 6):
 			var moth := at - Vector3.UP * _rng.randf_range(1.2, 3.3)
 			_put("Moth", moth, _turn() * 2.45, Color(1, _rng.randf(), 1, _rng.randf_range(0.24, 0.72)))
@@ -405,6 +405,9 @@ func _lamp(at: Vector3, tint: Color, energy: float, reach: float) -> void:
 	lamp.light_energy = energy
 	lamp.omni_range = reach
 	lamp.shadow_enabled = false
+	lamp.distance_fade_enabled = true
+	lamp.distance_fade_begin = clampf(reach * 0.58, 8.0, 14.0)
+	lamp.distance_fade_length = 7.0
 	_root.add_child(lamp)
 
 
@@ -415,7 +418,7 @@ func _air() -> Environment:
 	air.background_color = look.fog
 	air.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	air.ambient_light_color = look.ambient
-	air.ambient_light_energy = 1.03
+	air.ambient_light_energy = 1.12
 	air.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	air.fog_enabled = true
 	air.fog_light_color = look.fog
@@ -423,10 +426,7 @@ func _air() -> Environment:
 	air.fog_density = float(look.haze) * 0.23 / _layout.XZ_SCALE
 	air.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	air.tonemap_exposure = 1.12
-	air.glow_enabled = true
-	air.glow_intensity = 0.35
-	air.glow_bloom = 0.0
-	air.glow_hdr_threshold = 0.95
+	air.glow_enabled = false
 	return air
 
 
@@ -498,6 +498,7 @@ func _animated(piece: String, entries: Array[Dictionary], mesh: Mesh, paint: Mat
 	stand.multimesh = mm
 	stand.material_override = paint
 	stand.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	stand.visibility_range_end = 42.0
 	_root.add_child(stand)
 
 

@@ -394,17 +394,14 @@ static func overheat_explosion(parent: Node3D, at: Vector3, radius: float) -> No
 	Fx.particles(root, "diamond_ember", crimson, {"amount": 22, "size": 0.24,
 		"life": 1.15, "radius": r * 0.82, "ring": true, "speed": 3.2, "spread": 40.0, "gravity": Vector3.UP * 2.8})
 
-	# 6. Dramatic golden-orange OmniLight flash illuminating the arena!
-	var flash := OmniLight3D.new()
-	flash.name = "OverheatFlashLight"
-	flash.position = Vector3(0.0, 1.8, 0.0)
-	flash.light_color = Color(1.0, 0.62, 0.18)
-	flash.light_energy = 10.5
-	flash.omni_range = r * 2.4
-	flash.omni_attenuation = 1.4
-	root.add_child(flash)
-	var lt := flash.create_tween()
-	lt.tween_property(flash, "light_energy", 0.0, 0.68).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
+	# 6. Dramatic golden-orange OmniLight flash routed through global MeshVfx light cap!
+	var flash := Fx._light(root, Color(1.0, 0.62, 0.18), 10.5, r * 2.2, true)
+	if flash != null:
+		flash.name = "OverheatFlashLight"
+		flash.position = Vector3(0.0, 1.8, 0.0)
+		flash.omni_attenuation = 1.4
+		var lt := flash.create_tween()
+		lt.tween_property(flash, "light_energy", 0.0, 0.68).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_OUT)
 	return root
 
 
@@ -455,6 +452,7 @@ static func _impact(parent: Node3D, at: Vector3, colour: Color, radius: float,
 		label: String, ground := false) -> Fx.Assembly:
 	if not is_instance_valid(parent): return null
 	var root := Fx.impact(parent, at, colour, radius)
+	if root == null: return null
 	root.name = label
 	if ground:
 		var support := floor_support(parent, at)

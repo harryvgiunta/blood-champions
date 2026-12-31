@@ -521,10 +521,10 @@ func check_auto_crossbow() -> void:
 	var heavy_before: int = shots[0]
 	controller._mouse_press(press)
 	check(shots[0] == heavy_before + 1, "the heavy fires on the same tick as the press")
-	await create_timer(1.2).timeout
+	await create_timer(0.55).timeout
 	check(shots[0] == heavy_before + 1 and body.rig.phase == "RECOVER", "the heavy is reloading, not charging")
 	controller._mouse_release(release)
-	await create_timer(2.1).timeout
+	await create_timer(0.85).timeout
 	check(shots[0] == heavy_before + 1 and body.rig.phase == "READY", "button-up finishes reload without firing again")
 	print("RANGED_AUTO_CROSSBOW held=%d stopped=%d heavy=%d"
 		% [held, stopped - before, heavy_before])

@@ -65,7 +65,7 @@ const PERCENT_LABEL := {
 	"throw_spin": "Weapon damage per second",
 	"ability_recast_chance": "Chance of a bonus attack",
 	"bleed_chance": "Chance to cause bleeding",
-	"passive_block_chance": "Chance to block",
+	"passive_block_chance": "Chance to block (requires shield)",
 	"extra_arrow_chance": "Chance of a bonus attack",
 	"bow_draw_mult": "Bow draw speed bonus",
 	"spell_cast_mult": "Spell casting speed bonus",

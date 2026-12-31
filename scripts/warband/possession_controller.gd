@@ -68,6 +68,13 @@ var input_enabled := true:
 		if input_enabled and not value:
 			cancel_attack()
 			_dive_direction = Vector2.ZERO
+			if is_instance_valid(active_actor):
+				if is_instance_valid(active_actor.rig):
+					active_actor.rig.strafing = false
+				if active_actor.authoritative:
+					active_actor.accept_network_input(Vector2.ZERO, false)
+				elif active_actor.predicting:
+					_guest_move(active_actor, Vector2.ZERO, false, null, null)
 		input_enabled = value
 ## Authority-side handling for scene interactions (revive, loot and climb out).
 var world_action: Callable = Callable()
@@ -433,19 +440,31 @@ static func _strafe_axis() -> int:
 func _drive(actor: Actor) -> void:
 	if not actor.alive:
 		_dive_direction = Vector2.ZERO
+		if actor.fly_ascend:
+			_act("fly_ascend", false)
 		return
 	if actor.has_method("is_avatar_uncontrolled") and actor.is_avatar_uncontrolled():
 		_dive_direction = Vector2.ZERO
 		actor.rig.strafing = false
+		if actor.fly_ascend:
+			_act("fly_ascend", false)
 		_end_attacks(actor)
 		return
 	if not input_enabled:
 		actor.rig.strafing = false
-		# Menus suppress keys, not the network clock. Simulate and send the
-		# same neutral input rather than predicting a walk the host never got.
-		if actor.predicting:
+		if actor.fly_ascend:
+			_act("fly_ascend", false)
+		# Menus and chest panels suppress keys, not the movement latch: send
+		# neutral input on BOTH host and guest so opening a chest never leaves
+		# the character walking forward.
+		if actor.authoritative:
+			actor.accept_network_input(Vector2.ZERO, false)
+		elif actor.predicting:
 			_guest_move(actor, Vector2.ZERO, false, null, null)
 		return
+	var want_ascend: bool = actor.skill_effects.fly_left > 0.0 and Input.is_physical_key_pressed(KEY_SPACE)
+	if want_ascend != actor.fly_ascend:
+		_act("fly_ascend", want_ascend)
 	var side := _strafe_axis()
 	actor.rig.strafing = side != 0
 	var x := side if side != 0 else int(Input.is_physical_key_pressed(KEY_D)) - int(Input.is_physical_key_pressed(KEY_A))
@@ -677,6 +696,8 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			if typeof(up_aim) == TYPE_VECTOR3:
 				_pin_action_aim(actor, up_aim, origin, 0.25)
 				_aim(actor, up_aim, origin)
+			if action == "cast_up" and actor.fire_ray_held_slot == "rmb":
+				actor.fire_ray_held_slot = ""
 			_end_attack(actor, true, "right" if action == "attack_up" else "left")
 			return true
 		"aim_release":
@@ -740,6 +761,8 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 				slot_world = get_parent() as Node3D
 			if slot_world == null:
 				return false
+			if actor.skill_for_slot(slot_key) == "fire_ray":
+				actor.fire_ray_held_slot = slot_key
 			SkillRunner.launch_slot(slot_world, actor, slot_key, slot_aim)
 			return true
 		"melee":
@@ -773,10 +796,19 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			if not throw_aim is Vector3 or not _aim(actor, throw_aim, origin):
 				return false
 			_pin_action_aim(actor, throw_aim, origin, 0.25)
-			return combat.begin_throw(action == "skill_f")
+			var is_sec := action == "skill_f"
+			if actor.skill_for(is_sec) == "fire_ray":
+				actor.fire_ray_held_slot = "g" if is_sec else "f"
+			return combat.begin_throw(is_sec)
 		"release_hook":
 			if not value is bool: return false
 			actor.skill_effects.grapple.release(value)
+			return true
+		"release_ray":
+			if typeof(value) == TYPE_STRING and (str(value).is_empty() or actor.fire_ray_held_slot == str(value)):
+				actor.fire_ray_held_slot = ""
+			elif value == null:
+				actor.fire_ray_held_slot = ""
 			return true
 		"dual_block":
 			if actor.downed or actor.rig.weapon != "dual" or typeof(value) != TYPE_VECTOR3:
@@ -803,6 +835,11 @@ func _perform(actor: Actor, action: String, value: Variant, origin: Variant = nu
 			if typeof(value) != TYPE_BOOL:
 				return false
 			actor.press_jump(value)
+			return true
+		"fly_ascend":
+			if typeof(value) != TYPE_BOOL:
+				return false
+			actor.fly_ascend = value and actor.skill_effects.fly_left > 0.0
 			return true
 		"crouch":
 			if typeof(value) != TYPE_BOOL:
@@ -949,9 +986,19 @@ func _input(event: InputEvent) -> void:
 		return
 	if active_actor == null:
 		return
-	if event is InputEventKey and not event.pressed and event.keycode in [KEY_F, KEY_G]:
-		var secondary: bool = event.keycode == KEY_G
-		if active_actor.skill_for(secondary) == "grapple_hook": _act("release_hook", secondary)
+	if event is InputEventKey and not event.pressed:
+		if event.keycode == KEY_SPACE:
+			if active_actor.fly_ascend:
+				_act("fly_ascend", false)
+		elif event.keycode in [KEY_F, KEY_G]:
+			var secondary: bool = event.keycode == KEY_G
+			var slot_k := "g" if secondary else "f"
+			if active_actor.skill_for(secondary) == "grapple_hook": _act("release_hook", secondary)
+			if active_actor.skill_for(secondary) == "fire_ray": _act("release_ray", slot_k)
+		elif event.keycode in [KEY_1, KEY_2, KEY_3, KEY_4]:
+			var num_slot := str(event.keycode - KEY_0)
+			if active_actor.skill_for_slot(num_slot) == "fire_ray":
+				_act("release_ray", num_slot)
 	if event is InputEventMouseButton and not event.pressed:
 		_mouse_release(event)
 
@@ -970,6 +1017,9 @@ func _command(event: InputEventKey) -> bool:
 		KEY_V:
 			_act("consume", "potion")
 		KEY_SPACE:
+			if actor.skill_effects.fly_left > 0.0:
+				_act("fly_ascend", true)
+				return true
 			var roll := event.shift_pressed or Input.is_physical_key_pressed(KEY_SHIFT)
 			var side := _strafe_axis() if roll else 0
 			if side != 0:
@@ -1133,7 +1183,7 @@ func _mouse_press(event: InputEventMouseButton) -> void:
 				_act("volley_down", vpayload, sample.origin)
 				if actor.combat.quiver_empty(): draw_refused.emit(local_peer_id)
 				return
-			if actor.rig.staff_active:
+			if actor.has_staff_cast():
 				_right_button = RightButton.CAST
 				_act("cast_down", {"aim": sample.point, "variant": ""}, sample.origin)
 				return
@@ -1258,10 +1308,14 @@ func _step_attack(actor: Actor, first_press := false, hand := "right") -> bool:
 	return started
 
 func hold_for_floor(actor: Actor) -> void:
+	actor.fire_ray_held_slot = ""
+	actor.fly_ascend = false
 	_end_attacks(actor)
 	actor.set_floor_pending(true)
 
 func leave_floor(actor: Actor) -> void:
+	actor.fire_ray_held_slot = ""
+	actor.fly_ascend = false
 	if actor == active_actor:
 		cancel_attack()
 	_end_attacks(actor)
@@ -1309,6 +1363,11 @@ func cancel_attack() -> void:
 	var guest_active: bool = is_instance_valid(active_actor) and not active_actor.authoritative \
 		and (active_actor.rig.extra_attack_rate > 1.01 or Time.get_ticks_msec() * 0.001 <= active_actor._local_action_until)
 	var tethered: bool = is_instance_valid(active_actor) and (active_actor.skill_effects.grapple.active or active_actor.skill_effects.remote_pull)
+	var ray_held: bool = is_instance_valid(active_actor) and not active_actor.fire_ray_held_slot.is_empty()
+	if ray_held:
+		_act("release_ray", "")
+	if is_instance_valid(active_actor) and active_actor.fly_ascend:
+		_act("fly_ascend", false)
 	if not _attack_held and _right_button == RightButton.UP and not bonus and not guest_active and not tethered: return
 	_attack_held = false
 	_right_button = RightButton.UP
@@ -1395,7 +1454,7 @@ func _step_predicted_attack(actor: Actor) -> void:
 					actor._mark_local_action(0.55)
 					if not use_tech:
 						_pick_local_combo_variant(rig, true)
-	if _right_button == RightButton.CAST and rig.staff_active:
+	if _right_button == RightButton.CAST and actor.has_staff_cast():
 		if rig.hands_ready_for_action():
 			var sample := aim_sample()
 			actor._apply_predicted_aim(sample["point"], sample["origin"])

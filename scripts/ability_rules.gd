@@ -174,6 +174,8 @@ static func item_id_for_row(item: Dictionary) -> String:
 
 
 static func default_starter_for_item(item_id: String, family: String) -> String:
+	if item_id == "staff_makeshift":
+		return ""
 	if STARTER_BY_ITEM.has(item_id):
 		return str(STARTER_BY_ITEM[item_id])
 	return str(STARTER_BY_FAMILY.get(family, ""))
@@ -368,13 +370,14 @@ const ITEM_DAMAGE := {
 	"dagger_iron": 14.0,
 	"staff_fire": 50.0,
 	"staff_bone": 50.0,
+	"staff_makeshift": 16.0,
 	"shield_buckler": 18.0,
 	"shield_kite": 18.0,
 	"shield_tower": 18.0,
 }
 const BOW_ITEMS := ["bow_short", "bow_recurve", "bow_long", "xbow_heavy", "xbow_auto", "bow_twig"]
 const SWORD_ITEMS := ["sword_short", "sword_arming", "sword_great"]
-const STAFF_ITEMS := ["staff_fire", "staff_bone"]
+const STAFF_ITEMS := ["staff_fire", "staff_bone", "staff_makeshift"]
 const SHIELD_ITEMS := ["shield_buckler", "shield_kite", "shield_tower"]
 ## A blade skill performed with an axe pays double. Ordinary swings and throws
 ## use normal weapon damage; this bonus belongs only to the skill.

@@ -394,7 +394,7 @@ func _build_switches() -> void:
 			_button(presets, "+1,000", "Button", _on_give_gold.bind(1000))
 			_button(presets, "+50,000", "Button", _on_give_gold.bind(50000))
 			_button(presets, "+999,999", "Button", _on_give_gold.bind(999999))
-			_note(_left, "Give any amount of gold to buy Lectern skills, Peddler gear, and rerolls (works in town and during runs).")
+			_note(_left, "Give any amount of gold to buy Peddler gear, Forge upgrades, supplies, and rerolls (works in town and during runs).")
 		"travel":
 			_head(_left, "THE RUN")
 			_button(_left, "TO HEARTHSTEAD", "DangerButton", _on_town)
@@ -423,7 +423,15 @@ func _build_switches() -> void:
 			go.disabled = _read_only()
 			floor_box.editable = not _read_only()
 			row.add_child(go)
-			_note(_left, "Forest 1–10  ·  Cave 11–20  ·  Black Sanctuary 21–30")
+			_note(_left, "5 Realms × 5 Floors (25-Floor Loop)  ·  Boss every 5th floor")
+			_head(_left, "JUMP TO REALM")
+			_button(_left, "THE BRIARWOOD", "Button", _on_goto_biome.bind("wilderness"))
+			_button(_left, "THE HOLLOW BENEATH", "Button", _on_goto_biome.bind("caves"))
+			_button(_left, "THE DROWNED CAUSEWAY", "Button", _on_goto_biome.bind("drowned_causeway"))
+			_button(_left, "THE PALE GORGE", "Button", _on_goto_biome.bind("pale_gorge"))
+			_button(_left, "BLACK SANCTUARY", "Button", _on_goto_biome.bind("sanctuary"))
+			_head(_left, "OPTIONAL BONUS ARENA")
+			_button(_left, "THE BLOOD PIT", "Button", _on_goto_detour.bind("arena"))
 		"gear":
 			_build_fitting_room()
 
@@ -574,12 +582,21 @@ func _on_next_level() -> void:
 
 
 func _on_next_boss() -> void:
-	var next_boss := (int(floor(float(_level()) / 10.0)) + 1) * 10
-	_say(_call("admin_goto_level", [maxi(10, next_boss)]))
+	var step := RunDirector.BOSS_EVERY
+	var next_boss := mini(RunDirector.FINAL_LEVEL, (int(floor(float(_level()) / float(step))) + 1) * step)
+	_say(_call("admin_goto_level", [maxi(step, next_boss)]))
 
 
 func _on_go_floor(box: SpinBox) -> void:
 	_say(_call("admin_goto_level", [int(box.value)]))
+
+
+func _on_goto_biome(target_biome: String) -> void:
+	_say(_call("admin_goto_biome", [target_biome]))
+
+
+func _on_goto_detour(detour_biome: String) -> void:
+	_say(_call("admin_goto_detour", [detour_biome]))
 
 
 func _equip_gear(item_id: String, slot: String) -> void:
@@ -627,7 +644,7 @@ func _readout_text() -> String:
 	if bool(director.is_client()):
 		return "A GUEST  ·  the arena is the host's; this window reads only."
 	if not bool(director.is_running()):
-		return "HEARTHSTEAD  ·  NO RUN LIVE\nGOLD        %d\nGOD MODE    %s\n\nEnter a gold amount on the left to fund Lectern skills or Peddler gear, or step through the portal to start a run." % [
+		return "HEARTHSTEAD  ·  NO RUN LIVE\nGOLD        %d\nGOD MODE    %s\n\nEnter a gold amount on the left to fund Peddler gear, or step through the portal to start a run." % [
 			int(director.gold()), "ON" if BodyScript.god_mode else "off"]
 	var state: Dictionary = director.state()
 	var lines: PackedStringArray = []

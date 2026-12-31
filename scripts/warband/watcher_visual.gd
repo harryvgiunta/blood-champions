@@ -129,6 +129,7 @@ var _band := -1
 ## Whether the last distance reading was inside `MobLod.POSE_NEAR`: a rig in a
 ## hall poses every other frame, one at arm's length every frame.
 var _near := true
+var _last_stride := 1
 var _parked := false
 var _mob # Optional for a detached visual; gameplay parents it under DevilMob._body.
 
@@ -275,10 +276,13 @@ func get_clip_name() -> String:
 func set_distance(distance: float) -> void:
 	var band := MobLod.band(distance)
 	var near := distance <= MobLod.POSE_NEAR
-	if band == _band and near == _near:
+	var is_boss := _mob != null and bool(_mob.get_meta(&"roguelite_boss", false))
+	var stride := MobLod.crowd_pose_stride(distance, band, is_boss)
+	if band == _band and near == _near and stride == _last_stride:
 		return
 	_band = band
 	_near = near
+	_last_stride = stride
 	_apply_clock()
 
 
@@ -298,9 +302,11 @@ func _apply_clock() -> void:
 	rig.set_gait_clock(not _parked and _band < 2)
 	# Past the shadow band the body is a figure across a room - a den asleep
 	# next door, a hunter still closing - and keeps its authored cycle on the mid
-	# tick budget's clock. Every blow and shot lands inside 30 m, on the full one.
-	rig.set_pose_stride(1 if _near else 2 if _band <= 0 else MobLod.MID_FRAMES)
-	rig.set_shadow_casting(not _parked and _band <= 0)
+	# tick budget's clock. Under heavy Level 50 crowds, adaptive stride & shadow
+	# trimming keep 50+ mobs smooth while bosses keep crisp detail.
+	rig.set_pose_stride(_last_stride)
+	var is_boss := _mob != null and bool(_mob.get_meta(&"roguelite_boss", false))
+	rig.set_shadow_casting(not _parked and (_band <= 0 and (is_boss or MobLod.crowd_count < 32)))
 
 
 # --- the fight --------------------------------------------------------------

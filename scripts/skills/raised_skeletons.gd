@@ -159,30 +159,44 @@ func enemies_near(at: Vector3, radius: float) -> Array[Node3D]:
 
 
 func _scan() -> void:
-	if cast == null or not is_instance_valid(cast) or _query == null:
+	if cast == null or not is_instance_valid(cast):
 		return
-	var origin: Vector3 = caster.global_position if is_instance_valid(caster) else global_position
-	_query.transform = Transform3D(Basis.IDENTITY, origin)
 	_targets.fill(null)
 	_scores.fill(INF)
+	var active_count := 0
 	for i in members.size():
 		var skel = members[i]
 		if skel != null and is_instance_valid(skel) and skel.alive:
 			_origins[i] = skel.get_aim_position()
-	for hit in get_world_3d().direct_space_state.intersect_shape(_query, 512):
-		var unit := hit.collider as Node3D
+			active_count += 1
+	if active_count == 0:
+		return
+	var pool: Array = []
+	if is_instance_valid(cast.run) and is_instance_valid(cast.run.director) and cast.run.director.has_method("live_mobs"):
+		pool = cast.run.director.live_mobs()
+	if pool.is_empty() and _query != null:
+		var origin: Vector3 = caster.global_position if is_instance_valid(caster) else global_position
+		_query.transform = Transform3D(Basis.IDENTITY, origin)
+		for hit in get_world_3d().direct_space_state.intersect_shape(_query, 256):
+			pool.append(hit.collider)
+	var range_sq := RANGE * RANGE
+	for raw_u in pool:
+		var unit := raw_u as Node3D
 		if unit == null or not cast.can_hit(unit):
 			continue
 		var at: Vector3 = cast.center(unit)
-		var penalty := RANGE * RANGE if unit.has_method("receive_training_hit") else 0.0
+		var penalty := range_sq if unit.has_method("receive_training_hit") else 0.0
 		for i in members.size():
 			var skel = members[i]
 			if skel == null or not is_instance_valid(skel) or not skel.alive:
 				continue
 			var d := _origins[i].distance_squared_to(at)
-			if d <= RANGE * RANGE and d + penalty < _scores[i] and _clear_line(_origins[i], at):
+			if d <= range_sq and d + penalty < _scores[i]:
 				_scores[i] = d + penalty
 				_targets[i] = unit
+	for i in members.size():
+		if _targets[i] != null and not _clear_line(_origins[i], cast.center(_targets[i])):
+			_targets[i] = null
 
 
 func _clear_line(a: Vector3, b: Vector3) -> bool:

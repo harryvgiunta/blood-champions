@@ -35,11 +35,13 @@ func expect(ok: bool, text: String) -> void:
 		failures += 1
 		push_error("BIOME_PROGRESSION: " + text)
 
-## Every next-level forward gate; optional Blood Arena & market portals are excluded.
+## Every next-level forward gate; optional detour & market portals are excluded.
 func gates() -> Array:
 	return run._props.filter(func(prop): return Props.prop_kind(prop) == "portal" \
 		and not bool(Props.payload_of(prop).get("market", false)) \
-		and not bool(Props.payload_of(prop).get("blood_arena", false)))
+		and not bool(Props.payload_of(prop).get("blood_arena", false)) \
+		and not bool(Props.payload_of(prop).get("biome_detour", false)) \
+		and not bool(Props.payload_of(prop).get("optional", false)))
 
 func blood_arena_portal() -> Node3D:
 	for prop in run._props:
@@ -64,18 +66,45 @@ func check_boards() -> void:
 	preview.biome_id = "arena" # A detour must never become the campaign biome.
 	for sample in 32:
 		preview.run_seed = sample * 104729 + 17
-		for next in range(1, 31):
-			var block := int((next - 1) / 10)
-			var destination: String = ["wilderness", "caves", "sanctuary"][block]
+		preview.run_biome_id = "wilderness"
+		preview.visited_biomes = ["wilderness"]
+		for next in range(1, Director.FINAL_LEVEL + 1):
+			var act_idx := int((next - 1) / Director.LEVELS_PER_ISLAND)
+			var is_transition := next > 1 and (next - 1) % Director.LEVELS_PER_ISLAND == 0
+			# Keep visited_biomes aligned with act_idx before checking each floor's board.
+			while preview.visited_biomes.size() > maxi(1, act_idx + (0 if is_transition else 1)):
+				preview.visited_biomes.pop_back()
+			if not is_transition and preview.visited_biomes.size() < act_idx + 1:
+				for b: String in Director.RUN_BIOMES:
+					if b not in preview.visited_biomes:
+						preview.visited_biomes.append(b)
+						preview.run_biome_id = b
+						break
 			var board := preview._gate_contracts(next)
-			expect(board == preview._gate_contracts(next), "single route gate is seeded and repeatable")
-			expect(board.size() == 1, "no gate-choice spam: floor %d stands one forward gate" % next)
-			var contract: Dictionary = board[0]
-			expect(contract.biome == destination, "floor %d stays locked to biome %s" % [next, destination])
-			expect(contract.chest.payout == Mods.PAYOUT_GEAR, "floor %d promises a PoE gear chest" % next)
-			expect(contract.chest.surface != Mods.CHEST_KEY, "gates never promise a Key chest")
-			expect(contract.kind == ("boss" if next % 10 == 0 else "combat"), "floor %d kind matches boss/combat cadence" % next)
-	expect(preview._gate_contracts(31).is_empty(), "there is no route beyond the Sanctuary boss")
+			expect(board == preview._gate_contracts(next), "route board is seeded and repeatable on floor %d" % next)
+			if is_transition:
+				var expected_choices := mini(2, Director.RUN_BIOMES.size() - preview.visited_biomes.size())
+				expect(board.size() == expected_choices, "biome transition floor %d offers %d unvisited biome portal(s) (got %d)" % [next, expected_choices, board.size()])
+				var seen_dest := {}
+				for c: Dictionary in board:
+					expect(c.biome in Director.RUN_BIOMES and c.biome not in preview.visited_biomes,
+						"branching floor %d offers only unvisited main biomes (%s)" % [next, str(c.biome)])
+					expect(not seen_dest.has(c.biome), "branching portals offer distinct destinations")
+					seen_dest[c.biome] = true
+					expect(bool(c.get("biome_choice", false)), "branching portal marks biome_choice=true")
+					expect(c.kind == "combat", "biome opener floor %d is combat" % next)
+				if not board.is_empty():
+					var picked: String = str(board[0].biome)
+					preview.visited_biomes.append(picked)
+					preview.run_biome_id = picked
+			else:
+				expect(board.size() == 1, "in-act floor %d stands one forward gate" % next)
+				var contract: Dictionary = board[0]
+				expect(contract.biome == preview.run_biome_id, "floor %d stays locked to biome %s" % [next, preview.run_biome_id])
+				expect(contract.chest.payout == Mods.PAYOUT_GEAR, "floor %d promises a PoE gear chest" % next)
+				expect(contract.chest.surface != Mods.CHEST_KEY, "gates never promise a Key chest")
+				expect(contract.kind == ("boss" if next % Director.BOSS_EVERY == 0 else "combat"), "floor %d kind matches 5-floor boss cadence" % next)
+	expect(preview._gate_contracts(Director.FINAL_LEVEL + 1).is_empty(), "there is no route beyond the 5th biome boss")
 	preview.free()
 
 func check_palette() -> void:
@@ -97,7 +126,7 @@ func check_palette() -> void:
 		var better := chest.duplicate()
 		better.tier = Mods.RARITY_LEGENDARY
 		expect(Props.gate_glow(better) == colour, "rarity never changes reward identity: " + reward)
-		for biome in ["wilderness", "caves", "arena"]:
+		for biome in ["wilderness", "caves", "arena", "drowned_causeway", "pale_gorge"]:
 			var portal := Props.portal(stand, Vector3.ZERO, biome, biome, promised)
 			var emblem := check_casting(portal.get_node("Model/Reward"))
 			var route := check_casting(portal.get_node("Model/Route"))
@@ -142,8 +171,9 @@ func mirror_state() -> void:
 	var before: Node = guest.stage
 	var previous_field := guest._floor_serial
 	guest.apply_event(event)
-	expect(guest.level == run.level and guest.biome_id == run.biome_id and guest.run_biome_id == run.run_biome_id,
-		"guest mirrors stage, detour and locked biome independently")
+	expect(guest.level == run.level and guest.biome_id == run.biome_id and guest.run_biome_id == run.run_biome_id
+		and guest.visited_biomes == run.visited_biomes,
+		"guest mirrors stage, detour, locked biome, and visited biome history independently")
 	expect(guest.stage_variation == run.stage_variation, "guest builds the host's exact shape")
 	expect(guest.active_contract == run.active_contract, "the guest inherits the chosen price and reward")
 	expect(guest.stage.floor_number == run.level and run.stage.floor_number == run.level,
@@ -193,12 +223,9 @@ func clear_encounter() -> void:
 				if is_instance_valid(mob) and mob.alive:
 					mob.take_damage(1.0e7, 1)
 			run.tick(0.01)
-	if Director.is_reward_chest_level(run.level):
-		expect(run.run_active and run.level_cleared and not run._owed_chests.is_empty(),
-			"actual encounter casualties stand the stage's owed rewards on milestone floor %d" % run.level)
-	else:
-		expect(run.run_active and run.level_cleared and run._owed_chests.is_empty(),
-			"actual encounter casualties clear non-milestone floor %d with no reward chests" % run.level)
+	# Verify every cleared floor stands an owed Skill Chest (plus gear chests on milestone/boss floors).
+	expect(run.run_active and run.level_cleared and not run._owed_chests.is_empty(),
+		"actual encounter casualties stand the stage's owed Skill Chest on floor %d" % run.level)
 
 func trade_at_camp() -> void:
 	var stalls := run._props.filter(func(prop): return Props.prop_kind(prop) == Props.PEDDLER)
@@ -237,7 +264,7 @@ func trade_at_camp() -> void:
 func claim_rewards() -> void:
 	var floor_number := run.level
 	var owed := run._owed_chests.keys()
-	var boss := floor_number in [10, 20, 30]
+	var boss := floor_number % Director.BOSS_EVERY == 0
 	var primary_owners: Array[int] = []
 	expect(not run._owed_chests.values().has(0), "bosses stand personal Warden's Hoards with no legacy shared Key chest")
 	expect(owed.size() >= 2 and gates().is_empty(), "both players must claim before the forward gate opens")
@@ -249,9 +276,13 @@ func claim_rewards() -> void:
 		var box := run.prop_for_serial(serial)
 		var payload := Props.payload_of(box)
 		var payout := str(payload.payout)
-		if str(payload.get("style", "")) != "mini":
+		if payout == Mods.PAYOUT_SKILLS:
+			expect(payload.get("offer_kind") == "skill", "every floor deals personal Skill Chests with 3 RNG options")
+		elif str(payload.get("style", "")) != "mini":
 			primary_owners.append(owner)
-		if boss:
+		if payout == Mods.PAYOUT_SKILLS:
+			pass
+		elif boss:
 			expect(payout == Mods.PAYOUT_GEAR and payload.get("offer_kind") == "gear",
 				"boss floors deal personal Legendary Warden's Hoard PoE gear chests")
 		else:
@@ -269,10 +300,13 @@ func claim_rewards() -> void:
 		var gold := run.gold()
 		run._open_chest(serial, actor)
 		if not offers.is_empty():
-			expect(run._owed_chests.has(serial) and gates().is_empty(), "opening a gear chest does not settle its choice")
-			expect(bool(run.choose_draft(owner, serial, pick_idx, chosen).ok), "the owner equips the offered PoE gear")
+			expect(run._owed_chests.has(serial) and not gates().is_empty(),
+				"touching a choice chest opens exit portals immediately while leaving its choice pending")
+			var claim_res: Dictionary = run.choose_draft(owner, serial, pick_idx, chosen)
+			expect(bool(claim_res.ok), "the owner claims the offered chest choice (floor=%d owner=%d payout=%s idx=%d id=%s msg=%s)" % [
+				floor_number, owner, payout, pick_idx, chosen, str(claim_res.get("message", ""))])
 			world.roguelite_hud.close_all()
-			if run.run_active:
+			if run.run_active and payout == Mods.PAYOUT_GEAR:
 				if str(gear.get("slot", "")) == "main":
 					expect(player.weapon_piece.get("uid") == chosen, "weapon offer equips onto weapon_piece")
 				else:
@@ -281,13 +315,12 @@ func claim_rewards() -> void:
 		expect(paid_gold > gold, "claim pays real gold")
 		expect(not run._owed_chests.has(serial), "a settled reward retires its debt")
 		if serial != owed.back():
-			run.advance_level()
-			if boss: run._finish_run(true)
-			expect(run.run_active and run.level == floor_number and gates().is_empty() and receipt.is_empty(),
-				"each remaining debt still blocks travel and victory")
+			expect(run.run_active and run.level == floor_number and not gates().is_empty() and receipt.is_empty(),
+				"portals remain open after first chest touch so players are never stuck waiting on extra chests")
 			if not run.run_active: return
-	for seat in [1, GUEST]:
-		expect(primary_owners.count(seat) == 1, "each player received one personal reward chest")
+	if Director.is_reward_chest_level(floor_number):
+		for seat in [1, GUEST]:
+			expect(primary_owners.count(seat) == 1, "each player received one personal gear reward chest")
 
 
 func execute() -> void:
@@ -343,25 +376,39 @@ func execute() -> void:
 	var cycle := {}
 	var last_stage: Node = null
 	var visited: Array[int] = []
-	for floor_number in range(1, 31):
+	var visited_realms: Array[String] = []
+	var bosses_slain: Dictionary = {}
+	for floor_number in range(1, Director.FINAL_LEVEL + 1):
 		if not run.run_active or not run.players.has(GUEST):
 			break
 		await physics_frame
 		await physics_frame
 		visited.append(run.level)
-		var campaign := "wilderness" if floor_number <= 10 else "caves" if floor_number <= 20 else "sanctuary"
-		var local_stage := (floor_number - 1) % 10 + 1
-		expect(run.level == floor_number and run.run_biome_id == campaign, "fixed global and local biome progress")
-		expect(not run.market_level and not run.shop_level and run.boss_level == (local_stage == 10),
-			"each biome has nine fights and a tenth-floor boss; the market is not counted")
-		if local_stage in [1, 10]:
-			expect(run.biome_id == campaign, "fixed stage cannot be a Blood Pit detour")
+		var local_stage := (floor_number - 1) % Director.LEVELS_PER_ISLAND + 1
+		var act_idx := int((floor_number - 1) / Director.LEVELS_PER_ISLAND)
+		if floor_number == 1:
+			expect(run.run_biome_id == "wilderness", "Loop 0 Floor 1 starts in The Briarwood")
+		if local_stage == 1:
+			expect(run.run_biome_id not in visited_realms, "act %d enters an unvisited biome (%s)" % [act_idx + 1, run.run_biome_id])
+			visited_realms.append(run.run_biome_id)
+		var campaign := run.run_biome_id
+		expect(run.level == floor_number and run.stage_index == act_idx and run.visited_biomes == visited_realms,
+			"global floor, act index, and visited biomes stay aligned on floor %d" % floor_number)
+		expect(not run.market_level and not run.shop_level and run.boss_level == (local_stage == Director.BOSS_EVERY),
+			"each biome has four combat floors and a fifth-floor boss; the market is not counted")
+		if local_stage in [1, Director.BOSS_EVERY]:
+			expect(run.biome_id == campaign, "opener and boss stages cannot be a Blood Pit detour")
 		expect(run.stage != last_stage, "every next stage replaces actual geometry")
 		last_stage = run.stage
 		mirror_state()
 		if run.boss_level:
 			var audio = root.get_node("Audio")
 			expect(audio.music_track == audio.BOSS_TRACK, "all boss floors use the game's boss theme")
+			for mob in run.live_mobs():
+				var bspec: Dictionary = run._mob_specs.get(mob.get_instance_id(), {})
+				if bool(bspec.get("boss", false)):
+					bosses_slain[campaign] = str(bspec.get("species", ""))
+					break
 		if run.biome_id == "sanctuary":
 			expect(run.stage.arena_layout.id == "black_sanctuary" and guest.stage.arena_layout.id == "black_sanctuary",
 				"the host and joining guest reach the Sanctuary on floor %d" % floor_number)
@@ -372,12 +419,20 @@ func execute() -> void:
 			for mob in run.live_mobs():
 				var spec: Dictionary = run._mob_specs[mob.get_instance_id()]
 				if spec.get("boss", false):
-					expect(spec.species in ["brimstone_ram", "ashen_gargoyle"], "the final boss belongs to the Caldera")
+					expect(spec.species in ["brimstone_ram", "ashen_gargoyle"], "the Caldera boss belongs to the Caldera")
 					var at: Vector3 = run._mob_events[str(mob.name)].at
 					var altar: Vector3 = run.stage.global_position
 					if mob is Director.FlyingScript:
 						altar.y += mob.flight_clearance()
-					expect(at.distance_to(altar) < 0.5, "the boss opens at the pentagram at its standing or flying height")
+					expect(at.distance_to(altar) < 0.5, "the Caldera boss opens at the pentagram at its standing or flying height")
+		elif run.biome_id == "drowned_causeway":
+			expect(run.stage.is_causeway() and guest.stage.is_causeway(), "host and guest mount Drowned Causeway on floor %d" % floor_number)
+			if run.boss_level:
+				expect(bosses_slain.get("drowned_causeway", "") == "sea_captain", "Drowned Causeway boss floor guarantees Rotten Sea Captain")
+		elif run.biome_id == "pale_gorge":
+			expect(run.stage.is_gorge() and guest.stage.is_gorge(), "host and guest mount Pale Gorge on floor %d" % floor_number)
+			if run.boss_level:
+				expect(bosses_slain.get("pale_gorge", "") == "glacier_sovereign", "Pale Gorge boss floor guarantees Glacier Sovereign")
 		else:
 			expect(run.stage_variation >= 0 and run.stage_variation < Director.FLOOR_SHAPES, "shape belongs to the rotation")
 			if last_shape.has(run.biome_id):
@@ -390,47 +445,49 @@ func execute() -> void:
 		clear_encounter()
 		if not run.run_active:
 			break
-		if Director.is_reward_chest_level(floor_number):
-			run.advance_level()
-			expect(run.level == floor_number, "uncounted reward claims prevent advance on floor %d" % floor_number)
-			claim_rewards()
-		else:
-			expect(run._owed_chests.is_empty(), "non-milestone floor %d stands no reward chest" % floor_number)
-		if floor_number == 6:
+		run.advance_level()
+		expect(run.level == floor_number, "uncounted reward claims prevent advance on floor %d" % floor_number)
+		claim_rewards()
+		if floor_number == 4:
 			trade_at_camp()
-		if floor_number == 11:
+		if floor_number == 6:
 			expect(bool(run.admin_stand_chests().ok), "the admin can re-deal a settled biome opener")
 			claim_rewards()
-		if floor_number == 30:
+		if floor_number == Director.FINAL_LEVEL:
 			break
 		var board := gates()
 		expect(market_portal() == null, "no separate market portal stands beside the forward gate")
-		if floor_number == 20:
-			run._finish_run(true)
-			expect(run.run_active and receipt.is_empty() and board.size() == 1,
-				"the settled Cave opens one Sanctuary gate instead of paying victory")
 		var next := floor_number + 1
-		expect(board.size() == 1, "every settled floor opens a single forward gate (floor %d -> %d)" % [floor_number, next])
+		var is_branch := (next - 1) % Director.LEVELS_PER_ISLAND == 0
+		var expected_gates := mini(2, Director.RUN_BIOMES.size() - visited_realms.size()) if is_branch else 1
+		expect(board.size() == expected_gates,
+			"floor %d -> %d opens %d forward gate(s) (got %d)" % [floor_number, next, expected_gates, board.size()])
 		if board.is_empty():
 			break
-		var selected: Dictionary = Props.payload_of(board[0]).contract
+		# Pick the second choice on Act 2->3 so both portal slots are exercised!
+		var pick_gate_idx := 1 if (is_branch and board.size() >= 2 and act_idx == 1) else 0
+		var selected: Dictionary = Props.payload_of(board[pick_gate_idx]).contract
 		for gate in board:
 			var payload := Props.payload_of(gate)
-			expect(gate.get_node("Model").glow == Props.gate_glow(payload), "live gate model displays its real reward")
-			if next in [21, 30]:
-				expect(payload.title == "BLACK SANCTUARY", "the Sanctuary entry and final gate name their destination")
+			expect(gate.get_node("Model").glow == Props.gate_glow(payload), "live gate model displays its real reward/biome glow")
 		var forged := selected.duplicate(true)
 		forged.chest["tier"] = "forged"
 		run._advance(str(selected.biome), forged, false)
 		expect(run.level == floor_number, "a fabricated contract cannot authorize travel")
-		var forbidden := "wilderness" if next > 10 else "caves"
-		run.advance_level(forbidden)
-		expect(run.level == floor_number, "an arbitrary absent biome cannot be chosen")
-		if next % 10 in [0, 1]:
+		var offered_set := board.map(func(g): return str(Props.payload_of(g).get("biome", "")))
+		var forbidden := ""
+		for b: String in Director.RUN_BIOMES:
+			if b not in offered_set:
+				forbidden = b
+				break
+		if not forbidden.is_empty():
+			run.advance_level(forbidden)
+			expect(run.level == floor_number, "an arbitrary absent biome cannot be chosen")
+		if next % Director.LEVELS_PER_ISLAND in [0, 1]:
 			expect(blood_arena_portal() == null, "boss and biome transitions never spawn an optional Blood Arena portal")
 			run.advance_level("arena")
 			expect(run.level == floor_number, "fixed stages reject arbitrary Blood Pit requests")
-		if floor_number in [1, 19, 20, 29]:
+		if floor_number in [1, 5, 10, 20, 24]:
 			var retained: Node = run.stage
 			run._advance(str(selected.biome), selected, true)
 			expect(run.is_preparing() and run.stage == retained and run.level == floor_number,
@@ -441,21 +498,33 @@ func execute() -> void:
 			expect(not run.is_preparing(), "prepared gate commits")
 		else:
 			run._advance(str(selected.biome), selected, false)
-	expect(visited == range(1, 31), "the real lifecycle visits all thirty stages")
+	expect(visited == range(1, Director.FINAL_LEVEL + 1), "the real lifecycle visits all twenty-five stages")
+	var sorted_visited := visited_realms.duplicate()
+	sorted_visited.sort()
+	var sorted_all := Director.RUN_BIOMES.duplicate()
+	sorted_all.sort()
+	expect(sorted_visited == sorted_all, "a full 25-floor run visits all 5 biomes with zero repeats (%s)" % str(visited_realms))
+	expect(bosses_slain.size() == 5 and bosses_slain.get("wilderness") == "the_lich"
+		and bosses_slain.get("drowned_causeway") == "sea_captain"
+		and bosses_slain.get("pale_gorge") == "glacier_sovereign",
+		"all 5 signature biome bosses were fought (%s)" % str(bosses_slain))
 	var final_gates := gates()
 	var has_victory_gate := false
 	var has_loop_gate := false
+	var loop_target_biome := ""
 	for fg in final_gates:
 		var fp := Props.payload_of(fg)
 		if bool(fp.get("victory", false)):
 			has_victory_gate = true
 		if bool(fp.get("loop_advance", false)) and int(fp.get("target_loop", 0)) == 1:
 			has_loop_gate = true
-	expect(run.run_active and final_gates.size() == 2 and has_victory_gate and has_loop_gate,
-		"the final boss Warden's Hoard claim opens both Claim Victory and Begin Loop 1 portals")
+			loop_target_biome = str(fp.get("biome", ""))
+	expect(run.run_active and final_gates.size() == 2 and has_victory_gate and has_loop_gate
+		and loop_target_biome in Director.RUN_BIOMES and loop_target_biome != run.run_biome_id,
+		"the 5th biome boss opens Claim Victory and Begin Loop 1 (targeting a fresh random biome '%s')" % loop_target_biome)
 	expect(run.claim_victory(), "stepping through the Victory portal settles victory")
-	expect(not run.run_active and receipt.get("reason") == "victory" and receipt.get("level") == 30,
-		"the Victory portal ends the expedition in victory")
+	expect(not run.run_active and receipt.get("reason") == "victory" and receipt.get("level") == Director.FINAL_LEVEL,
+		"the Victory portal ends the expedition in victory at floor %d" % Director.FINAL_LEVEL)
 	expect(run.stage == null and gates().is_empty(), "victory leaves no further ground or portal")
 	expect("Victory" in world.roguelite_hud._recap_title.text, "victory has its own visible outcome")
 	if not receipt.is_empty():

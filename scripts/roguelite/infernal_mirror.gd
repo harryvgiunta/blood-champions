@@ -14,6 +14,10 @@ const OcularAttack = preload("res://scripts/ocular_attack.gd")
 const Ember = preload("res://scripts/sanctuary_ember.gd")
 const Magma = preload("res://scripts/roguelite/magma_mark.gd")
 const LichSpells = preload("res://scripts/warband/lich_spells.gd")
+const AbyssalAcid = preload("res://scripts/abyssal_acid.gd")
+const FrostLanceWall = preload("res://scripts/frost_lance_wall.gd")
+const SeaCaptainSpells = preload("res://scripts/sea_captain_spells.gd")
+const GlacierSovereignSpells = preload("res://scripts/glacier_sovereign_spells.gd")
 const ORDER := {"begin": 1, "release": 2, "land": 3, "contact": 3, "echo": 3, "end": 4, "cancel": 5}
 # Leave room for a patch or a missile from an earlier cast to finish after a
 # new windup. Retain terminal stamps, not just live nodes: a replay of an
@@ -80,8 +84,12 @@ func receive(parent: Node3D, event: Dictionary, age_seconds: float = 0.0) -> voi
 	var book := bool(event.get("book", false))
 	var ocular := spell.begins_with("ocular_")
 	var ember := spell == Ember.ID
-	var magma := spell == Magma.WAKE or spell == Magma.POOL
+	var magma := Magma.IDS.has(spell)
 	var lich := spell.begins_with("lich_")
+	var tideborn := AbyssalAcid.IDS.has(spell)
+	var frostbound := FrostLanceWall.IDS.has(spell)
+	var captain := SeaCaptainSpells.IDS.has(spell)
+	var sovereign := GlacierSovereignSpells.IDS.has(spell)
 	if ocular and not OcularAttack.IDS.has(spell.trim_prefix("ocular_")): return
 	if lich and not LichSpells.IDS.has(spell): return
 	if book and not GrimoireSpell.IDS.has(spell): return
@@ -91,7 +99,7 @@ func receive(parent: Node3D, event: Dictionary, age_seconds: float = 0.0) -> voi
 		return
 	if cue == "contact" and not book and not ocular and not ember: return
 	var at: Vector3 = event.get("at", Vector3.INF)
-	if rank <= 3 and ((row.is_empty() and not sonar and not ocular and not ember and not magma and not lich) or not at.is_finite()):
+	if rank <= 3 and ((row.is_empty() and not sonar and not ocular and not ember and not magma and not lich and not tideborn and not frostbound and not captain and not sovereign) or not at.is_finite()):
 		return
 	if not _mobs.has(mob):
 		_mobs[mob] = {"latest": 0, "casts": {}}
@@ -166,6 +174,24 @@ func receive(parent: Node3D, event: Dictionary, age_seconds: float = 0.0) -> voi
 	var age := maxf(age_seconds, 0.0)
 	if magma:
 		slot["node"] = Magma.draw(parent, event, age)
+		slot["tail"] = spell in [Magma.SHOCKWAVE, Magma.ERUPTION, Magma.POOL]
+		return
+	if tideborn:
+		slot["node"] = AbyssalAcid.mirror(parent, event, age)
+		slot["tail"] = spell in [AbyssalAcid.SHOCKWAVE, AbyssalAcid.ACID, AbyssalAcid.BREACH]
+		return
+	if frostbound:
+		slot["node"] = FrostLanceWall.mirror(parent, event, age)
+		slot["tail"] = spell in [FrostLanceWall.SHATTER, FrostLanceWall.WHIP, FrostLanceWall.QUAKE, FrostLanceWall.AVALANCHE] \
+			or (spell == FrostLanceWall.LANCE and cue == "land")
+		return
+	if captain:
+		slot["node"] = SeaCaptainSpells.mirror(parent, event, age)
+		slot["tail"] = true
+		return
+	if sovereign:
+		slot["node"] = GlacierSovereignSpells.mirror(parent, event, age)
+		slot["tail"] = true
 		return
 	if lich:
 		slot["node"] = LichSpells.mirror(parent, event, age)

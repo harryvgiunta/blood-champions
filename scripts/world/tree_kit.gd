@@ -152,6 +152,11 @@ static func trunk_footprint(variant: Dictionary, scale: float) -> float:
 	return trunk_radius_at(variant, 0.0) * scale
 
 
+## Horizontal reach of the sculpted surface root buttresses at this scale.
+static func root_spread(variant: Dictionary, scale: float) -> float:
+	return maxf(1.35, float(variant.get("base_radius", 0.35)) * 3.25 * scale)
+
+
 ## The bark a body meets, as collision: one cylinder on the trunk's own footprint.
 ##
 ## The species table's taper is the tube *before* its flare, and a trunk mesh's own
@@ -211,9 +216,12 @@ static func _build_trunk(rng: RandomNumberGenerator, dims: Dictionary, form: Str
 	var crown_height: float = dims["crown_height"]
 	var crown_base: float = dims["crown_base"]
 
-	# Six rings: a flared root ring, a nearly straight lower trunk, then a taper.
+	# Subterranean root collar + six trunk rings: extends 1.15 m below ground so
+	# trunks seated on sloped woodland hillsides never hover or show an open base.
 	var path := PackedVector3Array()
 	var radii := PackedFloat32Array()
+	path.append(Vector3(0.0, -1.15, 0.0))
+	radii.append(base_radius * (1.0 + TRUNK_FLARE) * 1.38)
 	for ring_index in range(TRUNK_RINGS):
 		var t := float(ring_index) / float(TRUNK_RINGS - 1)
 		var y := _ring_height(ring_index, trunk_height)
@@ -221,7 +229,9 @@ static func _build_trunk(rng: RandomNumberGenerator, dims: Dictionary, form: Str
 		radii.append(base_radius * _ring_taper(t, form) * _ring_flare(y))
 	# Deadwood is grey heartwood between peat-brown bark strips, not birch white.
 	var bark := Color("897b65") if form == "snag" else Color.WHITE
-	_add_tube(st, path, radii, TRUNK_SIDES, true, BARK_UV_METRES, bark)
+	_add_tube(st, path, radii, TRUNK_SIDES, true, BARK_UV_METRES, bark, true)
+	# Sculpted gnarled surface root buttresses gripping outward into earth.
+	_add_roots(st, rng, base_radius, form, bark)
 	var tips: Array[Vector3] = []
 	var rotation := rng.randf_range(0.0, TAU)
 	var count := 3 if form == "birch" else rng.randi_range(4, 5)
@@ -516,7 +526,7 @@ static func _vertex(st: SurfaceTool, point: Vector3, normal: Vector3, uv: Vector
 ## once around and every 2 m along the tube, normals are radial. `cap_end` fans
 ## the tip closed so bark never shows a see-through hole.
 static func _add_tube(st: SurfaceTool, path: PackedVector3Array, radii: PackedFloat32Array,
-		sides: int, cap_end: bool, uv_metres: float, colour: Color) -> void:
+		sides: int, cap_end: bool, uv_metres: float, colour: Color, earth_stain: bool = false) -> void:
 	var ring_count := path.size()
 	if ring_count < 2 or radii.size() != ring_count or sides < 3:
 		return
@@ -572,12 +582,16 @@ static func _add_tube(st: SurfaceTool, path: PackedVector3Array, radii: PackedFl
 			var a1 := ring_a[next]
 			var b0 := ring_b[side]
 			var b1 := ring_b[next]
+			var ca0 := _stain_colour(colour, a0.y) if earth_stain else colour
+			var ca1 := _stain_colour(colour, a1.y) if earth_stain else colour
+			var cb0 := _stain_colour(colour, b0.y) if earth_stain else colour
+			var cb1 := _stain_colour(colour, b1.y) if earth_stain else colour
 			_add_triangle(st, a0, a1, b0, normals_a[side], normals_a[next], normals_b[side],
 				uvs_a[side], uvs_a[next], uvs_b[side],
-				zero_wind, zero_wind, zero_wind, colour, colour, colour)
+				zero_wind, zero_wind, zero_wind, ca0, ca1, cb0)
 			_add_triangle(st, a1, b1, b0, normals_a[next], normals_b[next], normals_b[side],
 				uvs_a[next], uvs_b[next], uvs_b[side],
-				zero_wind, zero_wind, zero_wind, colour, colour, colour)
+				zero_wind, zero_wind, zero_wind, ca1, cb1, cb0)
 
 	if cap_end:
 		var last_ring: PackedVector3Array = rings[ring_count - 1]
@@ -591,6 +605,38 @@ static func _add_tube(st: SurfaceTool, path: PackedVector3Array, radii: PackedFl
 				tangent, tangent, tangent,
 				center_uv, last_uvs[side], last_uvs[next],
 				zero_wind, zero_wind, zero_wind, colour, colour, colour)
+
+
+static func _stain_colour(base: Color, y: float) -> Color:
+	if y >= 1.45:
+		return base
+	var t := clampf((y - 0.05) / 1.40, 0.0, 1.0)
+	var damp := Color(base.r * 0.54, base.g * 0.56, base.b * 0.44, base.a)
+	return damp.lerp(base, smoothstep(0.0, 1.0, t))
+
+
+static func _add_roots(st: SurfaceTool, rng: RandomNumberGenerator, base_radius: float,
+		form: String, bark: Color) -> void:
+	var root_count := 5 if form == "broadleaf" else 4
+	var phase := rng.randf_range(0.0, TAU)
+	var reach_lo := 2.1 if form == "broadleaf" else (1.85 if form == "conifer" else 1.95)
+	var reach_hi := 2.95 if form == "broadleaf" else (2.55 if form == "conifer" else 2.70)
+	var start_hi := 0.88 if form == "broadleaf" else (0.68 if form == "conifer" else 0.58)
+	for i in root_count:
+		var ang := phase + TAU * float(i) / float(root_count) + rng.randf_range(-0.24, 0.24)
+		var dir := Vector3(cos(ang), 0.0, sin(ang))
+		var side := Vector3(-dir.z, 0.0, dir.x)
+		var reach := base_radius * rng.randf_range(reach_lo, reach_hi)
+		var bend := side * reach * rng.randf_range(-0.20, 0.20)
+		var y0 := clampf(base_radius * rng.randf_range(1.10, 1.75), 0.34, start_hi)
+		var p0 := dir * (base_radius * 0.42) + Vector3(0.0, y0, 0.0)
+		var p1 := dir * (base_radius * 1.08 + reach * 0.22) + bend * 0.45 + Vector3(0.0, y0 * 0.28, 0.0)
+		var p2 := dir * (reach * 0.84) + bend + Vector3(0.0, rng.randf_range(-0.10, 0.02), 0.0)
+		var p3 := dir * (reach * 1.08) + bend * 1.12 + Vector3(0.0, -1.28, 0.0)
+		var r0 := base_radius * rng.randf_range(0.48, 0.60)
+		_add_tube(st, PackedVector3Array([p0, p1, p2, p3]),
+			PackedFloat32Array([r0, r0 * 0.72, r0 * 0.42, r0 * 0.16]),
+			5, true, BARK_UV_METRES, bark.darkened(0.08), true)
 
 
 static func _spine_at(y: float, dims: Dictionary) -> Vector3:

@@ -145,7 +145,9 @@ class Dressing extends MeshInstance3D:
 				var hands := int(rig.call(&"armor_piece", "hands"))
 				if chest == Armor.SET_IDS.find("cloth"):
 					sleeve = 2.06
-				elif hands == Armor.SET_IDS.find("leather") or chest in [Armor.SET_IDS.find("mail"), Armor.SET_IDS.find("plate")]:
+				elif hands == Armor.SET_IDS.find("leather") or chest in [Armor.SET_IDS.find("mail"), Armor.SET_IDS.find("plate"),
+						Armor.SET_IDS.find("briarwood"), Armor.SET_IDS.find("hollow"),
+						Armor.SET_IDS.find("sanctuary"), Armor.SET_IDS.find("causeway"), Armor.SET_IDS.find("gorge")]:
 					sleeve = 1.30
 				elif hands == Armor.SET_IDS.find("makeshift"):
 					sleeve = 1.18

@@ -58,6 +58,27 @@ const ROLES := {
 	"Makeshift_Leather": {"role": ROLE_HIDE},
 	"Makeshift_Bone": {"role": ROLE_BONE},
 	"Makeshift_Antler": {"role": ROLE_BONE},
+	# Biome unique armor sets (Briarwood, Hollow Beneath, Black Sanctuary, Drowned Causeway, Pale Gorge)
+	"M_Briar_Bark": {"role": ROLE_PLATE},
+	"M_Briar_Cloth": {"role": ROLE_CLOTH},
+	"M_Briar_Brass": {"role": ROLE_FITTINGS},
+	"M_Briar_Bone": {"role": ROLE_BONE},
+	"M_Hollow_Basalt": {"role": ROLE_PLATE},
+	"M_Hollow_Hide": {"role": ROLE_LEATHER},
+	"M_Hollow_Glow": {"role": ROLE_FITTINGS},
+	"M_Hollow_Bone": {"role": ROLE_BONE},
+	"M_Sanc_Obsidian": {"role": ROLE_PLATE},
+	"M_Sanc_Gold": {"role": ROLE_FITTINGS},
+	"M_Sanc_Ember": {"role": ROLE_STEEL},
+	"M_Sanc_Velvet": {"role": ROLE_CLOTH},
+	"M_Cause_Iron": {"role": ROLE_PLATE},
+	"M_Cause_Coat": {"role": ROLE_CLOTH},
+	"M_Cause_Brass": {"role": ROLE_FITTINGS},
+	"M_Cause_Coral": {"role": ROLE_BONE},
+	"M_Gorge_Crystal": {"role": ROLE_STEEL},
+	"M_Gorge_Steel": {"role": ROLE_PLATE},
+	"M_Gorge_Fur": {"role": ROLE_CLOTH},
+	"M_Gorge_Trim": {"role": ROLE_FITTINGS},
 }
 const PIECES := {"head": 0, "chest": 1, "hands": 2, "legs": 3, "feet": 4}
 ## The sets a surcoat goes over.

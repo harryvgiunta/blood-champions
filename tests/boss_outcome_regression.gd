@@ -38,8 +38,8 @@ func bow_phase(shooter, phase_name: String) -> bool:
 	return false
 
 func fight(biome: String, peer: int) -> void:
-	# Stand on the actual encounter, without playing nine unrelated floors.
-	run._enter_level(10, 0, biome, {}, null)
+	# Stand on the actual Act 1 boss encounter (Floor 5), without playing four unrelated floors.
+	run._enter_level(Director.BOSS_EVERY, 0, biome, {}, null)
 	await physics_frame
 	await physics_frame
 	run.tick(6.0) # the pit queues its duellist; all three gates have a live brood
@@ -125,10 +125,10 @@ func fight(biome: String, peer: int) -> void:
 	run.tick(20.0)
 	expect(run.gold() == gold and run.keys_earned == keys and int(meta.keys) == bank and debts == run._owed_chests,
 		biome + ": waiting neither pays the bounty nor deals another chest")
-	expect(not debts.values().has(0) and debts.size() == run.player_peers().size() and gates() == 0,
-		biome + ": personal Warden's Hoards stand with no legacy shared Key chest")
+	expect(not debts.values().has(0) and debts.size() == run.player_peers().size() * 3 and gates() == 0,
+		biome + ": personal Skill Chest + Boss Ascension Chest + Warden's Hoard stand with no legacy shared Key chest")
 	run.advance_level("caves")
-	expect(run.level == 10, biome + ": travel refused while a soul is owed")
+	expect(run.level == Director.BOSS_EVERY, biome + ": travel refused while no chest has been touched")
 	var claim_order := debts.keys()
 	if peer == GUEST:
 		expect(run.players[1].body.downed, "defeat did not bypass the first-lid revive")
@@ -140,7 +140,7 @@ func fight(biome: String, peer: int) -> void:
 			host.global_position = host_box.global_position + Vector3.RIGHT
 			run._open_chest(host_serial, host)
 			expect(run._owed_chests.has(host_serial), "a downed host cannot open their own boss hoard")
-		# Order the living guest's hoard first so opening revives the downed host.
+		# Order a living guest's chest first so opening revives the downed host.
 		var guest_serial: Variant = debts.find_key(GUEST)
 		if guest_serial != null:
 			claim_order.erase(guest_serial)
@@ -156,26 +156,31 @@ func fight(biome: String, peer: int) -> void:
 			stranger.global_position = box.global_position + Vector3.RIGHT
 			run._open_chest(serial, stranger)
 			expect(run._owed_chests.has(serial), "another seat cannot spend the boss hoard")
-		if payload.payout == Director.Mods.PAYOUT_GEAR or str(payload.get("style", "")) == "elite":
+		if payload.payout == Director.Mods.PAYOUT_GEAR:
 			hoards.append(owner)
 		actor.global_position = box.global_position + Vector3.BACK
 		run._open_chest(serial, actor)
-		if str(payload.get("offer_kind", "")) == "gear":
+		var kind_offer := str(payload.get("offer_kind", ""))
+		if kind_offer in ["gear", "skill"]:
 			var offers: Array = run._offers_for(serial, owner)
 			if not offers.is_empty():
 				run.choose_draft(owner, serial, 0, str(offers[0]))
 		expect(not run._owed_chests.has(serial), "one eligible opener settles this reward")
 		if peer == GUEST: expect(not run.players[1].body.downed, "the first real claim revives the host")
-		if not run._owed_chests.is_empty():
-			run.advance_level("caves")
-			expect(run.level == 10 and gates() == 0, "one unclaimed reward still seals travel")
 	hoards.sort()
 	expect(hoards == run.player_peers(), biome + ": each player gets exactly one personal Warden's Hoard")
-	expect(gates() == 1, biome + ": one Cave transition after all claims")
-	run.advance_level("wilderness")
-	expect(run.level == 10, "arbitrary biome travel is refused")
-	run.advance_level("caves")
-	expect(run.level == 11 and run.stage_index == 1 and run.biome_id == "caves" and not run.boss_level, biome + ": Cave is playable")
+	expect(gates() == 2, biome + ": two branching unvisited biome portals stand after Act 1 boss")
+	var offered_biomes: Array[String] = []
+	for prop in run._props:
+		if Props.prop_kind(prop) == "portal" and not bool(Props.payload_of(prop).get("market", false)):
+			offered_biomes.append(str(Props.payload_of(prop).get("biome", "")))
+	expect(offered_biomes.size() == 2 and offered_biomes[0] != offered_biomes[1], biome + ": branching portals offer two distinct unvisited biomes")
+	var forbidden := "wilderness" if "wilderness" not in offered_biomes else "arena"
+	run.advance_level(forbidden)
+	expect(run.level == Director.BOSS_EVERY, "arbitrary unoffered biome travel is refused")
+	var next_biome: String = offered_biomes[0]
+	run.advance_level(next_biome)
+	expect(run.level == Director.BOSS_EVERY + 1 and run.stage_index == 1 and run.biome_id == next_biome and not run.boss_level, biome + ": chosen branching biome is playable")
 
 # A guest writes its own bank only for a new, live-field receipt. The host
 # has already exercised the economic producer with real arrow casualties.

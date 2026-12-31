@@ -187,8 +187,8 @@ func check_hollow(run: RunDirector) -> void:
 	check(run._roster == expected and opened >= 1 and opened < expected.size()
 		and opened_specs == expected_opening and run._queue == remaining,
 		"opening fraction arrives at entry with remaining bats and spider queued (%d/%d)" % [opened, expected.size()])
-	check(run._brood.total == roundi(36 * run._floor_population(11)) and not run._brood.beat_due(1.0) and run._brood.beat_due(0.5)
-		and not run._brood.beat_due(1.0), "slower initial and repeat nest beats preserve the full hatch")
+	check(run._brood.total == roundi(36 * run._floor_population(11) * 0.65) and not run._brood.beat_due(1.0) and run._brood.beat_due(0.5)
+		and not run._brood.beat_due(1.0), "slower initial and repeat nest beats preserve the shortened hatch")
 	var loot_state := run._rng.state
 	var warn_wait := maxf(0.1, float(run._spawn_clock) - 0.1)
 	run._tick_spawn(warn_wait)

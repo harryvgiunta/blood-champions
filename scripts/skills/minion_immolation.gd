@@ -137,6 +137,8 @@ static func clear(minion_body: Node3D) -> void:
 func _ready() -> void:
 	_overlap.collision_mask = 2
 	_overlap.shape = _sphere
+	# Stagger burn-tick phase across minions so 20+ minions never fire AoE ticks on the same frame!
+	_tick_clock = fmod(float(absi(get_instance_id()) % 15) * (TICK_INTERVAL / 15.0), TICK_INTERVAL)
 	_build_visual()
 	_sync_radius(active_radius)
 	_apply_coat()
@@ -200,7 +202,7 @@ func _build_visual() -> void:
 
 	# 3. Trailing rising ember sparks (packed once so every minion shares resources).
 	if _ember_scene == null:
-		_embers = Fire.embers(self, 0.55, 0.42, 14)
+		_embers = Fire.embers(self, 0.55, 0.42, 6)
 		_embers.name = "ImmolationEmbers"
 		_embers.local_coords = false
 		_embers.lifetime = 0.55
@@ -268,7 +270,12 @@ func _ensure_coat() -> void:
 
 
 func _apply_coat() -> void:
+	# Skip full-rig material_overlay on crowd minions (Boys & Skeletons) so 20+
+	# burning minions don't double every skinned draw call; their torso flames,
+	# crown flames, ember halo, and burn aura ring already read clearly!
 	if not is_instance_valid(minion):
+		return
+	if minion.get("is_boy") == true or minion.is_in_group("raised_skeletons"):
 		return
 	var rig = minion.get("rig")
 	if not is_instance_valid(rig):
@@ -336,17 +343,27 @@ func _burn_tick(step_dt: float, radius: float) -> void:
 	var source_id: int = int(combat.source_id) if is_instance_valid(combat) else int(caster.get("slot"))
 	var origin: Vector3 = minion.global_position
 	var max_dy := maxf(2.8, radius * 0.7)
+	var radius_sq := radius * radius
 
-	_sphere.radius = radius + 1.0
-	_overlap.transform = Transform3D(Basis.IDENTITY, origin + Vector3.UP * 0.9)
-	var seen := {}
-	for entry in space.intersect_shape(_overlap, 256):
-		var cid: int = int(entry.collider_id)
-		if seen.has(cid):
+	var pool: Array = []
+	if has_director and run.director.has_method("live_mobs"):
+		pool = run.director.live_mobs()
+	if pool.is_empty():
+		_sphere.radius = radius + 1.0
+		_overlap.transform = Transform3D(Basis.IDENTITY, origin + Vector3.UP * 0.9)
+		var seen := {}
+		for entry in space.intersect_shape(_overlap, 256):
+			var cid: int = int(entry.collider_id)
+			if seen.has(cid):
+				continue
+			seen[cid] = true
+			pool.append(entry.collider)
+	for raw_u in pool:
+		var unit := raw_u as Node3D
+		if unit == null or not is_instance_valid(unit) or unit == caster or unit == minion or unit.is_queued_for_deletion():
 			continue
-		seen[cid] = true
-		var unit := entry.collider as Node3D
-		if unit == null or unit == caster or unit == minion or unit.is_queued_for_deletion():
+		var diff := unit.global_position - origin
+		if (diff.x * diff.x + diff.z * diff.z) > radius_sq or absf(diff.y) > max_dy:
 			continue
 		var is_ally := false
 		for grp: StringName in ALLY_GROUPS:
@@ -354,9 +371,6 @@ func _burn_tick(step_dt: float, radius: float) -> void:
 				is_ally = true
 				break
 		if is_ally:
-			continue
-		var diff := unit.global_position - origin
-		if Vector2(diff.x, diff.z).length() > radius or absf(diff.y) > max_dy:
 			continue
 		if unit.has_method("receive_training_hit"):
 			unit.receive_training_hit(origin.direction_to(unit.global_position), tick_base)

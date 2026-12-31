@@ -36,6 +36,7 @@ window/size/resizable=true
 ; numbering, the authority's acknowledgement and the interpolation delays are
 ; all counted in these ticks, so a 144 Hz client and a 60 Hz host must agree.
 common/physics_ticks_per_second=60
+common/max_physics_steps_per_frame=2
 
 [editor]
 ; The 4.7.2 headless importer can corrupt the concurrent audio import queue
@@ -57,6 +58,8 @@ limits/spatial_indexer/threaded_cull_minimum_instances=8192
 ; Native resolution and mipmapped detail; avoid the extra multisample target
 ; and full-screen resolve. Small silhouettes use the imported mesh LODs.
 anti_aliasing/quality/msaa_3d=0
-mesh_lod/lod_change/threshold_pixels=2.0
+mesh_lod/lod_change/threshold_pixels=4.0
+lights_and_shadows/directional_shadow/size=1024
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=0
 environment/defaults/default_clear_color=Color(0.12, 0.19, 0.22, 1)
 

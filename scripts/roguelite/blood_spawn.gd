@@ -20,6 +20,7 @@ const Elements = preload("res://scripts/elements.gd")
 const Brood = preload("res://scripts/roguelite/blood_spawn_brood.gd")
 const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
 const Combat = preload("res://scripts/combat.gd")
+const VoiceEmitter = preload("res://scripts/audio/voice_emitter.gd")
 
 const RADIUS := Brood.BASE_RADIUS
 const HEIGHT := Brood.BASE_HEIGHT
@@ -108,6 +109,7 @@ var phase_seed := 0
 var matriarch := false
 var hatchling := false
 var body_size := 1.0
+var _voice: VoiceEmitter
 var _litter: Brood.Litter
 var _brood_spent := false
 var _born := 0
@@ -277,6 +279,7 @@ func _ready() -> void:
 		_stroke_seconds = _stroke.seconds
 	add_to_group("blood_spawn")
 	add_to_group(Senses.GROUP)
+	_voice = VoiceEmitter.create("blood_spawn", self, false, int(phase_seed * 1000.0))
 	collision_layer = 0 if replica else 2
 	collision_mask = 0 if replica else (1 | 2 | 4)
 	floor_snap_length = 0.24
@@ -417,6 +420,8 @@ func _enter(next: String) -> void:
 		_prey = null
 		_charge_left = 0.0
 	state = next
+	if not replica and _voice != null and next in ["STROKE", "BITE", "FUSE"]:
+		_voice.say("attack")
 	if next not in ["MAW_LOAD", "MAW_OPEN"]:
 		_clear_birth_fx()
 	_age = 0.0
@@ -1103,6 +1108,8 @@ func take_damage(amount: float, source_id: int, headshot := false) -> void:
 	CombatReceipts.record_damage(self, get_aim_position(), paid, source_id, headshot,
 		health <= 0.0, false, health, true)
 	if health <= 0.0:
+		if not replica and _voice != null:
+			_voice.say("death")
 		_finish("DEAD")  # Slain in fuse: clean death, no blast transaction.
 		defeated.emit(self, 1)
 	elif not has_meta(Elements.TICK_TINT):
@@ -1135,6 +1142,8 @@ func _detonate() -> void:
 	var origin := get_aim_position()  # The damage ray must start above the floor.
 	# Seal our own receipt before calling into anyone else's damage signals.
 	_finish("BURST")
+	if not replica and _voice != null:
+		_voice.say("death")
 	_show_burst_once(at, BLAST_RADIUS)
 	ruptured.emit(self, at, BLAST_RADIUS)
 	Blast.resolve(self, origin, BLAST_RADIUS, _blast_damage, _protected)

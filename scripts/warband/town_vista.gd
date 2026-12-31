@@ -28,6 +28,6 @@ static func install(town: Node3D) -> void:
 			leaves.set_shader_parameter(&"mottling", NOISE)
 			pigments[source] = leaves
 		stand.material_override = pigments[source]
-		# The understorey is in shade already. Keep it out of the cascades.
-		if String(stand.name).begins_with("Bush_"):
-			stand.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# GroundShade already bakes soft forest tree shadows onto the terrain;
+		# keeping outer-wall TownWood out of real-time shadow cascades halves Town GPU cost.
+		stand.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

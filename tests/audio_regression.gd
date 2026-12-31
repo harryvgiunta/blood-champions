@@ -167,6 +167,31 @@ func _check_buses() -> void:
 	if AudioServer.get_bus_effect_count(reverb) == 1:
 		check(AudioServer.get_bus_effect(reverb, 0) is AudioEffectReverb,
 			"the Reverb bus effect is not a reverb")
+	var world_bus := AudioServer.get_bus_index("World")
+	check(world_bus > 0, "World spatial bus is missing")
+	check(AudioServer.get_bus_send(world_bus) == "SFX",
+		"World spatial bus must return into SFX")
+	check(AudioServer.get_bus_effect_count(world_bus) == 2,
+		"World spatial bus must carry low-pass warmth and biome reverb")
+	var amb_bus := AudioServer.get_bus_index("Ambient")
+	check(amb_bus > 0, "Ambient bed bus is missing")
+	check(AudioServer.get_bus_send(amb_bus) == "SFX",
+		"Ambient bed bus must return into SFX")
+	# Biome acoustics profiles switch cleanly and load valid seamless ambient tracks.
+	for b_id in audio.AMBIENT_TRACKS:
+		var amb_path := str(audio.AMBIENT_TRACKS[b_id])
+		check(ResourceLoader.exists(amb_path), "missing biome ambient bed %s" % amb_path)
+		audio.set_biome_acoustics(str(b_id))
+		check(audio.biome_acoustics == str(b_id), "biome acoustics failed to switch to %s" % b_id)
+	audio.set_biome_acoustics("town")
+	# Frost-hound crystalline voice replaces loud wolf whining in Pale Gorge.
+	VoiceLibraryScript.ensure()
+	check(VoiceLibraryScript.has("frost_hound", "attack") and VoiceLibraryScript.takes("frost_hound", "attack") == 5,
+		"frost_hound must ship 5 crystalline snarl takes")
+	check(VoiceLibraryScript.has("frost_hound", "death") and VoiceLibraryScript.takes("frost_hound", "death") == 5,
+		"frost_hound must ship 5 muted frost-death takes")
+	check(float(VoiceLibraryScript.row("frost_hound", "death").get("cutoff", 99999.0)) <= 4000.0,
+		"frost_hound voice must stay warmly muffled at distance")
 
 
 func _check_volume_and_persistence() -> void:

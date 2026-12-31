@@ -21,12 +21,15 @@ const PlayerRibbon = preload("res://scripts/vfx/player_flight_ribbon.gd")
 const BloodFx = preload("res://scripts/blood_fx.gd")
 const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 const ImpactRules = preload("res://scripts/impact_rules.gd")
+const MobLod = preload("res://scripts/mob_lod.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
 
 # Above the combined authored pierce and hop budgets. At the cap stop at the
 # last swept point, never advance blindly through the rest of a crowded lane.
 const MAX_CONTACTS_PER_TICK := 16
+const MAX_LIVE_PROJECTILES := 32
 const WAKE_METRES := 3.0
+static var _live_bolts: Array[Node3D] = []
 enum Leg { STOP, PIERCE, BOUNCE }
 
 var kind := "fireball"
@@ -104,6 +107,18 @@ func _ready() -> void:
 	set_process(DisplayServer.get_name() != "headless")
 	_query.collision_mask = hit_mask
 	_query.hit_from_inside = true
+	if not hostile_visuals:
+		var kept: Array[Node3D] = []
+		for b in _live_bolts:
+			if is_instance_valid(b) and not b.is_queued_for_deletion():
+				kept.append(b)
+		var cap := 16 if MobLod.crowd_count >= 24 else MAX_LIVE_PROJECTILES
+		while kept.size() >= cap:
+			var oldest: Node3D = kept.pop_front()
+			oldest.set("flying", false)
+			oldest.queue_free()
+		kept.append(self)
+		_live_bolts = kept
 
 
 ## A cast converges from the posed staff head to the first point on the reticle

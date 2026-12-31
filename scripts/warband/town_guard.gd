@@ -83,6 +83,8 @@ func setup(host_or_null, at: Vector3, yaw: float) -> void:
 	rig.name = "WatchBody"
 	rig.appearance = WarbandLooks.profile_for(LOOK_SEED)
 	add_child(rig)
+	rig.set_pose_stride(6)
+	rig.set_shadow_cast(false)
 	add_child(RigPresence.new(rig))
 	var set_index := ArmorData.SET_IDS.find("leather")
 	var pieces := {}

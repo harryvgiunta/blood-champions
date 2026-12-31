@@ -1008,6 +1008,8 @@ func _enter(next_state: String, reset_time := true) -> void:
 		# The windup is the only warning a body gives, so the noise belongs to it
 		# rather than to the blow: a player facing away is told anyway.
 		_voice.say("attack")
+		if mob_id in ["devil", "cinder_devil"] and _rng.randf() < 0.32:
+			SfxScript.play("demon_snarl", get_aim_position())
 	if next_state == "STRIKE" and _committed_attack != "bow":
 		# The committed swing, heard from the body's own hand. `Sfx` reads the
 		# piece the mob carries, so a watcher's club whooshes and a two-handed
@@ -1485,6 +1487,13 @@ func _advance_presentation() -> void:
 func _advance_senses(delta: float) -> void:
 	if dormant or replica:
 		return
+	# Once already locked onto a living quarry, re-verify sight at 15 Hz (every 4 ticks,
+	# staggered by instance id) instead of hammering 60 Hz dual raycasts per mob!
+	if _senses.aggressive() and is_instance_valid(_senses.target) \
+			and ((Engine.get_physics_frames() + get_instance_id()) & 3) != 0:
+		_senses.memory = maxf(0.0, _senses.memory - delta)
+		_senses.hunt = maxf(0.0, _senses.hunt - delta)
+		return
 	var nearest := _nearest_ranger()
 	if nearest <= _sight_range():
 		Perf.begin("mob.senses")
@@ -1746,8 +1755,16 @@ func _drive(delta: float) -> void:
 	# it is the most expensive thing a mob does per tick - a capsule cast at the
 	# terrain. Half of a stand-off is spent standing or circling on the spot.
 	if MobLod.moving(self):
-		MobLod.slide_at_rate(self, _motion_rate)
-		_achieved_motion = get_real_velocity()
+		# Under heavy Level 50 crowds, stagger non-boss grounded sweeps to 30 Hz
+		# with 2x distance per slide, cutting capsule collision load in half while
+		# keeping full movement speed and crisp 60 Hz sweeps on bosses & strikes.
+		if MobLod.crowd_count >= 24 and not bool(get_meta(&"roguelite_boss", false)) and is_on_floor() and state not in ["WINDUP", "STRIKE"]:
+			if ((Engine.get_physics_frames() + get_instance_id()) & 1) == 0:
+				MobLod.slide_at_rate(self, _motion_rate * 2.0)
+				_achieved_motion = get_real_velocity() * 0.5
+		else:
+			MobLod.slide_at_rate(self, _motion_rate)
+			_achieved_motion = get_real_velocity()
 	else:
 		_achieved_motion = Vector3.ZERO
 

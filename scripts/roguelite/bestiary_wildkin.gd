@@ -132,6 +132,14 @@ func _visual_script():
 	return CinderVisual if mob_id == "cinder_devil" else NativeVisual
 
 
+func voice_id() -> String:
+	if mob_id == "wolf":
+		return "wolf"
+	if mob_id == "cinder_devil":
+		return "hell_goat"
+	return "hollow_warden"
+
+
 func _group_name() -> String:
 	if mob_id == "cinder_devil":
 		return "cinder_devils"

@@ -59,6 +59,7 @@ static func lay(parent: Node3D, span: Vector2, cell: float, ragged: float, seed_
 	pigment.set_shader_parameter("stone_normal", preload("res://assets/world/textures/granite_n.png"))
 	view.material_override = pigment
 	view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(view)
 
 ## An ellipse only at the perimeter: round about the fire, opening out into

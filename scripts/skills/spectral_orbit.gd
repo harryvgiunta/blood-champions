@@ -308,8 +308,6 @@ func step(dt: float) -> void:
 			keep.append(b)
 	_blades = keep
 
-	_sync_visuals(dt)
-
 	if _blades.is_empty():
 		return
 	if is_instance_valid(director) and director.is_client():
@@ -387,30 +385,37 @@ func _resolve_hits() -> void:
 
 	# Pre-filter live mobs within outer orbital envelope (includes BOTH ground mobs & flying/aerial mobs!)
 	var nearby: Array[Dictionary] = []
+	var origin_center := base_origin + Vector3.UP * 1.15
 	for mob in candidates:
 		if not is_instance_valid(mob) or not (mob is Node3D) or mob == actor:
 			continue
 		if mob.get("alive") != true or mob.get("replica") == true or not mob.has_method("take_damage"):
 			continue
 		var m_pos: Vector3 = mob.get_aim_position() if mob.has_method("get_aim_position") else (mob as Node3D).global_position + Vector3.UP * 0.9
-		if m_pos.distance_squared_to(base_origin + Vector3.UP * 1.2) > max_reach_sq:
+		var dist_sq := m_pos.distance_squared_to(origin_center)
+		if dist_sq > max_reach_sq:
 			continue
 		var is_aerial := (m_pos.y - base_origin.y) >= 2.0
-		nearby.append({"mob": mob, "id": mob.get_instance_id(), "pos": m_pos, "aerial": is_aerial})
+		nearby.append({"mob": mob, "id": mob.get_instance_id(), "pos": m_pos, "r": sqrt(dist_sq), "aerial": is_aerial})
 	if nearby.is_empty():
 		return
 
+	var shell_pad := BLADE_HIT_RADIUS + 1.15
 	for b: Dictionary in _blades:
+		var t := clampf(float(b.age) / maxf(0.01, float(b.life)), 0.0, 1.0)
+		var b_r := lerpf(float(b.start_r), float(b.end_r), ease(t, 0.72))
 		var b_world := base_origin + _blade_local_pos(b)
-		var b_uid := int(b.uid)
+		var b_uid_hi := int(b.uid) << 32
 		for entry: Dictionary in nearby:
+			if absf(float(entry.r) - b_r) > shell_pad:
+				continue
 			var mob = entry.mob
 			if not is_instance_valid(mob) or mob.get("alive") != true:
 				continue
 			var m_pos: Vector3 = entry.pos
 			if b_world.distance_squared_to(m_pos) > hit_r_sq:
 				continue
-			var cd_key := "%d:%d" % [b_uid, int(entry.id)]
+			var cd_key := b_uid_hi | (int(entry.id) & 0xffffffff)
 			if _hit_cds.has(cd_key):
 				continue
 			_hit_cds[cd_key] = TARGET_HIT_COOLDOWN
@@ -431,6 +436,11 @@ func _resolve_hits() -> void:
 			if _sfx_cd <= 0.0:
 				_sfx_cd = 0.09
 				Sfx.play("hit_dagger", b_world)
+
+
+func _process(delta: float) -> void:
+	if is_instance_valid(actor):
+		_sync_visuals(delta)
 
 
 func _physics_process(delta: float) -> void:

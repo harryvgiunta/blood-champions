@@ -588,7 +588,11 @@ func launch_skill_spell(actor, id: String, rank: int, aim_point: Vector3, strike
 			dps = float(plan.get("damage", dps))
 			radius += float(plan.get("radius", 0.0)) * 0.5
 			max_targets += int(plan.get("pierce", 0))
-		var life := 1.05 + 0.08 * float(bonus)
+		var held_channel: bool = not bool(actor.get("is_boy")) and not origin_override.is_finite() \
+			and not str(actor.get("fire_ray_held_slot")).is_empty()
+		if held_channel and float(actor.get("stamina")) < FireRay.CHANNEL_MIN_STAMINA:
+			return null
+		var life := FireRay.CHANNEL_MAX_SECONDS if held_channel else (1.05 + 0.08 * float(bonus))
 		var tick := float(effect.get("tick_seconds", 0.2))
 		var reach := 13.5 + 0.50 * float(bonus)
 		var stagger := float(effect.get("stagger", 0.0))
@@ -597,7 +601,20 @@ func launch_skill_spell(actor, id: String, rank: int, aim_point: Vector3, strike
 		add_child(ray)
 		ray.ability_id = id
 		ray.strike = strike
-		ray.set_hold_source(func() -> bool: return _can_act(actor) and is_instance_valid(body_combat) and body_combat.stagger_time <= 0.0)
+		if held_channel:
+			var drain_rate := FireRay.CHANNEL_STAMINA_PER_SECOND * maxf(0.50, 1.0 - 0.04 * float(bonus))
+			ray.set_channel_mode(drain_rate)
+			actor.set("fire_ray_channeling", true)
+			ray.tree_exiting.connect(func() -> void:
+				if is_instance_valid(actor):
+					actor.set("fire_ray_channeling", false), CONNECT_ONE_SHOT)
+			ray.set_hold_source(func() -> bool:
+				return _can_act(actor) and is_instance_valid(body_combat) and body_combat.stagger_time <= 0.0 \
+					and (actor.roll == null or not actor.roll.active) \
+					and not str(actor.get("fire_ray_held_slot")).is_empty() \
+					and float(actor.get("stamina")) > 0.0)
+		else:
+			ray.set_hold_source(func() -> bool: return _can_act(actor) and is_instance_valid(body_combat) and body_combat.stagger_time <= 0.0)
 		ray.launch(actor, body_combat, rig, dps, life, tick, reach, maxf(radius, 0.05), stagger, max_targets)
 		ActionInk.cancel_load(rig, id)
 		ray.open_ink(ray.beam_origin, ray.beam_direction)
@@ -1259,12 +1276,13 @@ func projectile_hook(actor, element := Elements.PHYSICAL, poison := 0.0, seconds
 	if run != null and is_instance_valid(run.director):
 		return run.hit_hook({}, element, poison, seconds, 0.0, "ranged", actor)
 	var source := int(actor.slot)
-	var bow_physical := element == Elements.PHYSICAL and is_instance_valid(actor) \
-		and is_instance_valid(actor.get("rig")) and str(actor.rig.get("weapon")) == "bow"
+	var no_innate_bleed := element == Elements.PHYSICAL and is_instance_valid(actor) \
+		and is_instance_valid(actor.get("rig")) \
+		and (str(actor.rig.get("weapon")) == "bow" or bool(actor.rig.get("staff_active")))
 	return func(target, _at: Vector3, paid: float, _crit: bool, _proc: float, fire_share := 0.0) -> void:
 		if target.has_meta(&"admin_practice") or poison > 0.0:
 			var fire := paid * fire_share
-			if not bow_physical:
+			if not no_innate_bleed:
 				practice_elements.apply(target, element, paid - fire, source, null, poison, seconds)
 			if fire > 0.0: practice_elements.apply(target, Elements.FIRE, fire, source)
 

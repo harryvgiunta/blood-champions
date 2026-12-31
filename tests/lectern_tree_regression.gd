@@ -3,6 +3,7 @@ extends SceneTree
 ## active spells, PoE local vs global item modifiers, hotkeys, and layered procs.
 
 const LecternTree = preload("res://scripts/roguelite/lectern_tree.gd")
+const TreeNodeIcons = preload("res://scripts/roguelite/tree_node_icons.gd")
 const Skills = preload("res://scripts/skills/skill_rules.gd")
 const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
 const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
@@ -29,6 +30,7 @@ func _check(cond: bool, msg: String) -> void:
 
 func _run() -> void:
 	_check_tree_integrity()
+	_check_node_icons()
 	_check_prereqs_and_costs()
 	_check_refunds_and_keystones()
 	_check_weapon_implicits_and_poe_stats()
@@ -41,11 +43,18 @@ func _run() -> void:
 
 
 func _check_tree_integrity() -> void:
-	_check(LecternTree.BRANCHES.size() == 8 and LecternTree.BRANCHES.has("dual_wield")
-		and LecternTree.BRANCHES.has("peddler") and LecternTree.BRANCHES.has("portals"),
-		"expected 8 Lectern branches including Dual Wield, Peddler, and Portals")
-	_check(LecternTree.node_count() >= 165, "enormous skill tree has >= 165 nodes (got %d)" % LecternTree.node_count())
-	_check(LecternTree.keystone_count() >= 22, "tree has >= 22 keystones (got %d)" % LecternTree.keystone_count())
+	_check(LecternTree.BRANCHES.size() == 10 and LecternTree.BRANCHES.has("dual_wield")
+		and LecternTree.BRANCHES.has("assassin")
+		and LecternTree.BRANCHES.has("peddler") and LecternTree.BRANCHES.has("portals")
+		and LecternTree.BRANCHES.has("attunement"),
+		"expected 10 Lectern branches including Assassin, Dual Wield, Peddler, Portals, and Attunement")
+	_check(LecternTree.NODES["fan_of_knives"].branch == "assassin"
+		and LecternTree.NODES["ambush"].branch == "assassin"
+		and LecternTree.NODES["ks_nightblade"].branch == "assassin",
+		"Fan of Knives, Ambush, and Nightblade's Vow sit on the dedicated Assassin branch")
+	_check(LecternTree.node_count() >= 165 and LecternTree.node_count() <= 185, "deduped unified skill tree has 165..185 distinct nodes (got %d)" % LecternTree.node_count())
+	_check(LecternTree.keystone_count() >= 30, "tree preserves >= 30 keystones (got %d)" % LecternTree.keystone_count())
+	_check(LecternTree.cross_branch_count() >= 12, "unified tree has >= 12 cross-branch combo prereq nodes (got %d)" % LecternTree.cross_branch_count())
 	var by_branch: Dictionary = {}
 	for id: String in LecternTree.NODES:
 		var node: Dictionary = LecternTree.NODES[id]
@@ -76,13 +85,18 @@ func _check_tree_integrity() -> void:
 		and LecternTree.NODES["summon_demon"].kind == "skill" and LecternTree.NODES["summon_demon"].branch == "necromancy",
 		"Summon Demon is a Necromancy Keystone active skill")
 	for notable_id in ["martial_sunder", "martial_2h_whirlwind", "mark_spellshot", "pyro_meteor_proc", "necro_corpse_proc", "vit_sky_leap",
-			"necro_marrow_vessel", "necro_flesh_craft", "immolated_creations",
+			"necro_marrow_vessel", "immolated_creations",
 			"shield_wall", "shield_ricochet", "shield_thorns_notable", "ks_aegis_juggernaut",
 			"pyro_overheat",
-			"peddler_haggle", "peddler_reroll_cut", "peddler_more_gear", "peddler_more_weapons", "peddler_fine_armor", "peddler_free_roll",
+			"peddler_haggle", "peddler_reroll_cut", "peddler_more_gear", "peddler_more_weapons", "peddler_free_roll",
 			"ks_guild_charter", "ks_royal_vault", "ks_golden_anvil",
 			"portal_totem_call", "portal_arena_call", "portal_escalate", "portal_chest_grade", "portal_extra_chest",
-			"ks_shrine_keeper", "ks_rift_overlord", "ks_blood_sovereign"]:
+			"ks_shrine_keeper", "ks_rift_overlord", "ks_blood_sovereign",
+			"fate_compass", "ks_fate_weaver",
+			"attune_pyromancy", "attune_necromancy", "attune_martial", "attune_dual_wield",
+			"attune_marksman", "attune_assassin", "attune_vitality", "attune_peddler", "attune_portals",
+			"assassin_poise", "ks_nightblade",
+			"combo_pyro_plague", "combo_shadow_reaper", "combo_tempest_volley", "combo_bulwark_titan", "combo_gilded_warlord", "combo_battle_mage"]:
 		_check(LecternTree.NODES.has(notable_id), "power-spike/peddler/portals node %s exists in tree" % notable_id)
 	_check(LecternTree.NODES["immolated_creations"].branch == "necromancy"
 		and LecternTree.NODES["immolated_creations"].shape == "keystone"
@@ -103,14 +117,53 @@ func _check_tree_integrity() -> void:
 			Skills.cooldown("bone_spear", 1), Skills.cooldown("bone_spear", 5)])
 
 
+func _check_node_icons() -> void:
+	var seen_figs := {}
+	var dup_figs := 0
+	var missing_plates := 0
+	var missing_emblems := 0
+	var blank_icons := 0
+	for id: String in LecternTree.NODES:
+		var node: Dictionary = LecternTree.NODES[id]
+		var plate := TreeNodeIcons.icon(id)
+		var emb := TreeNodeIcons.emblem(id)
+		if plate == null:
+			missing_plates += 1
+			printerr("MISSING PLATE ICON: " + id)
+		else:
+			var img := plate.get_image()
+			if img == null or img.get_width() < 96 or img.is_empty():
+				blank_icons += 1
+		if emb == null:
+			missing_emblems += 1
+			printerr("MISSING EMBLEM ICON: " + id)
+		else:
+			var eimg := emb.get_image()
+			if eimg == null or eimg.get_width() < 96 or eimg.is_empty():
+				blank_icons += 1
+		if str(node.get("kind", "")) != "skill":
+			var fig := TreeNodeIcons._node_figure(id)
+			if fig.is_empty():
+				missing_plates += 1
+			elif seen_figs.has(fig):
+				dup_figs += 1
+				printerr("DUPLICATE NODE ICON SVG: %s and %s" % [str(seen_figs[fig]), id])
+			else:
+				seen_figs[fig] = id
+	_check(missing_plates == 0 and missing_emblems == 0 and blank_icons == 0,
+		"all %d skill tree nodes rasterize non-blank plate & emblem icons (missing_p=%d missing_e=%d blank=%d)" % [
+			LecternTree.node_count(), missing_plates, missing_emblems, blank_icons])
+	_check(dup_figs == 0 and seen_figs.size() >= 135,
+		"every passive/notable/combo/attunement/keystone node has unique bespoke SVG artwork (unique=%d dups=%d)" % [
+			seen_figs.size(), dup_figs])
+
+
 func _check_refunds_and_keystones() -> void:
 	var ranks := {"fireball": 1, "fire_nova": 1}
-	_check(not LecternTree.can_refund("fireball", ranks), "cannot refund fireball while fire_nova depends on it")
-	_check(LecternTree.can_refund("fire_nova", ranks), "can refund leaf node fire_nova")
-	var expected_ref := roundi(float(LecternTree.gold_cost("fire_nova", 0)) * LecternTree.REFUND_RATIO)
-	_check(LecternTree.refund_value("fire_nova", 1) == expected_ref, "refund returns 70%% of rank cost")
-	# Ember Staff satisfies fireball prereq so refunding paid fireball rank becomes legal!
-	_check(LecternTree.can_refund("fireball", ranks, {"fireball": 1}), "can refund paid fireball when Ember Staff grants Lv1")
+	_check(not LecternTree.can_refund("fireball", ranks), "skill choices are permanent (no gold refunds)")
+	_check(not LecternTree.can_refund("fire_nova", ranks), "cannot refund leaf node fire_nova either")
+	_check(LecternTree.gold_cost("fire_nova", 0) == 0 and LecternTree.refund_value("fire_nova", 1) == 0,
+		"gold cannot price or refund skill points")
 	_check(LecternTree.NODES["ks_glass_pyre"].shape == "keystone", "Glass Pyre is a keystone")
 	_check(LecternTree.NODES["ks_storm_shafts"].shape == "keystone", "Storm of Shafts is a keystone")
 	_check(LecternTree.NODES["ks_midas"].shape == "keystone", "Midas Touch is a keystone")
@@ -133,15 +186,19 @@ func _check_archetype_smart_rolls_and_uniques() -> void:
 		"Legendary boots roll >=5%% chance to trigger Fly on jump (got %.3f)" % float(leg_boots.stats.get("trigger_fly_on_jump", 0.0)))
 	var fly_txt := "\n".join(GearStats.lines(leg_boots.stats, leg_boots))
 	_check("chance on jump to trigger Fly" in fly_txt, "GearStats formats trigger_fly_on_jump cleanly (%s)" % fly_txt)
-	for _i in 20:
+	var staff_rolled_phys_or_as := false
+	for _i in 24:
 		var st := ArmorLoot.roll_weapon(rng, 5, 2, "staff_fire", 1)
-		_check(not st.stats.has("local_phys_flat"), "fire staff never rolls dead local_phys_flat")
+		_check(not GearStats.weapon_phys_line("staff_fire", st).is_empty(), "fire staff displays physical damage line")
+		if st.stats.has("local_phys_flat") or st.stats.has("local_phys_pct") or st.stats.has("local_attack_speed") or st.stats.has("attack_mult"):
+			staff_rolled_phys_or_as = true
 		_check(not st.stats.has("arrow_damage_mult"), "fire staff never rolls dead arrow_damage_mult")
 		if st.has("skill_bonus"):
 			for sk: String in st.skill_bonus:
 				_check(sk in GearStats.WEAPON_POOL_BY_ARCH["staff"].fire_skills, "staff_fire rolls fire skill bonus (%s)" % sk)
 		var bw := ArmorLoot.roll_weapon(rng, 5, 2, "bow_recurve", 1)
 		_check(not bw.stats.has("fire_damage_mult") and not bw.stats.has("spell_damage_mult"), "bow never rolls dead spell filler")
+	_check(staff_rolled_phys_or_as, "staves can roll physical damage & attack speed modifiers")
 	var pivot := ArmorLoot.roll_pivot_weapon(rng, 4, 1, "hatchet_makeshift", true, 2)
 	_check(GearStats.archetype_of(str(pivot.item_id)) != "melee", "pivot weapon from hatchet chooses non-melee archetype (%s)" % str(pivot.item_id))
 	_check(str(pivot.rarity) in ["epic", "legendary", GearStats.RARITY_UNIQUE], "forced high pivot is epic/legendary/unique (%s)" % str(pivot.rarity))
@@ -190,11 +247,9 @@ func _check_prereqs_and_costs() -> void:
 	jump_ranks["extra_jump"] = 5
 	_check(LecternTree.can_buy("fly", jump_ranks), "fly unlocked at extra_jump Lv5")
 
-	# Gold cost scaling
-	var c0 := LecternTree.gold_cost("fireball", 0)
-	var c1 := LecternTree.gold_cost("fireball", 1)
-	var c2 := LecternTree.gold_cost("fireball", 2)
-	_check(c0 > 0 and c1 > c0 and c2 > c1, "lectern gold cost scales upward (%d < %d < %d)" % [c0, c1, c2])
+	# Gold cost disabled (skill points only)
+	_check(LecternTree.gold_cost("fireball", 0) == 0 and LecternTree.gold_cost("fireball", 2) == 0,
+		"gold cannot buy skill nodes (gold_cost == 0)")
 
 
 func _check_weapon_implicits_and_poe_stats() -> void:
@@ -209,9 +264,10 @@ func _check_weapon_implicits_and_poe_stats() -> void:
 	# Held weapon -> natural initial Lectern skill tree branch & default node
 	_check(LecternTree.branch_for_weapon("staff_fire") == "pyromancy", "staff_fire opens Pyromancy")
 	_check(LecternTree.branch_for_weapon("staff_bone") == "necromancy", "staff_bone opens Necromancy")
-	for wid in ["bow_twig", "bow_short", "bow_recurve", "bow_long", "xbow_heavy", "xbow_auto",
-			"dagger_ironwood", "dagger_iron", "dagger_throwing"]:
+	for wid in ["bow_twig", "bow_short", "bow_recurve", "bow_long", "xbow_heavy", "xbow_auto"]:
 		_check(LecternTree.branch_for_weapon(wid) == "marksman", "%s opens Marksman" % wid)
+	for wid in ["dagger_ironwood", "dagger_iron", "dagger_throwing"]:
+		_check(LecternTree.branch_for_weapon(wid) == "assassin", "%s opens Assassin" % wid)
 	for wid in ["sword_makeshift", "sword_short", "sword_arming", "sword_great",
 			"hatchet_makeshift", "throwing_axe", "javelin_iron"]:
 		_check(LecternTree.branch_for_weapon(wid) == "martial", "%s opens Martial" % wid)
@@ -349,14 +405,19 @@ func _check_run_player_integration() -> void:
 	_check(rp.effective_skill_level("fireball") == 1, "plain starter staff_fire grants Lv1 fireball")
 	_check(rp.is_skill_unlocked("fireball"), "fireball unlocked by starter staff_fire")
 
-	var buy1 := rp.buy_lectern_node("fire_nova", 200)
-	_check(bool(buy1.ok), "can buy fire_nova using starter Ember Staff fireball prereq")
-	var buy_meteor_fail := rp.buy_lectern_node("meteor", 500)
-	_check(not bool(buy_meteor_fail.ok), "cannot buy meteor without fire_ray")
-	var buy2 := rp.buy_lectern_node("fire_ray", 200)
-	_check(bool(buy2.ok), "can buy fire_ray")
-	var buy_meteor_ok := rp.buy_lectern_node("meteor", 500)
-	_check(bool(buy_meteor_ok.ok), "can buy meteor once both prereqs met")
+	rp.grant_skill_points(3)
+	var buy1 := rp.discover_and_grant_node("fire_nova")
+	_check(bool(buy1.ok), "can discover fire_nova via Skill Chest using starter Ember Staff fireball prereq")
+	var buy_meteor_fail := rp.discover_and_grant_node("meteor")
+	_check(not bool(buy_meteor_fail.ok), "cannot learn meteor without fire_ray")
+	var buy2 := rp.discover_and_grant_node("fire_ray")
+	_check(bool(buy2.ok), "can discover fire_ray via Skill Chest")
+	var buy_meteor_ok := rp.discover_and_grant_node("meteor")
+	_check(bool(buy_meteor_ok.ok), "can discover meteor once both prereqs met")
+	_check(rp.available_skill_points() == 3, "Skill Chest discoveries carry their own +1 SP and leave banked 3 SP intact")
+	_check(bool(rp.spend_skill_node("fire_nova").ok) and bool(rp.spend_skill_node("fire_ray").ok)
+		and bool(rp.spend_skill_node("meteor").ok), "can spend banked SP to rank up discovered nodes")
+	_check(rp.available_skill_points() == 0, "spending 3 banked SP drops available SP to 0")
 
 	# Local weapon stats flow into fire_plan & melee_swing
 	rp.weapon_piece = {
@@ -407,20 +468,20 @@ func _check_run_player_integration() -> void:
 		and is_equal_approx(rp.engine.stat("minion_duration_mult"), 0.40)
 		and is_equal_approx(rp.engine.stat("minion_life_mult"), 0.65),
 		"ProcEngine sums minion damage, duration, and life modifiers across gear and Lectern passives")
-	# Minion-life stacking path & Immolated Creations prereq chain + ProcEngine stats
+	# Minion-life stacking path & Immolated Creations cross-branch prereq chain (Necro + Pyro) + ProcEngine stats
 	var immo_ranks := {}
 	_check(not LecternTree.can_buy("immolated_creations", immo_ranks), "Immolated Creations locked without prereq path")
 	immo_ranks["necro_marrow_vessel"] = 1
-	_check(LecternTree.can_buy("necro_flesh_craft", immo_ranks), "Undying Vessels unlocks Ossuary Fleshcraft")
-	immo_ranks["necro_flesh_craft"] = 1
-	_check(LecternTree.can_buy("immolated_creations", immo_ranks), "Ossuary Fleshcraft unlocks Immolated Creations")
+	_check(not LecternTree.can_buy("immolated_creations", immo_ranks), "Immolated Creations also requires Charred Marrow (Pyro)")
+	immo_ranks["pyro_burn"] = 1
+	_check(LecternTree.can_buy("immolated_creations", immo_ranks), "Undying Vessels + Charred Marrow unlocks Immolated Creations")
 	immo_ranks["immolated_creations"] = 1
 	rp.lectern_ranks = immo_ranks.duplicate()
 	rp.engine.set_lectern(LecternTree.stat_totals(rp.lectern_ranks))
 	rp.engine.set_worn({})
 	rp.apply_stats()
 	_check(is_equal_approx(rp.engine.stat("minion_immolation"), 0.20)
-		and is_equal_approx(rp.engine.stat("minion_life_mult"), 0.18 + 0.25)
+		and is_equal_approx(rp.engine.stat("minion_life_mult"), 0.22)
 		and is_equal_approx(rp.engine.stat("minion_duration_mult"), 0.10),
 		"Minion-life build path feeds minion_immolation, minion_life_mult, and minion_duration_mult into ProcEngine")
 	var immo_fmt := "\n".join(GearStats.lines({"minion_immolation": 0.20}))
@@ -500,11 +561,12 @@ func _check_run_player_integration() -> void:
 		var m_icon := InventoryArt.item_icon(mace_id)
 		_check(m_icon != null and m_icon.get_width() == 64 and m_icon.get_height() == 64,
 			"%s renders procedural 64x64 mace icon" % mace_id)
-	_check(not LecternTree.can_buy("screaming_meatball", {}), "Screaming Meatball locked without Bone Shrapnel")
-	_check(LecternTree.can_buy("screaming_meatball", {"bone_shrapnel": 1})
+	_check(not LecternTree.can_buy("screaming_meatball", {}), "Screaming Meatball locked without Bone Shrapnel + Kinetic Swing")
+	_check(LecternTree.can_buy("screaming_meatball", {"bone_shrapnel": 1, "mace_velocity": 1})
 		and str(LecternTree.NODES["screaming_meatball"].branch) == "necromancy"
-		and str(LecternTree.NODES["screaming_meatball"].shape) == "keystone",
-		"Screaming Meatball is a Necromancy Keystone unlocked directly after Bone Shrapnel")
+		and str(LecternTree.NODES["screaming_meatball"].shape) == "keystone"
+		and LecternTree.is_combo_node("screaming_meatball"),
+		"Screaming Meatball is a cross-branch Necromancy+Martial Keystone unlocked by Bone Shrapnel + Kinetic Swing")
 	var found_gravemaw := false
 	for u: Dictionary in ArmorLoot.UNIQUES:
 		if str(u.id) == "gravemaw_maul":
@@ -515,12 +577,13 @@ func _check_run_player_integration() -> void:
 	rp.apply_stats()
 	_check(rp.has_screaming_meatball(), "Screaming Meatball keystone activates through ProcEngine")
 
-	# The Medieval A-10 Warthog (Bow + Recoil/Fire) Keystone + Chase Unique "Afterburner"
-	_check(not LecternTree.can_buy("a10_warthog", {}), "A-10 Warthog locked without Rapid Trigger")
-	_check(LecternTree.can_buy("a10_warthog", {"extra_arrow": 1})
+	# The Medieval A-10 Warthog (Cross-branch Bow + Fire!) Keystone + Chase Unique "Afterburner"
+	_check(not LecternTree.can_buy("a10_warthog", {}), "A-10 Warthog locked without Quickdraw + Kindling")
+	_check(LecternTree.can_buy("a10_warthog", {"mark_quickdraw": 1, "pyro_spark": 1})
 		and str(LecternTree.NODES["a10_warthog"].branch) == "marksman"
-		and str(LecternTree.NODES["a10_warthog"].shape) == "keystone",
-		"A-10 Warthog is a Marksman Keystone unlocked directly after Rapid Trigger")
+		and str(LecternTree.NODES["a10_warthog"].shape) == "keystone"
+		and LecternTree.is_combo_node("a10_warthog"),
+		"A-10 Warthog is a cross-branch Marksman+Pyromancy Keystone unlocked by Quickdraw + Kindling")
 	var found_afterburner := false
 	for u: Dictionary in ArmorLoot.UNIQUES:
 		if str(u.id) == "warthog_bow":
@@ -528,7 +591,7 @@ func _check_run_player_integration() -> void:
 	_check(found_afterburner, "Chase Unique Afterburner exists on bow_short with a10_warthog")
 	rp.set_weapon("bow_short")
 	rp.weapon_piece = {"slot": GearStats.WEAPON_SLOT, "item_id": "bow_short", "stats": {}}
-	rp.lectern_ranks = {"ranged_power": 1, "extra_arrow": 1, "a10_warthog": 1}
+	rp.lectern_ranks = {"ranged_power": 1, "mark_quickdraw": 1, "pyro_spark": 1, "a10_warthog": 1}
 	rp.engine.set_lectern(LecternTree.stat_totals(rp.lectern_ranks))
 	rp.apply_stats()
 	_check(rp.has_warthog() and rp.warthog_active() and rp.engine.stat("fire_damage_mult") >= 0.15,

@@ -537,6 +537,9 @@ func _lamp(parent: Node3D, at: Vector3, colour: Color, energy: float, reach: flo
 	light.omni_range = minf(4.0, reach) if energy < 1.5 else reach
 	light.omni_attenuation = 1.3
 	light.shadow_enabled = false
+	light.distance_fade_enabled = true
+	light.distance_fade_begin = 18.0
+	light.distance_fade_length = 6.0
 	light.position = at
 	parent.add_child(light)
 	return light

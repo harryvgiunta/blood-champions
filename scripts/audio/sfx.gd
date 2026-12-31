@@ -18,10 +18,10 @@ const Library = preload("res://scripts/audio/sfx_library.gd")
 
 ## Catalog pieces that are blunt: the makeshift club, the whole tree limb,
 ## two-handed spiked maces, and both staves. Everything else cuts or pokes.
-const BLUNT_ITEMS := ["club_makeshift", "branch_heavy", "mace_iron", "mace_maul", "staff_fire", "staff_bone"]
+const BLUNT_ITEMS := ["club_makeshift", "branch_heavy", "mace_iron", "mace_maul", "staff_fire", "staff_bone", "staff_makeshift"]
 ## Catalog pieces that need both hands. The one-handed club gets a shorter
 ## wake from the heavy material rather than a steel edge hissing past.
-const TWO_HAND_ITEMS := ["sword_great", "branch_heavy", "mace_iron", "mace_maul", "staff_fire", "staff_bone"]
+const TWO_HAND_ITEMS := ["sword_great", "branch_heavy", "mace_iron", "mace_maul", "staff_fire", "staff_bone", "staff_makeshift"]
 ## Catalog pieces swung one-handed from a blade that is barely a blade.
 const DAGGER_ITEMS := ["dagger_iron", "dagger_ironwood", "dagger_throwing"]
 ## `Archer.shield_variant` of the wooden shield (`State.ITEMS["shield_wood"]`):

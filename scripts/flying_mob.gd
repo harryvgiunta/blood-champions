@@ -77,6 +77,9 @@ func _node_prefix() -> String:
 func _visual_script():
 	return FlyingVisual
 
+func voice_id() -> String:
+	return "screech_bat" if mob_id == "screech_bat" else "the_lich"
+
 func _ready() -> void:
 	super()
 	if mob_id == "screech_bat":

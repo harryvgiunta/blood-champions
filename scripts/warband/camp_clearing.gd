@@ -196,7 +196,10 @@ static func build(parent: Node3D, layout: Dictionary, style: WorldStyle) -> Dict
 	var band := pocket.grow(WOOD_DEPTH)
 	var wood := plant_wood(root, style, pocket, WOOD_DEPTH, corridor, planted_clear, SEED,
 		solids, "Wood", true)
-	_build_wood_litter(root, band, pocket, corridor, planted_clear, rng)
+	var litter_clear := planted_clear.duplicate()
+	for tree_pos: Vector3 in wood.get("positions", []):
+		litter_clear.append({"point": tree_pos, "radius": 2.6})
+	_build_wood_litter(root, band, pocket, corridor, litter_clear, rng)
 	var grass := 0
 	if TerrainScript.is_built():
 		grass = _build_grass(root, style, pocket, planted_clear, mouth, to_road)
@@ -267,7 +270,7 @@ static func _build_grass(root: Node3D, style: WorldStyle, pocket: Rect2, keep_cl
 static func plant_wood(parent: Node3D, style: WorldStyle, clearing: Rect2, depth: float,
 		gaps: Array, keep_clear: Array, seed_value: int, solids: Node3D,
 		label: String = "Wood", interior: bool = false) -> Dictionary:
-	var out := {"trees": 0, "inside": 0, "bushes": 0, "wall": 0}
+	var out := {"trees": 0, "inside": 0, "bushes": 0, "wall": 0, "positions": [] as Array[Vector3]}
 	if parent == null or style == null:
 		return out
 	var rng := RandomNumberGenerator.new()
@@ -300,6 +303,9 @@ static func plant_wood(parent: Node3D, style: WorldStyle, clearing: Rect2, depth
 		var species: Dictionary = record["species"]
 		var scale_at := rng.randf_range(0.85, 1.45)
 		var at := _grounded_local(parent, Vector3(point.x, 0.0, point.y))
+		# Sink slightly so flared roots stay firmly seated on hillside slopes.
+		at.y -= 0.20
+		(out["positions"] as Array[Vector3]).append(at)
 		var xform := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(
 			Vector3.ONE * scale_at), at)
 		(record["trunks"] as Array[Dictionary]).append({

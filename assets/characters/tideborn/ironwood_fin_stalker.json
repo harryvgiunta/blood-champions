@@ -1,0 +1,240 @@
+{
+  "asset": "ironwood_fin_stalker.glb",
+  "mob": "fin_stalker",
+  "display": "Fin-Stalker",
+  "skeleton": "FinStalkerArmature/Skeleton3D",
+  "bone_names": [
+    "root",
+    "pelvis",
+    "spine_01",
+    "spine_02",
+    "chest",
+    "neck_01",
+    "head",
+    "jaw",
+    "upper_fore_l",
+    "lower_fore_l",
+    "front_paw_l",
+    "upper_fore_r",
+    "lower_fore_r",
+    "front_paw_r",
+    "dorsal_fin",
+    "tail_01",
+    "tail_02",
+    "tail_03",
+    "tail_04",
+    "thigh_l",
+    "shin_l",
+    "foot_l",
+    "thigh_r",
+    "shin_r",
+    "foot_r"
+  ],
+  "bone_count": 25,
+  "unit": "metres",
+  "forward": [
+    0,
+    0,
+    -1
+  ],
+  "up": [
+    0,
+    1,
+    0
+  ],
+  "rest_bounds_min": [
+    -0.40409186482429504,
+    0.00800000037997961,
+    -1.059999942779541
+  ],
+  "rest_bounds_max": [
+    0.40409186482429504,
+    1.222000002861023,
+    1.2100000381469727
+  ],
+  "animated_bounds_m": {
+    "min": [
+      -0.6839324831962585,
+      0.0055999755859375,
+      -1.38739013671875
+    ],
+    "max": [
+      0.9386945962905884,
+      1.3184785842895508,
+      1.396540641784668
+    ]
+  },
+  "clip_bounds_m": {
+    "idle": {
+      "min": [
+        -0.40458738803863525,
+        0.007999727502465248,
+        -1.058255672454834
+      ],
+      "max": [
+        0.40409207344055176,
+        1.1560624837875366,
+        1.1981658935546875
+      ]
+    },
+    "walk": {
+      "min": [
+        -0.46969035267829895,
+        0.007999681867659092,
+        -1.0573275089263916
+      ],
+      "max": [
+        0.4686129689216614,
+        1.1424742937088013,
+        1.2057619094848633
+      ]
+    },
+    "run": {
+      "min": [
+        -0.49961602687835693,
+        0.005599990487098694,
+        -1.074174404144287
+      ],
+      "max": [
+        0.5110623836517334,
+        1.197007179260254,
+        1.2086961269378662
+      ]
+    },
+    "attack": {
+      "min": [
+        -0.44640877842903137,
+        0.0055999755859375,
+        -1.38739013671875
+      ],
+      "max": [
+        0.4394663870334625,
+        1.3184785842895508,
+        1.396540641784668
+      ]
+    },
+    "hit": {
+      "min": [
+        -0.404092013835907,
+        0.007999720051884651,
+        -1.0820616483688354
+      ],
+      "max": [
+        0.6391873955726624,
+        1.1315619945526123,
+        1.2518296241760254
+      ]
+    },
+    "death": {
+      "min": [
+        -0.6839324831962585,
+        0.005999976769089699,
+        -1.0702077150344849
+      ],
+      "max": [
+        0.9386945962905884,
+        1.3182916641235352,
+        1.341710090637207
+      ]
+    }
+  },
+  "length_m": 2.27,
+  "shoulder_height": 0.7,
+  "dorsal_fin_height": 1.222,
+  "head_rest": [
+    0.0,
+    0.5874,
+    -0.7776
+  ],
+  "head_radius": 0.2,
+  "head_half": 0.1,
+  "aim_height": 0.56,
+  "mesh_triangles": 7784,
+  "mesh_vertices": 8785,
+  "materials": [
+    "FinStalker_Skin",
+    "FinStalker_Fin",
+    "FinStalker_Teeth",
+    "FinStalker_EyeGlow"
+  ],
+  "embedded_images": 15,
+  "atlas_size": 1024,
+  "clips": {
+    "idle": {
+      "name": "FinStalker_Idle",
+      "duration": 2.2,
+      "loop": true
+    },
+    "walk": {
+      "name": "FinStalker_Walk",
+      "duration": 0.65,
+      "loop": true,
+      "stride": 1.6,
+      "duty": 0.5,
+      "speed": 2.462,
+      "contact_offsets": {
+        "hind_l": 0.0,
+        "fore_l": 0.25,
+        "hind_r": 0.5,
+        "fore_r": 0.75
+      }
+    },
+    "run": {
+      "name": "FinStalker_Run",
+      "duration": 0.416667,
+      "loop": true,
+      "stride": 2.8,
+      "duty": 0.25,
+      "speed": 6.72,
+      "contact_offsets": {
+        "hind_l": 0.0,
+        "hind_r": 0.14,
+        "fore_l": 0.48,
+        "fore_r": 0.62
+      }
+    },
+    "attack": {
+      "name": "FinStalker_Attack",
+      "duration": 0.95,
+      "loop": false,
+      "impact": 0.42,
+      "impact_frame": 25
+    },
+    "hit": {
+      "name": "FinStalker_Hit",
+      "duration": 0.383333,
+      "loop": false
+    },
+    "death": {
+      "name": "FinStalker_Death",
+      "duration": 1.05,
+      "loop": false
+    }
+  },
+  "animations": {
+    "FinStalker_Idle": 2.2,
+    "FinStalker_Walk": 0.65,
+    "FinStalker_Run": 0.416667,
+    "FinStalker_Attack": 0.95,
+    "FinStalker_Hit": 0.383333,
+    "FinStalker_Death": 1.05
+  },
+  "authoring_fps": 60,
+  "root_translation_channels": 6,
+  "root_translation_drift": 0.0,
+  "max_stance_target_error_m": {
+    "idle": 0.0,
+    "walk": 0.0,
+    "run": 0.0,
+    "attack": 0.0,
+    "hit": 0.0,
+    "death": 0.0
+  },
+  "death_final_min_z_m": 0.006,
+  "seed": 84271,
+  "blender": "5.1.2",
+  "source": "Original Ironwood Fin-Stalker procedural mesh, 1024x1024 rest-space PBR fields, 25-bone rig and 60 Hz motion; no external inputs.",
+  "license": "CC BY-NC-SA 4.0 (LICENSE.md section 3)",
+  "sha256": "d2ff28d6fc6bb344a049591719a02a5ea70e406dc0ac1549372690fde778af9c",
+  "reproducer": "\"C:\\Program Files\\Blender Foundation\\Blender 5.1\\blender.exe\" --background --python-exit-code 1 --python tools/prepare_fin_stalker.py"
+}

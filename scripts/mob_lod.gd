@@ -68,6 +68,10 @@ const POSE_NEAR := 10.0
 ## Past this distance a body stops casting into the four shadow splits. Every
 ## mob inside 110 m used to be skinned a second time for the shadow pass.
 const SHADOW_DISTANCE := 30.0
+## Live combat crowd count (mobs + minions), updated by RunDirector once per tick.
+## Drives adaptive shadow cutoff, pose stride, and 30 Hz motion staggering under
+## extreme Level 50 / multi-player / 20-minion crowds without altering solo duels.
+static var crowd_count := 0
 
 var _tick := 0
 var _pending := 0.0
@@ -137,8 +141,26 @@ func resume() -> void:
 ## Presentation band: 0 still casts a shadow, 1 animates without one, 2 rests.
 ## Bodies cache this so the render budget is applied only when it changes, never
 ## per frame.
+static func shadow_distance() -> float:
+	if crowd_count >= 36:
+		return 7.5
+	if crowd_count >= 22:
+		return 11.0
+	return SHADOW_DISTANCE
+
+
+static func crowd_pose_stride(distance: float, band_id: int, is_boss: bool = false) -> int:
+	if is_boss:
+		return 1 if distance <= POSE_NEAR else 2
+	if crowd_count >= 36:
+		return 4 if distance <= 14.0 else 5
+	if crowd_count >= 22:
+		return 2 if distance <= 10.0 else 3
+	return 1 if distance <= POSE_NEAR else (2 if band_id <= 0 else MID_FRAMES)
+
+
 static func band(nearest: float) -> int:
-	if nearest <= SHADOW_DISTANCE:
+	if nearest <= shadow_distance():
 		return 0
 	if nearest <= ANIMATE_DISTANCE:
 		return 1

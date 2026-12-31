@@ -56,6 +56,8 @@ def export(out, work, seed):
     kit.reset_scene()
     material = kit.final_material('AstralChasing', {k: work/f'seal_{k}.png' for k in ('albedo','normal','orm')})
     designs = portal_rewards.RECIPES | portal_relics.RECIPES | portal_waymarks.RECIPES
+    for required in ('drowned_causeway', 'pale_gorge'):
+        assert required in designs, f'missing required waymark casting: {required}'
     objects = []
     for index, (name, recipe) in enumerate(designs.items()):
         obj = cast(name, recipe, material)
@@ -86,11 +88,13 @@ def export(out, work, seed):
         attributes = primitive['attributes']
         assert {'TEXCOORD_0', 'NORMAL', 'TANGENT'} <= attributes.keys()
         bounds = doc['accessors'][attributes['POSITION']]
+        depth = bounds['max'][2] - bounds['min'][2]
+        assert 0.10 < depth < 0.65, f"{node['name']}: depth {depth:.4f} outside (0.10, 0.65)"
         tris = doc['accessors'][primitive['indices']]['count'] // 3
         report['triangles'] += tris
         report['seals'][node['name']] = {'vertices': bounds['count'], 'triangles': tris,
             'min': [round(v, 5) for v in bounds['min']], 'max': [round(v, 5) for v in bounds['max']]}
-        print(f"{node['name']:<20} {tris:5d} tris, depth {2*bounds['max'][2]:.3f} m")
+        print(f"{node['name']:<22} {tris:5d} tris, depth {depth:.3f} m")
     (out/'portal_seals.json').write_text(json.dumps(report, indent=1) + '\n', encoding='utf-8')
 
 

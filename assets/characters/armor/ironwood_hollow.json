@@ -1,0 +1,76 @@
+{
+  "asset": "ironwood_hollow.glb",
+  "set_id": "hollow",
+  "biome": "caves",
+  "name": "Devilbone",
+  "materials": [
+    "M_Hollow_Basalt",
+    "M_Hollow_Hide",
+    "M_Hollow_Glow",
+    "M_Hollow_Bone"
+  ],
+  "head_shell": {
+    "radial": 0.1711,
+    "below": 0.1648,
+    "above": 0.2241,
+    "sphere": 0.2752
+  },
+  "total_triangles": 47082,
+  "pieces": {
+    "Armor_Hollow_Head": {
+      "slot": "head",
+      "triangles": 5167,
+      "vertices": 2995,
+      "materials": [
+        "M_Hollow_Hide",
+        "M_Hollow_Glow",
+        "M_Hollow_Basalt",
+        "M_Hollow_Bone"
+      ]
+    },
+    "Armor_Hollow_Chest": {
+      "slot": "chest",
+      "triangles": 17141,
+      "vertices": 9850,
+      "materials": [
+        "M_Hollow_Hide",
+        "M_Hollow_Basalt",
+        "M_Hollow_Glow",
+        "M_Hollow_Bone"
+      ]
+    },
+    "Armor_Hollow_Hands": {
+      "slot": "hands",
+      "triangles": 7880,
+      "vertices": 5039,
+      "materials": [
+        "M_Hollow_Hide",
+        "M_Hollow_Basalt",
+        "M_Hollow_Bone",
+        "M_Hollow_Glow"
+      ]
+    },
+    "Armor_Hollow_Legs": {
+      "slot": "legs",
+      "triangles": 8832,
+      "vertices": 5292,
+      "materials": [
+        "M_Hollow_Hide",
+        "M_Hollow_Glow",
+        "M_Hollow_Bone",
+        "M_Hollow_Basalt"
+      ]
+    },
+    "Armor_Hollow_Feet": {
+      "slot": "feet",
+      "triangles": 8062,
+      "vertices": 4878,
+      "materials": [
+        "M_Hollow_Basalt",
+        "M_Hollow_Hide",
+        "M_Hollow_Glow",
+        "M_Hollow_Bone"
+      ]
+    }
+  }
+}

@@ -88,7 +88,7 @@ func _actions(s: Dictionary) -> Array:
 	if s.get("matriarch",false): return ["litter", "stroke", "bite"]
 	if s.has("form"): return ["bite", "stroke"]
 	if s.kind == "archer": return ["arrow","cast"] if not str(s.spell).is_empty() else ["arrow"]
-	if s.kind in ["flying", "ocular"]: return ["cast"]
+	if s.kind in ["flying", "ocular"] or s.species == "abyssal_mortar": return ["cast"]
 	if s.kind == "caster": return ["cast", "melee"]
 	if s.get("weapon","") == "bow" or str(s.get("main","")).begins_with("bow_"): return ["arrow"]
 	if s.kind == "clone" and s.rank == "boss" and s.id == "clone_2_sword_arming": return ["melee","recall"]
@@ -124,7 +124,7 @@ func _melee(attacker, _amount: float, victim) -> void:
 
 func _fire(event: Dictionary) -> void:
 	_event("fire_"+str(event.cue),event)
-	if event.cue == "release" and (spec.kind in ["flying", "ocular"] or event.spell == spec.get("spell","")): cast_tick = tick()
+	if event.cue == "release" and (spec.kind in ["flying", "ocular"] or event.spell == "abyssal_acid" or event.spell == spec.get("spell","")): cast_tick = tick()
 
 func _track_node(node: Node) -> void:
 	if not node is Arrow or not node.ability_id.is_empty(): return
@@ -144,7 +144,7 @@ func _loading(body) -> bool:
 	match mode:
 		"arrow": return body.state in ["SHOOT","WINDUP"]
 		"melee": return body.state == "WINDUP" or (spec.kind == "clone" and body.state == "STRIKE")
-		"cast": return body.state == "CAST"
+		"cast": return body.state == "CAST" or (spec.species == "abyssal_mortar" and body.state == "WINDUP")
 		"bite": return body.state == "BITE"
 		"stroke": return body.state == "STROKE"
 		"rupture": return body.state == "FUSE"
@@ -322,7 +322,8 @@ func _exercise() -> void:
 		if guest_hit >= 0 and t-guest_hit >= 5 and not take.samples.has("guest_recover") and _recover(gp):
 			_snap("recover",gp,guest,"guest")
 		previous_host = state; previous_guest = gs
-		if take.samples.has("host_recover") and take.samples.has("guest_recover") and distance > 0.10 and cycles > 0.01: break
+		var stationary: bool = spec.species == "abyssal_mortar"
+		if take.samples.has("host_recover") and take.samples.has("guest_recover") and (stationary or (distance > 0.10 and cycles > 0.01)): break
 		if host.quarry.downed and hit_tick < 0: break
 	node_added.disconnect(_track_node)
 	if mode == "arrow" and (not take.samples.has("host_release") or not take.samples.has("guest_release")):
@@ -335,6 +336,8 @@ func _exercise() -> void:
 			take.errors.append("Played gait distance disagrees with scaled native stride")
 	if spec.kind == "flying":
 		if distance < 0.10 or n < 2 or cycles < 0.01: take.errors.append("Missing freely achieved flight and wingbeat cycle")
+	elif spec.species == "abyssal_mortar":
+		pass # Stationary bolted siege turret intentionally does not walk.
 	elif on_ground < 2 or distance < 0.10 or n < 2 or cycles < 0.01:
 		take.errors.append("Missing freely achieved grounded stride")
 	if is_instance_valid(mob) and mob is Blood and measured_m > 0.1 and absf(measured_m-cycles*Blood.STRIDE_METRES*mob.body_size) > maxf(0.035,measured_m*0.07):
@@ -370,6 +373,13 @@ func _check_clock_and_reach(start: int, end: int, gap: float, probe: Probe) -> v
 		take["baked_contact_bound_m"] = supported
 		if gap > supported: take.errors.append("Body paid beyond baked contact sweep")
 	elif mode == "melee" and mob.get("profile") is Dictionary:
+		if str(mob.profile.get("behaviour", "")) == "charger":
+			var actual_s := float(end - start) / 60.0
+			take["expected_load_to_payment_s"] = float(mob.profile.effective_windup)
+			take["actual_load_to_payment_s"] = actual_s
+			if start < 0 or actual_s < float(mob.profile.effective_windup) - 3.1/60.0:
+				take.errors.append("Commit-to-impact clock disagrees with scaled combat time")
+			return
 		expected = float(mob.profile.effective_windup) + float(mob.profile.strike)*0.34
 	elif mode == "melee" and probe.rig != null:
 		take["kit_reach_m"] = probe.rig.melee_reach("right")

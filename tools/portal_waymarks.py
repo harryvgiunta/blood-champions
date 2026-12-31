@@ -1,4 +1,4 @@
-"""The seven waygate castings. Local XY is the face of the seal, +Z is relief."""
+"""The nine waygate castings. Local XY is the face of the seal, +Z is relief."""
 from math import cos, hypot, sin, tau
 
 from portal_metalwork import Seal, ellipse, GOLD, SILVER, STEEL, GEM
@@ -242,6 +242,170 @@ def expedition(s: Seal):
     s.jewel(0, 0, 10.5, 6.5, 10.5, GEM, 8)
 
 
+def _chain_link(s, cx, cy, cz, yaw, tilt, rx, ry, wire, metal):
+    """One oval iron chain link oriented at yaw in XY and tilted into Z."""
+    cyaw, syaw = cos(yaw), sin(yaw)
+    ct, st = cos(tilt), sin(tilt)
+    pts = []
+    for j in range(14):
+        a = tau * j / 14
+        lx, ly = rx * cos(a), ry * sin(a)
+        # Tilt the link around its long axis (local X) so adjacent links interlock
+        ty, tz = ly * ct, ly * st
+        pts.append((cx + lx * cyaw - ty * syaw, cy + lx * syaw + ty * cyaw, cz + tz))
+    s.tube(pts, metal, wire, sides=6, loop=True)
+
+
+def _chain_along(s, path, step, rx, ry, wire):
+    """Place interlocking fouled chain links automatically aligned along a 3D polyline."""
+    from math import atan2
+    lengths = [0.0]
+    for a, b in zip(path, path[1:]):
+        lengths.append(lengths[-1] + hypot(b[0] - a[0], b[1] - a[1]))
+    total = lengths[-1]
+    count = max(2, int(round(total / step)))
+    for i in range(count):
+        dist = (i + 0.5) * total / count
+        seg = 0
+        while seg < len(lengths) - 2 and lengths[seg + 1] < dist:
+            seg += 1
+        span = max(lengths[seg + 1] - lengths[seg], 1e-6)
+        f = (dist - lengths[seg]) / span
+        a, b = path[seg], path[seg + 1]
+        cx = a[0] + (b[0] - a[0]) * f
+        cy = a[1] + (b[1] - a[1]) * f
+        cz = a[2] + (b[2] - a[2]) * f
+        yaw = atan2(b[1] - a[1], b[0] - a[0])
+        tilt = 0.72 if i % 2 == 0 else -0.72
+        metal = GOLD if i % 3 == 0 else STEEL
+        _chain_link(s, cx, cy, cz, yaw, tilt, rx, ry, wire, metal)
+
+
+def drowned_causeway(s: Seal):
+    """Ornate fouled Iron Anchor cradled by curling silver cresting-wave scrolls
+    and a central sea-gem jewel."""
+    # Top forged anchor shackle ring and crown collar
+    s.ring(0, 40, 0, 6.4, 2.2, GOLD, 28)
+    _chase(s, _mirror([(0, 36.5), (5.5, 33.5), (5.8, 28.5), (0, 27.5)]),
+           -7.0, 2.5, (0, 32, 6.5), STEEL)
+    s.jewel(0, 32.5, 5.2, 3.0, 3.0, GOLD, 8)
+    # Tapered bevelled iron cross-stock with gilt collar bands and terminal bosses
+    _chase(s, _mirror([(0, 28.2), (12, 27.2), (24.5, 25.6), (24.5, 21.0),
+                       (12, 20.0), (0, 19.4)]), -6.5, 3.0, (0, 23.8, 7.2), STEEL)
+    for side in (-1, 1):
+        s.plate([(side * 12.5, 18.8), (side * 16.5, 18.8),
+                 (side * 16.5, 28.4), (side * 12.5, 28.4)], GOLD, -6.5, 4.4, 0.8, STEEL)
+        s.jewel(side * 25.8, 23.4, -2.5, 4.2, 4.8, GOLD, 10)
+        s.jewel(side * 25.8, 23.4, 1.8, 3.2, 3.6, SILVER, 8)
+    # Heavy bevelled anchor shank widening cleanly toward the crown
+    _chase(s, _mirror([(0, 30.5), (4.5, 27.5), (5.4, 4.0), (7.2, -33.0), (0, -44.5)]),
+           -8.2, 3.5, (0, -5, 8.8), STEEL)
+    s.cut([(0, 25.5), (2.5, 4.0), (3.8, -32.0), (0, -39.5), (-3.8, -32.0), (-2.5, 4.0)],
+          SILVER, 3.0, 6.0, (0, -5, 9.6), GOLD)
+    # Sweeping curved iron fluke arms + sharp barbed spearhead palms
+    for side in (-1, 1):
+        _tusk(s, side, [(2, -38, 6.0), (10, -37, 5.8), (19, -32, 5.4),
+                        (27, -23, 4.8), (33, -12, 4.2), (35, -3, 3.2)],
+              -1.2, [STEEL, GOLD, STEEL, STEEL, GOLD])
+        palm = [(side * x, y) for x, y in ((37, 10.5), (25, -8.5), (34, -4.0), (43, -9.5))]
+        if side < 0:
+            palm.reverse()
+        s.cut(palm, SILVER, -4.0, 3.8, (side * 35.0, -1.5, 8.6), GOLD)
+    # Pointed gilt crown spur at bottom nadir
+    s.cut([(0, -33.5), (6.2, -39.5), (0, -47.5), (-6.2, -39.5)],
+          GOLD, -6.5, 3.2, (0, -40.5, 7.6), STEEL)
+    # Fouled coiled anchor chain smoothly interlocking in an S-coil around the shank
+    chain_path = [
+        (5.5, 37.5, 2.8), (4.8, 31.0, 4.6), (0.0, 25.5, 5.6),
+        (-6.2, 20.0, 5.4), (-10.8, 13.0, 4.8), (-11.2, 4.5, 4.2),
+        (-7.4, -3.5, 5.0), (-0.5, -10.0, 5.8), (6.8, -15.5, 5.4),
+        (12.2, -21.8, 4.5), (13.4, -29.0, 4.0), (8.2, -34.5, 4.2),
+    ]
+    _chain_along(s, chain_path, step=5.6, rx=4.2, ry=2.45, wire=1.28)
+    # Two gracefully curling silver cresting-wave scrolls cradling the anchor
+    outer_wave = [
+        (13.0, -45.0, 2.5), (22.0, -43.0, 3.5), (31.0, -38.0, 4.4),
+        (38.8, -30.5, 5.0), (44.4, -20.5, 5.3), (47.4, -8.5, 5.2),
+        (47.4, 4.0, 4.7), (45.2, 15.5, 4.0), (41.2, 24.8, 3.3),
+        (36.4, 30.8, 2.6), (31.8, 33.4, 2.0), (28.0, 32.8, 1.5),
+        (26.2, 29.8, 1.1), (27.4, 26.8, 0.72),
+    ]
+    outer_bands = [SILVER, SILVER, SILVER, GOLD, SILVER, SILVER, SILVER,
+                   GOLD, SILVER, SILVER, SILVER, SILVER, SILVER]
+    inner_spray = [
+        (45.6, -9.5, 3.4), (47.4, -1.5, 3.3), (46.6, 6.2, 2.9),
+        (43.8, 12.6, 2.4), (39.6, 16.5, 1.85), (35.5, 17.4, 1.3),
+        (33.0, 15.2, 0.8),
+    ]
+    inner_bands = [GOLD, SILVER, SILVER, SILVER, SILVER, SILVER]
+    for side in (-1, 1):
+        _tusk(s, side, outer_wave, -2.0, outer_bands)
+        _tusk(s, side, inner_spray, -0.2, inner_bands)
+    # Central sea-gem jewel mounted in an octagonal gilt bezel on the shank
+    _chase(s, ellipse(0, 3.0, 11.4, 13.6, 8, tau / 16), 2.2, 6.8, (0, 3.0, 9.6), GOLD)
+    s.ring(0, 3.0, 6.4, 9.8, 1.45, GOLD, 24)
+    s.jewel(0, 3.0, 6.4, 8.0, 10.2, GEM, 8)
+    s.jewel(0, -35.0, 5.2, 3.6, 4.4, GEM, 6)
+
+
+def pale_gorge(s: Seal):
+    """Six-pointed Crystalline Glacier Star & Cleft Ice Spire with silver
+    filigree collars and a bright sapphire gem core."""
+    # Recessed horizontal frost-lance cross-spurs behind the six-point star
+    for side in (-1, 1):
+        bar = [(side * x, y) for x, y in ((12, 4.8), (43.5, 0.0), (12, -4.8), (6, 0.0))]
+        if side < 0:
+            bar.reverse()
+        s.cut(bar, SILVER, -6.8, -1.0, (side * 24.0, 0.0, 2.8), STEEL)
+    # Four dramatic symmetrical diagonal starburst frost blades (6-fold star wings)
+    for angle in (tau / 6, 2 * tau / 6, 4 * tau / 6, 5 * tau / 6):
+        kite = ((0, 5.0), (9.2, 16.0), (0, 47.0), (-9.2, 16.0))
+        profile = ((.90, -6.8), (1.0, -3.5), (1.0, 0.2), (.82, 2.2), (.42, 5.8), (.08, 7.6))
+        s.loft([[(*_bearing(angle, u * k, 16.0 + (r - 16.0) * k), h) for u, r in kite]
+                for k, h in profile], GEM, [STEEL, STEEL, GOLD, SILVER, GEM])
+        # Twin crystalline chevron frost-barbs branching symmetrically off each blade
+        for flank in (-1, 1):
+            barb = [_bearing(angle, flank * u, r)
+                    for u, r in ((2.6, 17.0), (11.5, 31.5), (4.8, 30.5), (1.8, 22.0))]
+            if flank < 0:
+                barb.reverse()
+            s.cut(barb, SILVER, -5.0, 1.4, (*_bearing(angle, flank * 5.8, 25.5), 5.2), GOLD)
+    # Tall faceted hexagonal cleft ice spire piercing the vertical meridian
+    _spar(s, (0.0, -47.5, -1.8), (0.0, 41.5), 8.2, 5.8, 0.0, GEM)
+    for side in (-1, 1):
+        # Twin dramatic cleft upper glacier spires parting into an unmistakable icy fork
+        _spar(s, (side * 3.8, -22.0, 1.8), (side * 9.8, 49.0), 7.6, 5.4, side * 0.28, GEM)
+        # Lower mirrored twin counter-spires anchoring the vertical star axis
+        _spar(s, (side * 3.5, 10.0, 1.2), (side * 7.6, -47.5), 6.5, 4.6, -side * 0.25, SILVER)
+    # Silver & gilt hexagonal filigree halo linking all six star blades
+    hex_outer = [(*_bearing(i * tau / 6, 0.0, 22.5), 1.6) for i in range(6)]
+    s.tube(hex_outer, SILVER, 2.1, sides=6, loop=True)
+    hex_inner = [(*_bearing((i + 0.5) * tau / 6, 0.0, 17.2), 3.6) for i in range(6)]
+    s.tube(hex_inner, GOLD, 1.4, sides=6, loop=True)
+    # Ornate silver filigree chevron collars cinching the cleft spire top & bottom
+    for y_sign in (-1, 1):
+        collar = _mirror([
+            (0.0, y_sign * 18.5), (12.8, y_sign * 21.0),
+            (11.0, y_sign * 26.5), (0.0, y_sign * 24.5),
+        ])
+        if y_sign < 0:
+            collar.reverse()
+        _chase(s, collar, 2.5, 6.5, (0.0, y_sign * 22.2, 9.2), SILVER)
+        s.jewel(0.0, y_sign * 22.2, 7.6, 3.0, 3.4, GOLD, 6)
+    # Six small crystal frost-beads at the hexagonal filigree joints
+    for i in range(6):
+        jx, jy = _bearing(i * tau / 6, 0.0, 22.5)
+        s.jewel(jx, jy, 2.6, 2.8, 2.8, GEM, 6)
+    # Stepped hexagonal star-bezel & bright sapphire gem core
+    s.loft([[(x, y, z) for x, y in ellipse(0, 0, r, r, 6, tau / 12)]
+            for r, z in ((12.5, 2.5), (14.2, 5.5), (13.6, 8.2), (11.2, 9.8), (9.6, 9.0))],
+           STEEL, [STEEL, GOLD, SILVER, GOLD])
+    for i in range(6):
+        px, py = _bearing(i * tau / 6, 0.0, 11.6)
+        s.cut(ellipse(px, py, 1.7, 1.7, 6), GOLD, 7.5, 10.2, (px, py, 12.2), STEEL)
+    s.jewel(0, 0, 8.2, 8.8, 10.8, GEM, 6)
+
+
 RECIPES = {
     "wilderness": wilderness,
     "caves": caves,
@@ -250,4 +414,6 @@ RECIPES = {
     "shop": shop,
     "boss": boss,
     "expedition": expedition,
+    "drowned_causeway": drowned_causeway,
+    "pale_gorge": pale_gorge,
 }

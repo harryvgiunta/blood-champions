@@ -96,7 +96,7 @@ func _run() -> void:
 		return
 	Body.god_mode = true # keep the same soul on screen for all four camera paths
 	var player_id: int = game.controller.player_for_peer(1)
-	var worn: Dictionary = game.warband.fit_armory(player_id, "main", "staff_fire", true)
+	var worn: Dictionary = game.warband.fit_armory(player_id, "main", "staff_makeshift", true)
 	if not worn.get("ok", false):
 		push_error("Could not equip benchmark staff: %s" % worn)
 		quit(1)

@@ -24,13 +24,10 @@ const RANGED := "ranged"
 const MELEE := "melee"
 const STAFF := "staff"
 const STARTER_RANGED := "bow_twig"
-const STARTER_MELEE := "hatchet_makeshift"
 const STARTER_SWORD := "sword_makeshift"
-const STARTER_STAFF := "staff_fire"
-const STARTER_BONE_STAFF := "staff_bone"
-const STARTER_DAGGER := "dagger_ironwood"
-## The Town Armory only offers the six starter kits; every real weapon beyond
-## them is earned inside a run from chests or the floor Peddler.
+const STARTER_STAFF := "staff_makeshift"
+## The Town Armory only offers the three starter weapons (Gnarled Staff,
+## Makeshift Sword, Twig Bow); every stronger weapon is earned inside runs.
 const DEV_UNLOCK_ALL := false
 const FREE_IDS: Array[String] = StarterKits.WEAPON_IDS
 const SHIELD_KEYS: Dictionary[String, int] = {}
@@ -69,37 +66,45 @@ const AUTHORED := {
 		"description": "A hammered scrap-iron blade lashed to a rough oak hilt.",
 	},
 	STARTER_STAFF: {
+		"weapon_class": STAFF, "item_kind": "staff", "item_index": 2, "archetype": "starter_staff",
+		"damage_mult": 1.0, "attack_mult": 1.0, "proc": 0.95, "pierce": 0,
+		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
+		"knockback": 0.95, "gore": 0.90, "throw_charges": 0, "throw_regen": 0.0,
+		"rarity": RARITY_COMMON, "unlock_cost": 0,
+		"description": "A crooked forest stave. Swings in melee with no innate spell — unlocks spells via Skill Chests and biases rolls toward Caster trees.",
+	},
+	"staff_fire": {
 		"weapon_class": STAFF, "item_kind": "staff", "item_index": 0, "archetype": "staff",
 		"damage_mult": 1.0, "attack_mult": 1.0, "proc": 1.1, "pierce": 0,
 		"spread": 0.0, "projectile": "spell", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.0, "gore": 1.0, "throw_charges": 0, "throw_regen": 0.0,
-		"rarity": RARITY_COMMON, "unlock_cost": 0,
-		"description": "Charred oak starter staff. Casts Fireball on RMB.",
+		"rarity": RARITY_COMMON, "unlock_cost": 3,
+		"description": "Charred oak ember staff found in runs. Casts Fireball on RMB.",
 	},
-	STARTER_BONE_STAFF: {
+	"staff_bone": {
 		"weapon_class": STAFF, "item_kind": "staff", "item_index": 1, "archetype": "staff",
 		"damage_mult": 1.0, "attack_mult": 1.0, "proc": 1.1, "pierce": 0,
 		"spread": 0.0, "projectile": "spell", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.0, "gore": 1.0, "throw_charges": 0, "throw_regen": 0.0,
-		"rarity": RARITY_COMMON, "unlock_cost": 0,
-		"description": "Lashed bone starter staff. Casts Bone Spear on RMB.",
+		"rarity": RARITY_COMMON, "unlock_cost": 3,
+		"description": "Lashed bone staff found in runs. Casts Bone Spear on RMB.",
 	},
-	STARTER_MELEE: {
+	"hatchet_makeshift": {
 		"weapon_class": MELEE, "item_kind": "sword", "item_index": 5, "archetype": "hatchet",
 		"damage_mult": 1.05, "attack_mult": 1.35, "proc": 1.0, "pierce": 0,
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.1, "gore": 1.4, "throw_charges": 2, "throw_regen": 1.1,
-		"rarity": RARITY_COMMON, "unlock_cost": 0,
+		"rarity": RARITY_COMMON, "unlock_cost": 2,
 		"description": "Fast close-quarters cuts and a quick secondary, and every " +
 "landed cut rolls the melee proc chain.",
 	},
 	"xbow_heavy": {
 		"weapon_class": RANGED, "item_kind": "bow", "item_index": 3, "archetype": "heavy_crossbow",
-		"damage_mult": 1.15, "attack_mult": 0.8, "proc": 1.5, "pierce": 1,
+		"damage_mult": 1.15, "attack_mult": 1.0, "proc": 1.5, "pierce": 1,
 		"spread": 0.0, "projectile": "bolt", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.4, "gore": 1.6, "throw_charges": 0, "throw_regen": 0.0,
 		"rarity": RARITY_EPIC, "unlock_cost": 4,
-		"description": "Fires a fast, heavy bolt instantly. Hold to repeat after a slow reload. " +
+		"description": "Fires a fast, heavy bolt instantly. Hold to repeat after a crisp windlass reload. " +
 "Pierces one body. 1.5x proc coefficient.",
 	},
 	"xbow_auto": {
@@ -167,9 +172,9 @@ const AUTHORED := {
 		"damage_mult": 1.0, "attack_mult": 1.25, "proc": 1.0, "pierce": 0,
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 0.8, "gore": 0.9, "throw_charges": 4, "throw_regen": 0.6,
-		"rarity": RARITY_COMMON, "unlock_cost": 0,
+		"rarity": RARITY_COMMON, "unlock_cost": 2,
 		"description": "The wood's own shiv, quick in the hand and quicker out " +
-"of it. Free from the first level.",
+"of it.",
 	},
 }
 

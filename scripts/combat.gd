@@ -1069,7 +1069,7 @@ func _on_melee_sweep(hand: String, previous_base: Vector3, previous_tip: Vector3
 	_lag_melee_strike(hand,state,previous_base,previous_tip,current_base,current_tip,radius)
 	if _can_damage_melee(hand, state):
 		var progress: float = rig.melee_cut_progress(hand)
-		var assist_at := 0.38 if str(state.get("variant", "")) == "stab" else 0.44
+		var assist_at := 0.38 if str(state.get("variant", "")) == "stab" else 0.62
 		if progress >= assist_at:
 			_sweep_frontal_assist(hand, state)
 
@@ -1650,6 +1650,15 @@ func _resolve_melee_contact(hand: String, state: Dictionary, unit: Node3D,
 		CombatReceipts.record_target_ping(source_id, at)
 		if damage > 0.0 and actor.has_method("note_attack_landed"):
 			actor.note_attack_landed(unit, hand, damage, bool(state.get("crit", false)), event, at, contact_bonus)
+		return DEFENSE_NONE
+	if unit.has_method("receive_cover_hit"):
+		var cv_variant := str(state.get("variant", ""))
+		var is_heavy := bool(state.get("two_handed", false)) or bool(state.get("heavy_cleave", false)) \
+			or cv_variant in ["overhead", "ability", "heavy_swing", "ground_breaker", "fault_stamp", "executioner"] \
+			or event == Traits.Hit.AREA
+		unit.call("receive_cover_hit", damage, source_id, is_heavy, _impact_force(state, at, unit))
+		if strike != null: strike.landed(unit, damage, at)
+		CombatReceipts.record_target_ping(source_id, at, unit.get("alive") == false)
 		return DEFENSE_NONE
 	if unit.has_method("receive_relic_hit"):
 		unit.call("receive_relic_hit", damage, source_id)
@@ -2264,7 +2273,7 @@ func update_aim() -> void:
 	# A draw or a throw is read off the hand right after this, so it turns now;
 	# a swing is re-solved by the rig's own clock later this same frame (with its
 	# sweeps), so solving its turn here would be thrown away.
-	rig.aim_at(_presentation_aim(), not rig.is_melee() or not rig.is_physics_processing())
+	rig.aim_at(_presentation_aim(), not rig.view_paced and (not rig.is_melee() or not rig.is_physics_processing()))
 
 ## Whether `point` is a place the body standing at `at` could be aiming at.
 ##

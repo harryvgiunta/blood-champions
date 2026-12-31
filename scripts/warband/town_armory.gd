@@ -1,8 +1,8 @@
 extends Node3D
-## The Starter Armory in Hearthstead: six starter class pedestals (Ember Staff,
-## Bone Staff, Twig Bow, Makeshift Hatchet, Makeshift Sword, Ironwood Shiv) and
-## two practice dummies. Selecting any starter equips its weapon and zero-bonus
-## class garb. Every stronger weapon and every skill is earned inside a run.
+## The Starter Armory in Hearthstead: three starter weapon pedestals
+## (Gnarled Staff, Makeshift Sword, Twig Bow) and two practice dummies.
+## Selecting a starter equips its weapon and zero-bonus garb; every skill,
+## spell, and stronger weapon is earned inside a run.
 
 const State = preload("res://scripts/player_state.gd")
 const Registry = preload("res://scripts/roguelite/weapon_registry.gd")
@@ -27,15 +27,16 @@ const FLOOR_SLOP := 0.48
 const DRESS_DISTANCE := 22.0
 const ITEM := "armory_item:"
 
-const LEFT_STARTERS: Array[String] = ["staff_fire", "staff_bone", "bow_twig"]
-const RIGHT_STARTERS: Array[String] = ["hatchet_makeshift", "sword_makeshift", "dagger_ironwood"]
+const STARTERS: Array[String] = ["staff_makeshift", "sword_makeshift", "bow_twig"]
+const STARTER_POSITIONS := {
+	"staff_makeshift": Vector3(-5.0, 0.0, 3.0),
+	"sword_makeshift": Vector3(0.0, 0.0, 1.5),
+	"bow_twig": Vector3(5.0, 0.0, 3.0),
+}
 const CLASS_LIGHTS := {
-	"staff_fire": Color("ff7832"),
-	"staff_bone": Color("94d8c8"),
-	"bow_twig": Color("9ad458"),
-	"hatchet_makeshift": Color("d85a3a"),
+	"staff_makeshift": Color("c484ff"),
 	"sword_makeshift": Color("6ba8e8"),
-	"dagger_ironwood": Color("b86cf0"),
+	"bow_twig": Color("9ad458"),
 }
 
 var town
@@ -82,17 +83,12 @@ func _plan() -> void:
 		return
 	_planned = true
 	_rows = [
-		{"zone": "STAVES & BOW", "side": -1, "pieces": LEFT_STARTERS},
-		{"zone": "BLADES & HAFT", "side": 1, "pieces": RIGHT_STARTERS},
+		{"zone": "STARTING PATHS", "side": 0, "pieces": STARTERS},
 	]
-	for row: Dictionary in _rows:
-		var side := int(row.side)
-		var pieces: Array = row.pieces
-		for idx in pieces.size():
-			var id := str(pieces[idx])
-			var service := ITEM + id
-			var base := Vector3(side * AISLE_X, 0.0, FIRST_Z - float(idx) * PITCH_Z)
-			_feet[service] = base + FRONT
+	for id: String in STARTERS:
+		var service := ITEM + id
+		var base: Vector3 = STARTER_POSITIONS[id]
+		_feet[service] = base + FRONT
 
 
 func service_point(service: String) -> Vector3:
@@ -142,9 +138,9 @@ func _build_fixtures() -> void:
 	slab.size = Vector3(1.65, TOP, 1.20)
 	for row: Dictionary in _rows:
 		_build_row(row, solids, slab)
-	var banner := _letter(self, "STARTER ARMORY   ·   CHOOSE YOUR CLASS KIT", Vector3(0.0, 3.85, 11.2), .0054)
+	var banner := _letter(self, "STARTER ARMORY   ·   CHOOSE YOUR STARTING WEAPON", Vector3(0.0, 3.85, 11.2), .0054)
 	banner.modulate = Color("ffdca2")
-	var sub := _letter(self, "6 STARTER KITS  ·  ZERO-BONUS CLASS GARB  ·  ALL UPGRADES EARNED IN RUNS", Vector3(0.0, 3.32, 11.2), .0025)
+	var sub := _letter(self, "STAFF (MELEE · CASTER BIAS)   ·   SWORD (MELEE BIAS)   ·   BOW (RANGED BIAS)", Vector3(0.0, 3.32, 11.2), .0025)
 	sub.modulate = Color("d8ceb8")
 	for index in 2:
 		var dummy := Dummy.new()
@@ -203,7 +199,7 @@ func _build_row(row: Dictionary, solids: StaticBody3D, slab: Shape3D) -> void:
 		Geo.box(stand, Vector3(1.66, .026, 1.21), Vector3(0.0, TOP - .145, 0.0), accent_mat)
 		_stands[service] = stand
 		_unmounted.append(service)
-	var title := _letter(bench, str(row.zone), Vector3(int(row.side) * AISLE_X, .023, FIRST_Z + 2.85), .0040)
+	var title := _letter(bench, str(row.zone), Vector3(0.0, .023, 7.6), .0040)
 	title.rotation.x = -PI / 2.0
 
 

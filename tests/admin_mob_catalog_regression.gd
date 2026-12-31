@@ -12,6 +12,11 @@ const Native = preload("res://scripts/roguelite/bestiary_wildkin.gd")
 const Flying = preload("res://scripts/flying_mob.gd")
 const Ocular = preload("res://scripts/ocular_mob.gd")
 const Lich = preload("res://scripts/warband/the_lich.gd")
+const Tideborn = preload("res://scripts/tideborn_mob.gd")
+const SeaCaptain = preload("res://scripts/sea_captain_mob.gd")
+const Frostbound = preload("res://scripts/frostbound_mob.gd")
+const GlacierSovereign = preload("res://scripts/glacier_sovereign_mob.gd")
+const FrostValkyrie = preload("res://scripts/frost_valkyrie.gd")
 const Clone = preload("res://scripts/ranger_clone.gd")
 const Blood = preload("res://scripts/roguelite/blood_spawn.gd")
 const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
@@ -80,12 +85,28 @@ static func mismatch(spec: Dictionary, mob) -> String:
 		if not mob._ai.casts and not mob.ability_id.is_empty(): return "noncaster tier received a skill"
 		return ""
 	if not mob is Devil or mob.mob_id != spec.species: return "incorrect species constructor"
-	if mob.profile.reach <= 0 or mob.profile.run_speed <= 0 or mob._strike_damage() <= 0:
+	var stationary_turret: bool = spec.species == "abyssal_mortar"
+	if mob.profile.reach <= 0 or (not stationary_turret and mob.profile.run_speed <= 0) or mob._strike_damage() <= 0:
 		return "missing attack or chase profile"
 	if spec.kind == "flying":
 		if not mob is Flying or mob.motion_mode != CharacterBody3D.MOTION_MODE_FLOATING: return "wrong flying controller"
+		if spec.species == "frost_valkyrie" and not mob is FrostValkyrie: return "wrong frost valkyrie controller"
 		if not mob._visual._player.has_animation(mob._visual._data.attack): return "missing authored flight cast"
 		if not mob.scale.is_equal_approx(Vector3.ONE): return "scaled flight physics root"
+		return ""
+	if spec.kind == "tideborn":
+		if not (mob is Tideborn or mob is SeaCaptain) or not is_instance_valid(mob._visual): return "wrong tideborn controller or visual"
+		if not is_instance_valid(mob._visual._instance) or mob._visual._instance.scene_file_path != mob._visual._scenes()[spec.species]:
+			return "wrong tideborn GLB"
+		if not mob._visual._player.has_animation(mob._visual._data.attack): return "missing tideborn attack track"
+		if not mob.scale.is_equal_approx(Vector3.ONE): return "scaled tideborn physics root"
+		return ""
+	if spec.kind == "frostbound":
+		if not (mob is Frostbound or mob is GlacierSovereign) or not is_instance_valid(mob._visual): return "wrong frostbound controller or visual"
+		if not is_instance_valid(mob._visual._instance) or mob._visual._instance.scene_file_path != mob._visual._scenes()[spec.species]:
+			return "wrong frostbound GLB"
+		if not mob._visual._player.has_animation(mob._visual._data.attack): return "missing frostbound attack track"
+		if not mob.scale.is_equal_approx(Vector3.ONE): return "scaled frostbound physics root"
 		return ""
 	if spec.kind == "ocular":
 		if not mob is Ocular or mob.egg_sac != spec.get("egg_sac", false): return "wrong ocular species or sac variant"
@@ -171,6 +192,8 @@ func run() -> void:
 		for suffix in ["", "_swift", "_volatile", "_swift_volatile", "_hatchling"]: check(ids.has("blood_" + form + suffix), form + suffix)
 	check(ids.has("maw_matriarch"), "missing adult")
 	check(ids.has("the_lich"), "missing the_lich")
+	for id in ["anchor_brute", "fin_stalker", "reef_crab", "abyssal_mortar", "sea_captain", "glacier_ram", "shard_hound", "rime_sapling", "frost_valkyrie", "glacier_sovereign"]:
+		check(ids.has(id), "missing new biome mob: " + id)
 	check(Book.spec_for("wild_wolf", "ELITE").is_empty() and Book.spec_for("../wolf", "normal").is_empty(), "unknown rank/path allowed")
 	check(Book.spec_for("blood_crown_hatchling", "boss").is_empty() and Book.spec_for("wild_cinder_staff", "normal").is_empty(), "invalid lifecycle/role")
 	var copy := Book.rows()

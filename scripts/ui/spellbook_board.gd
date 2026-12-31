@@ -2,8 +2,9 @@ class_name SpellbookBoard
 extends VBoxContainer
 ## Interactive Spellbook & Hotbar Reorganizer embedded in the player sheet (I / U).
 ## Shows all 7 active hotbar boxes on top and every unlocked/granted active skill
-## below with click-to-bind, 1-click slot pills, drag-and-drop swapping, and
-## right-click clearing so having >7 skills never traps spells off the hotbar.
+## below with effortless drag-and-drop (with live drag ghost, swap, and drag-off
+## unbind), single-click binding/auto-advance, 1-click slot pills, and right-click
+## clearing so managing any number of skills feels instant and fluid.
 
 signal bind_requested(slot_key: String, skill_id: String)
 
@@ -14,10 +15,16 @@ const SkillIcons = preload("res://scripts/skills/skill_icons.gd")
 
 const HOTBAR_EMPTY_BORDER := Color("3b4442")
 const HOTBAR_FILLED_BORDER := Color("8ca9a5")
+const HOTBAR_HOVER_BORDER := Color("bfd8d2")
+const HOTBAR_DRAG_READY_BORDER := Color("c9b179")
+const HOTBAR_DROP_ACTIVE_BORDER := Color("ffe38a")
 const CARD_BOUND_BG := Color("1c2627f5")
 const CARD_BOUND_BORDER := Color("c9b179")
 const CARD_STORED_BG := Color("171d1df5")
 const CARD_STORED_BORDER := Color("435050")
+const CARD_HOVER_BG := Color("233032f8")
+const CARD_HOVER_BORDER := Color("9dc2bc")
+const UNBIND_ZONE_BORDER := Color("e2a85c")
 const RANK_INK := Color("9be0a8")
 const BADGE_BG := Color("0d1214")
 const STORED_BADGE_BG := Color("242e30")
@@ -31,11 +38,27 @@ var _hotbar_row: HBoxContainer
 var _hint_label: Label
 var _clear_button: Button
 var _tally_label: Label
+var _scroll_frame: PanelContainer
 var _scroll: ScrollContainer
 var _grid: GridContainer
 var _empty_panel: PanelContainer
 var _bound_by_slot: Dictionary = {}
 var _is_staff := false
+var _drag_kind := ""
+var _drag_from_slot := ""
+
+
+class SpellbookDropScroll extends ScrollContainer:
+	var owner_board
+
+	func _init(board) -> void:
+		owner_board = board
+
+	func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
+		return owner_board._can_drop_unbind(data)
+
+	func _drop_data(_at_position: Vector2, data: Variant) -> void:
+		owner_board._drop_unbind(data)
 
 
 class HotbarSlot extends PanelContainer:
@@ -51,6 +74,10 @@ class HotbarSlot extends PanelContainer:
 	var _icon: TextureRect
 	var _dash: Label
 	var _name_lbl: Label
+	var _hovering := false
+	var _drop_hover := false
+	var _press_active := false
+	var _press_pos := Vector2.ZERO
 
 	func _init(board, key: String) -> void:
 		owner_board = board
@@ -123,6 +150,47 @@ class HotbarSlot extends PanelContainer:
 		_name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		col.add_child(_name_lbl)
 
+		mouse_entered.connect(_on_mouse_entered)
+		mouse_exited.connect(_on_mouse_exited)
+
+	func _on_mouse_entered() -> void:
+		_hovering = true
+		_refresh_panel_style()
+
+	func _on_mouse_exited() -> void:
+		_hovering = false
+		_drop_hover = false
+		_refresh_panel_style()
+
+	func refresh_drag_visual(active_drag: bool) -> void:
+		if not active_drag:
+			_drop_hover = false
+		_refresh_panel_style()
+
+	func _refresh_panel_style() -> void:
+		var filled := not skill_id.is_empty()
+		var dragging_any: bool = not str(owner_board._drag_kind).is_empty()
+		var bg := Color("2b3330") if selected else (Color("212b2cf0") if filled else Ink.EMPTY)
+		if _drop_hover:
+			bg = Color("3a4236f5")
+		elif _hovering:
+			bg = bg.lightened(0.08)
+		var box := Ink.box(bg, 7, 6)
+		box.set_corner_radius_all(4)
+		if _drop_hover:
+			box.set_border_width_all(2)
+			box.border_color = HOTBAR_DROP_ACTIVE_BORDER
+		elif selected:
+			box.set_border_width_all(2)
+			box.border_color = Ink.SELECT
+		elif dragging_any and str(owner_board._drag_from_slot) != slot_key:
+			box.set_border_width_all(2)
+			box.border_color = HOTBAR_DRAG_READY_BORDER
+		else:
+			box.set_border_width_all(1)
+			box.border_color = HOTBAR_HOVER_BORDER if _hovering else (HOTBAR_FILLED_BORDER if filled else HOTBAR_EMPTY_BORDER)
+		add_theme_stylebox_override("panel", box)
+
 	func apply_state(sk: String, eff_rank: int, is_sel: bool, staff_held: bool, compact: bool) -> void:
 		skill_id = sk
 		rank = eff_rank
@@ -139,7 +207,7 @@ class HotbarSlot extends PanelContainer:
 			_name_lbl.add_theme_color_override("font_color", Ink.INK)
 			_rank_lbl.text = "Lv %d" % eff_rank if eff_rank > 0 else ""
 			_rank_lbl.add_theme_color_override("font_color", RANK_INK)
-			tooltip_text = "[%s] %s (Lv %d)\nDrag to another box to swap · Right-click to clear" % [
+			tooltip_text = "[%s] %s (Lv %d)\nDrag to another box to swap · Drag down into Spellbook or Right-click to clear" % [
 				str(LecternTree.HOTKEY_LABELS[slot_key]), Skills.title(sk), maxi(1, eff_rank)]
 		else:
 			_icon.texture = null
@@ -150,35 +218,35 @@ class HotbarSlot extends PanelContainer:
 			if slot_key == "rmb" and not staff_held:
 				tooltip_text = "[RMB] Staff Spell slot (fires when holding a staff; melee/bow uses RMB to guard or volley)."
 			else:
-				tooltip_text = "[%s] Empty hotbar slot. Select and click a spell below, or drop a spell here." % str(LecternTree.HOTKEY_LABELS[slot_key])
-
-		var bg := Color("2b3330") if is_sel else (Color("212b2cf0") if filled else Ink.EMPTY)
-		var box := Ink.box(bg, 7, 6)
-		box.set_corner_radius_all(4)
-		if is_sel:
-			box.set_border_width_all(2)
-			box.border_color = Ink.SELECT
-		else:
-			box.set_border_width_all(1)
-			box.border_color = HOTBAR_FILLED_BORDER if filled else HOTBAR_EMPTY_BORDER
-		add_theme_stylebox_override("panel", box)
+				tooltip_text = "[%s] Empty hotbar slot. Click to select, then click any spell below — or drag a spell here." % str(LecternTree.HOTKEY_LABELS[slot_key])
+		_refresh_panel_style()
 
 	func _gui_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
-			if not mb.pressed:
-				return
-			if mb.button_index == MOUSE_BUTTON_LEFT:
-				owner_board.select_slot(slot_key)
-				accept_event()
-			elif mb.button_index == MOUSE_BUTTON_RIGHT:
+			if mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
 				owner_board._request_clear(slot_key)
 				accept_event()
+				return
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				if mb.pressed:
+					_press_active = true
+					_press_pos = mb.position
+				elif _press_active:
+					_press_active = false
+					var is_dragging := get_viewport() != null and get_viewport().gui_is_dragging()
+					if not is_dragging and mb.position.distance_to(_press_pos) < 10.0:
+						if mb.shift_pressed and slot_key != owner_board.selected_slot():
+							owner_board._swap_slots(owner_board.selected_slot(), slot_key)
+						else:
+							owner_board.select_slot(slot_key)
+						accept_event()
 
 	func _get_drag_data(_at_position: Vector2) -> Variant:
 		if skill_id.is_empty():
 			return null
-		if get_viewport() != null and get_viewport().gui_is_dragging():
+		_press_active = false
+		if DisplayServer.get_name() != "headless":
 			set_drag_preview(owner_board._make_drag_preview(skill_id, str(LecternTree.HOTKEY_LABELS[slot_key])))
 		return {"kind": "hotbar_skill", "slot": slot_key, "skill": skill_id}
 
@@ -186,14 +254,26 @@ class HotbarSlot extends PanelContainer:
 		if not (data is Dictionary):
 			return false
 		var d := data as Dictionary
-		return str(d.get("kind", "")) in ["spellbook_skill", "hotbar_skill"] and not str(d.get("skill", "")).is_empty()
+		var ok := str(d.get("kind", "")) in ["spellbook_skill", "hotbar_skill"] and not str(d.get("skill", "")).is_empty()
+		if ok and not _drop_hover:
+			_drop_hover = true
+			_refresh_panel_style()
+		return ok
 
 	func _drop_data(_at_position: Vector2, data: Variant) -> void:
+		_drop_hover = false
+		_refresh_panel_style()
 		if not (data is Dictionary):
 			return
-		var sk := str((data as Dictionary).get("skill", ""))
-		if not sk.is_empty():
-			owner_board._request_bind(slot_key, sk)
+		var d := data as Dictionary
+		var sk := str(d.get("skill", ""))
+		if sk.is_empty():
+			return
+		if str(d.get("kind", "")) == "hotbar_skill" and str(d.get("slot", "")) == slot_key:
+			owner_board.select_slot(slot_key)
+			return
+		owner_board._select_slot_silent(slot_key)
+		owner_board._request_bind(slot_key, sk)
 
 
 class SpellCard extends PanelContainer:
@@ -204,6 +284,9 @@ class SpellCard extends PanelContainer:
 	var slot_pills: Dictionary = {}
 
 	var _status_pill: Label
+	var _hovering := false
+	var _press_active := false
+	var _press_pos := Vector2.ZERO
 
 	func _init(board, sk: String, eff_rank: int, cd: float, source_tag: String, bound: Array[String], selected_slot: String) -> void:
 		owner_board = board
@@ -215,11 +298,7 @@ class SpellCard extends PanelContainer:
 		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
 		var is_bound := not bound_slots.is_empty()
-		var box := Ink.box(CARD_BOUND_BG if is_bound else CARD_STORED_BG, 10, 9)
-		box.set_corner_radius_all(4)
-		box.set_border_width_all(1)
-		box.border_color = CARD_BOUND_BORDER if is_bound else CARD_STORED_BORDER
-		add_theme_stylebox_override("panel", box)
+		_refresh_card_style()
 
 		var root_col := VBoxContainer.new()
 		root_col.add_theme_constant_override("separation", 7)
@@ -313,7 +392,7 @@ class SpellCard extends PanelContainer:
 		quick_bind_button.custom_minimum_size = Vector2(114, 28)
 		quick_bind_button.add_theme_font_size_override("font_size", 13)
 		quick_bind_button.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		quick_bind_button.pressed.connect(func() -> void: owner_board._request_bind(owner_board.selected_slot(), skill_id))
+		quick_bind_button.pressed.connect(func() -> void: owner_board._click_bind_spell(skill_id))
 		actions.add_child(quick_bind_button)
 
 		var gap := Control.new()
@@ -337,7 +416,22 @@ class SpellCard extends PanelContainer:
 			slot_pills[slot_key] = pill
 
 		refresh_selected_slot(selected_slot)
-		tooltip_text = "Drag onto any hotbar box above, click a slot button, or double-click to bind."
+		tooltip_text = "Click to bind to the selected hotbar box · Drag onto any hotbar box · Right-click to unbind"
+		mouse_entered.connect(func() -> void:
+			_hovering = true
+			_refresh_card_style())
+		mouse_exited.connect(func() -> void:
+			_hovering = false
+			_refresh_card_style())
+
+	func _refresh_card_style() -> void:
+		var is_bound := not bound_slots.is_empty()
+		var bg := CARD_HOVER_BG if _hovering else (CARD_BOUND_BG if is_bound else CARD_STORED_BG)
+		var box := Ink.box(bg, 10, 9)
+		box.set_corner_radius_all(4)
+		box.set_border_width_all(1)
+		box.border_color = CARD_HOVER_BORDER if _hovering else (CARD_BOUND_BORDER if is_bound else CARD_STORED_BORDER)
+		add_theme_stylebox_override("panel", box)
 
 	func _on_pill_pressed(slot_key: String) -> void:
 		var was_bound := slot_key in bound_slots
@@ -345,6 +439,7 @@ class SpellCard extends PanelContainer:
 		if was_bound:
 			owner_board._request_clear(slot_key)
 		else:
+			owner_board._select_slot_silent(slot_key)
 			owner_board._request_bind(slot_key, skill_id)
 
 	func refresh_selected_slot(selected_slot: String) -> void:
@@ -362,14 +457,33 @@ class SpellCard extends PanelContainer:
 	func _gui_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
-			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and mb.double_click:
-				owner_board._request_bind(owner_board.selected_slot(), skill_id)
-				accept_event()
+			if mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
+				if not bound_slots.is_empty():
+					owner_board._request_clear(bound_slots[0])
+					accept_event()
+				return
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				if mb.pressed:
+					_press_active = true
+					_press_pos = mb.position
+				elif _press_active:
+					_press_active = false
+					var is_dragging := get_viewport() != null and get_viewport().gui_is_dragging()
+					if not is_dragging and mb.position.distance_to(_press_pos) < 10.0:
+						owner_board._click_bind_spell(skill_id)
+						accept_event()
 
 	func _get_drag_data(_at_position: Vector2) -> Variant:
-		if get_viewport() != null and get_viewport().gui_is_dragging():
+		_press_active = false
+		if DisplayServer.get_name() != "headless":
 			set_drag_preview(owner_board._make_drag_preview(skill_id, ""))
 		return {"kind": "spellbook_skill", "skill": skill_id}
+
+	func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
+		return owner_board._can_drop_unbind(data)
+
+	func _drop_data(_at_position: Vector2, data: Variant) -> void:
+		owner_board._drop_unbind(data)
 
 
 func _init() -> void:
@@ -415,13 +529,20 @@ func _init() -> void:
 	book_head.add_child(_tally_label)
 	add_child(book_head)
 
-	_scroll = ScrollContainer.new()
+	_scroll_frame = PanelContainer.new()
+	_scroll_frame.name = "SpellbookDropFrame"
+	_scroll_frame.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_refresh_scroll_frame(false)
+	add_child(_scroll_frame)
+
+	_scroll = SpellbookDropScroll.new(self)
 	_scroll.name = "SpellbookScroll"
 	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
-	add_child(_scroll)
+	_scroll_frame.add_child(_scroll)
 
 	var scroll_body := VBoxContainer.new()
 	scroll_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -443,7 +564,7 @@ func _init() -> void:
 	ebox.border_color = CARD_STORED_BORDER
 	_empty_panel.add_theme_stylebox_override("panel", ebox)
 	var elbl := Label.new()
-	elbl.text = "No active skills unlocked yet.\nUnlock spells with gold at any floor's Arcane Lectern, or equip a spell-granting weapon or item."
+	elbl.text = "No active skills unlocked yet.\nClear floors for Skill Points & end-of-level Skill Chests (press T to view your tree), or equip a spell-granting weapon or item."
 	elbl.add_theme_font_size_override("font_size", 15)
 	elbl.add_theme_color_override("font_color", Ink.SECONDARY)
 	elbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -454,6 +575,78 @@ func _init() -> void:
 
 	resized.connect(_update_columns)
 	_refresh_selection_chrome()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_DRAG_BEGIN:
+		var vp := get_viewport()
+		var data: Variant = vp.gui_get_drag_data() if vp != null else null
+		if data is Dictionary:
+			var kind := str((data as Dictionary).get("kind", ""))
+			if kind in ["spellbook_skill", "hotbar_skill"]:
+				_drag_kind = kind
+				_drag_from_slot = str((data as Dictionary).get("slot", ""))
+				_refresh_drag_chrome()
+	elif what == NOTIFICATION_DRAG_END:
+		if not _drag_kind.is_empty():
+			_drag_kind = ""
+			_drag_from_slot = ""
+			_refresh_drag_chrome()
+
+
+func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
+	return _can_drop_unbind(data)
+
+
+func _drop_data(_at_position: Vector2, data: Variant) -> void:
+	_drop_unbind(data)
+
+
+func _can_drop_unbind(data: Variant) -> bool:
+	if not (data is Dictionary):
+		return false
+	var d := data as Dictionary
+	return str(d.get("kind", "")) == "hotbar_skill" and not str(d.get("slot", "")).is_empty()
+
+
+func _drop_unbind(data: Variant) -> void:
+	if not _can_drop_unbind(data):
+		return
+	var from_slot := str((data as Dictionary).get("slot", ""))
+	if not from_slot.is_empty():
+		_request_clear(from_slot)
+
+
+func _refresh_scroll_frame(highlight_unbind: bool) -> void:
+	if _scroll_frame == null:
+		return
+	var box := StyleBoxFlat.new()
+	box.bg_color = Color(0.18, 0.14, 0.10, 0.25) if highlight_unbind else Color(0.0, 0.0, 0.0, 0.0)
+	box.border_color = UNBIND_ZONE_BORDER if highlight_unbind else Color(0.0, 0.0, 0.0, 0.0)
+	box.set_border_width_all(2 if highlight_unbind else 0)
+	box.set_corner_radius_all(4)
+	box.content_margin_left = 4 if highlight_unbind else 0
+	box.content_margin_right = 4 if highlight_unbind else 0
+	box.content_margin_top = 4 if highlight_unbind else 0
+	box.content_margin_bottom = 4 if highlight_unbind else 0
+	_scroll_frame.add_theme_stylebox_override("panel", box)
+
+
+func _refresh_drag_chrome() -> void:
+	var dragging := not _drag_kind.is_empty()
+	for slot in hotbar_cards.values():
+		(slot as HotbarSlot).refresh_drag_visual(dragging)
+	_refresh_scroll_frame(_drag_kind == "hotbar_skill")
+	if _drag_kind == "hotbar_skill" and not _drag_from_slot.is_empty():
+		var from_lbl := str(LecternTree.HOTKEY_LABELS.get(_drag_from_slot, _drag_from_slot.to_upper()))
+		_hint_label.text = "Dragging [%s]  ·  Drop onto another box to swap, or drop down into Spellbook to clear." % from_lbl
+		_hint_label.add_theme_color_override("font_color", UNBIND_ZONE_BORDER)
+	elif _drag_kind == "spellbook_skill":
+		_hint_label.text = "Drop onto any hotbar box above to bind or swap."
+		_hint_label.add_theme_color_override("font_color", Ink.SELECT)
+	else:
+		_hint_label.add_theme_color_override("font_color", Ink.SECONDARY)
+		_refresh_selection_chrome()
 
 
 func _section_bar(words: String) -> HBoxContainer:
@@ -475,6 +668,11 @@ func _section_bar(words: String) -> HBoxContainer:
 
 func selected_slot() -> String:
 	return _selected_slot
+
+
+func _select_slot_silent(slot_key: String) -> void:
+	if slot_key in LecternTree.HOTKEYS:
+		_selected_slot = slot_key
 
 
 func select_slot(slot_key: String) -> void:
@@ -508,9 +706,52 @@ func _update_columns() -> void:
 
 func _refresh_selection_chrome() -> void:
 	var lbl := str(LecternTree.HOTKEY_LABELS[_selected_slot])
-	_hint_label.text = "Selected box: [%s]  ·  Click any spell or slot button to bind/swap, drag spells onto boxes, or right-click a box to clear." % lbl
+	_hint_label.text = "Selected box: [%s]  ·  Click any spell to bind, drag between boxes to swap, or drag down / right-click to clear." % lbl
 	_clear_button.text = "Clear [%s]" % lbl
 	_clear_button.disabled = str(_bound_by_slot.get(_selected_slot, "")).is_empty()
+
+
+func _next_empty_slot_after(just_filled: String) -> String:
+	var keys: Array = LecternTree.HOTKEYS
+	var start := keys.find(just_filled)
+	for offset in range(1, keys.size()):
+		var k := str(keys[(start + offset) % keys.size()])
+		if k == "rmb" and not _is_staff:
+			continue
+		if str(_bound_by_slot.get(k, "")).is_empty():
+			return k
+	return ""
+
+
+func _click_bind_spell(skill_id: String) -> void:
+	if skill_id.is_empty():
+		return
+	if str(_bound_by_slot.get(_selected_slot, "")) == skill_id:
+		return
+	var was_on_bar := false
+	for sk_v in _bound_by_slot.values():
+		if str(sk_v) == skill_id:
+			was_on_bar = true
+			break
+	var target_slot := _selected_slot
+	if not was_on_bar:
+		var next_empty := _next_empty_slot_after(target_slot)
+		if not next_empty.is_empty():
+			_selected_slot = next_empty
+	_request_bind(target_slot, skill_id)
+
+
+func _swap_slots(slot_a: String, slot_b: String) -> void:
+	if slot_a == slot_b or slot_a not in LecternTree.HOTKEYS or slot_b not in LecternTree.HOTKEYS:
+		return
+	var sk_a := str(_bound_by_slot.get(slot_a, ""))
+	var sk_b := str(_bound_by_slot.get(slot_b, ""))
+	if not sk_a.is_empty():
+		_select_slot_silent(slot_b)
+		_request_bind(slot_b, sk_a)
+	elif not sk_b.is_empty():
+		_select_slot_silent(slot_a)
+		_request_bind(slot_a, sk_b)
 
 
 func _request_bind(slot_key: String, skill_id: String) -> void:
@@ -524,6 +765,7 @@ func _request_clear(slot_key: String) -> void:
 
 func _make_drag_preview(skill_id: String, key_tag: String) -> Control:
 	var panel := PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var box := Ink.box(Color("222b2cf0"), 8, 6)
 	box.set_border_width_all(2)
 	box.border_color = Ink.SELECT
@@ -531,18 +773,21 @@ func _make_drag_preview(skill_id: String, key_tag: String) -> Control:
 	panel.add_theme_stylebox_override("panel", box)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_child(row)
 	var icon := TextureRect.new()
 	icon.texture = SkillIcons.icon(skill_id)
 	icon.custom_minimum_size = Vector2(36, 36)
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(icon)
 	var lbl := Label.new()
 	lbl.text = ("[%s] " % key_tag if not key_tag.is_empty() else "") + Skills.title(skill_id)
 	lbl.add_theme_font_override("font", Ink.DISPLAY)
 	lbl.add_theme_font_size_override("font_size", 16)
 	lbl.add_theme_color_override("font_color", Ink.INK)
+	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(lbl)
 	return panel
 
@@ -587,7 +832,7 @@ func populate(body, run) -> void:
 	_grid.visible = not known.is_empty()
 	for sk: String in known:
 		var eff_rank := maxi(1, int(run.effective_skill_level(sk))) if is_instance_valid(run) else maxi(1, Skills.level(body))
-		var cd := Skills.cooldown(sk, eff_rank)
+		var cd := float(run.effective_skill_cooldown(sk, eff_rank)) if (is_instance_valid(run) and run.has_method("effective_skill_cooldown")) else Skills.cooldown(sk, eff_rank)
 		var source_tag: String = run.skill_source_label(sk) if (is_instance_valid(run) and run.has_method("skill_source_label")) else "Equipped"
 		var bound_list: Array[String] = []
 		for s: String in slots_of_skill.get(sk, []):

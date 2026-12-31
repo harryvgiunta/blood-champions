@@ -77,33 +77,57 @@ static func payload_of(node) -> Dictionary:
 ##
 ## A co-op level stands one chest per player; focusing it shows its promise and
 ## owner's name together, without crowding the other boxes or the open draft.
+const TREASURE_MOUND_SCENE := "res://assets/props/treasure_mound/ironwood_treasure_mound.glb"
+
 static func chest(parent: Node3D, at: Vector3, style: String = "chest",
 		payload: Dictionary = {}) -> Node3D:
 	var root := Node3D.new()
-	root.name = "RewardChest"
+	root.name = "TreasureMoundChest" if style == "treasure_mound" else "RewardChest"
 	parent.add_child(root)
 	# Props are handed a world point and stand on it: the island they hang from
 	# has its own transform, so a local assignment would double it.
 	root.global_position = at
 	var tier := str(payload.get("tier", ""))
-	var glow := gate_glow(payload)
-	# The prop itself: an authored, Cycles-textured chest, one of three.
-	var model: Node3D = ChestVisual.new()
-	model.name = "Model"
-	root.add_child(model)
-	model.setup(style, glow)
+	var glow := Color(1.0, 0.84, 0.28) if style == "treasure_mound" else gate_glow(payload)
+	var top := float(ChestVisual.TOPS.get(style, 0.91))
+	var plate: float = {"mini": 1.15, "elite": 2.00, "treasure_mound": 2.45}.get(style, 1.70)
+	var vault: Vector3 = ChestVisual.VAULT.get(style, ChestVisual.VAULT["chest"])
+	if style == "treasure_mound":
+		top = 2.15
+		vault = Vector3(3.2, 2.15, 3.2)
+		var loaded := false
+		if ResourceLoader.exists(TREASURE_MOUND_SCENE):
+			var packed := load(TREASURE_MOUND_SCENE) as PackedScene
+			if packed != null:
+				var mound := packed.instantiate() as Node3D
+				mound.name = "Model"
+				root.add_child(mound)
+				loaded = true
+		if not loaded:
+			var fallback := ChestVisual.new()
+			fallback.name = "Model"
+			fallback.scale = Vector3.ONE * 1.45
+			root.add_child(fallback)
+			fallback.setup("elite", glow)
+		var beacon := OmniLight3D.new()
+		beacon.light_color = Color(1.0, 0.82, 0.34)
+		beacon.light_energy = 3.2
+		beacon.omni_range = 10.5
+		beacon.position = Vector3(0.0, 1.65, 0.0)
+		root.add_child(beacon)
+	else:
+		# The prop itself: an authored, Cycles-textured chest, one of three.
+		var model: Node3D = ChestVisual.new()
+		model.name = "Model"
+		root.add_child(model)
+		model.setup(style, glow)
 	var text := str(payload.get("label", ""))
 	if text.is_empty():
-		text = "REWARD CHEST"
+		text = "SUNKEN TREASURE HOARD" if style == "treasure_mound" else "REWARD CHEST"
 		if style == "mini":
 			text = "CACHE"
 		elif style == "elite":
 			text = "WARDEN'S HOARD"
-	var top := float(ChestVisual.TOPS.get(style, 0.91))
-	# The plate is a little wider than the box it names, not wider than the
-	# player: a sign that eats the screen is not a sign.
-	var plate: float = {"mini": 1.15, "elite": 2.00}.get(style, 1.70)
-	var vault: Vector3 = ChestVisual.VAULT.get(style, ChestVisual.VAULT["chest"])
 	var detail := focus_detail(root, root, AABB(Vector3(-vault.x * 0.5, 0, -vault.z),
 		Vector3(vault.x, top, vault.z * 2.0)).grow(0.09))
 	detail.add_line(text, Vector3(0.0, top + 0.42, 0.0), glow, tier, plate)
@@ -221,6 +245,15 @@ static func _reward_id(payload: Dictionary) -> String:
 	return payout
 
 
+const BIOME_CHOICE_COLOURS := {
+	"wilderness": Color(0.36, 0.84, 0.44),
+	"caves": Color(0.95, 0.34, 0.24),
+	"sanctuary": Color(1.0, 0.48, 0.14),
+	"drowned_causeway": Color(0.10, 0.82, 0.88),
+	"pale_gorge": Color(0.55, 0.86, 1.0),
+}
+
+
 static func gate_glow(payload: Dictionary) -> Color:
 	if bool(payload.get("victory", false)) or bool((payload.get("contract", {}) as Dictionary).get("victory", false)):
 		return Color(1.0, 0.93, 0.56)
@@ -228,6 +261,16 @@ static func gate_glow(payload: Dictionary) -> Color:
 		return Color(1.0, 0.22, 0.62)
 	if bool(payload.get("blood_arena", false)) or bool((payload.get("contract", {}) as Dictionary).get("blood_arena", false)):
 		return Color(1.0, 0.72, 0.16)
+	if bool(payload.get("biome_choice", false)) or bool((payload.get("contract", {}) as Dictionary).get("biome_choice", false)):
+		var choice_id := str(payload.get("biome", (payload.get("contract", {}) as Dictionary).get("biome", "")))
+		if BIOME_CHOICE_COLOURS.has(choice_id):
+			return BIOME_CHOICE_COLOURS[choice_id]
+	if bool(payload.get("biome_detour", false)) or bool((payload.get("contract", {}) as Dictionary).get("biome_detour", false)):
+		var detour_id := str(payload.get("biome", (payload.get("contract", {}) as Dictionary).get("biome", "")))
+		if detour_id == "drowned_causeway":
+			return Color(0.10, 0.82, 0.88)
+		if detour_id == "pale_gorge":
+			return Color(0.55, 0.86, 1.0)
 	if bool(payload.get("risk", false)):
 		return _rarity_colour(str(payload.get("tier", Mods.RARITY_COMMON)))
 	return REWARD_COLOURS.get(_reward_id(payload), REWARD_COLOURS[Mods.PAYOUT_ROLL])
@@ -468,9 +511,9 @@ static func lectern(parent: Node3D, at: Vector3, payload: Dictionary = {}) -> No
 	light.omni_range = 6.5
 	light.position = Vector3(0.0, 1.88, 0.20)
 	root.add_child(light)
-	_plaque(root, "SKILLS  ·  PASSIVES", Vector3(0.0, 2.24, 0.0), Color(0.74, 0.86, 1.0), Mods.RARITY_COMMON, 1.55)
-	_plaque(root, "LECTERN", Vector3(0.0, 2.58, 0.0), Color(0.78, 0.62, 1.0), Mods.RARITY_EPIC, 1.38)
-	tag_prop(root, LECTERN, payload.merged({"label": "Lectern"}, true))
+	_plaque(root, "VIEW & SPEND SP  [T]", Vector3(0.0, 2.24, 0.0), Color(0.74, 0.86, 1.0), Mods.RARITY_COMMON, 1.75)
+	_plaque(root, "SKILL TREE", Vector3(0.0, 2.58, 0.0), Color(0.78, 0.62, 1.0), Mods.RARITY_EPIC, 1.48)
+	tag_prop(root, LECTERN, payload.merged({"label": "Skill Tree"}, true))
 	return root
 
 

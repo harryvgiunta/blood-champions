@@ -91,24 +91,29 @@ def cowl(c, kind):
         return
     else:
         # y, half width/depth, centre and half angle of the face opening.
+        # Fitted dark-fantasy draped cowl for cloth: hugs the skull naturally with
+        # a shadowed brow arch and a seamless draped rear fold — zero ballooning.
         rows = ([(1498, 152, 145, -22, .1), (1536, 123, 122, -19, .1),
                  (1582, 108, 119, -13, .4), (1620, 105, 115, -12, .78),
                  (1690, 105, 118, -11, .91), (1726, 102, 112, -10, .69),
                  (1740, 97, 110, -8, .35), (1746, 96, 108, -8, .015)] if mail else
-                [(1450, 184, 174, -26, .08), (1500, 169, 159, -27, .23),
-                 (1560, 145, 153, -30, .44), (1610, 128, 157, -20, .76),
-                 (1684, 131, 177, -24, .84), (1748, 135, 182, -28, .71),
-                 (1790, 128, 186, -34, .41), (1816, 118, 179, -35, .015)])
+                [(1480, 154, 146, -24, .12), (1528, 134, 128, -22, .22),
+                 (1574, 116, 120, -17, .48), (1618, 108, 120, -13, .84),
+                 (1684, 109, 124, -13, .94), (1742, 108, 125, -14, .80),
+                 (1782, 103, 123, -15, .48), (1804, 96, 118, -16, .018)])
         def cloth(u, row):
             y, w, d, z, gap = row
             t = pi + (pi-gap)*u
-            fold = (1.9 if mail else 7.5)*sin(t*11 + y*.009) * smooth(1750, 1510, y)
-            return roundel(t, y, w+fold, d+fold, z)
+            fold = (1.9 if mail else 3.4)*sin(t*11 + y*.012) * smooth(1765, 1515, y)
+            back = max(0., -cos(t)) ** 2
+            # Subtle rear drape depth that peaks mid-occiput and smoothly rejoins the crown.
+            drape_d = 0. if mail else 14.*back*sin(pi*smooth(1520, 1804, y))
+            return roundel(t, y, w+fold, d+fold+drape_d, z)
         c.sweep(main, hood, rows, cloth, n=32, arc=(-1, 1))
         for s, _ in SIDES:
             path = [cloth(s, row) for row in rows]
-            c.cord('leather_dark' if mail else 'cloth_dark', hood, path, 10 if mail else 14, 8)
-            c.cord('brass', hood, [p + Vector((0, 0, 9 if mail else 14)) for p in path], 3)
+            c.cord('leather_dark' if mail else 'cloth_dark', hood, path, 10 if mail else 6.0, 8)
+            c.cord('brass', hood, [p + Vector((0, 0, 9 if mail else 5.5)) for p in path], 3 if mail else 1.8)
         if mail:
             c.rings('mail', 'Head', [(1743, 97, 110, -8), (1765, 90, 99, -9),
                                      (1798, 66, 77, -12), (1818, 31, 40, -14), (1821, 3, 4, -14)])
@@ -120,12 +125,15 @@ def cowl(c, kind):
                 c.stud('brass', 'Head', roundel(t, 1748, 111, 123, -9), (sin(t), 0, cos(t)), 5)
             seal(c, 'Head', (0, 1747, 115), (0, 0, 1), 18, 'plate')
         else:
-            c.rings('cloth', 'Head', [(1813, 121, 179, -35), (1840, 107, 155, -42),
-                                       (1876, 78, 112, -65), (1904, 51, 77, -90),
-                                       (1926, 23, 42, -123), (1931, 3, 6, -159)])
-            c.cord('brass', 'Head', [(0, 1814, 146), (0, 1840, 114), (0, 1876, 48),
-                                      (0, 1904, -12), (0, 1926, -80), (0, 1931, -157)], [4, 4, 4, 3, 3, 1])
-            seal(c, 'Head', (0, 1823, 151), (0, .18, 1), 18)
+            # Seamless fitted dome matching the exact top row (1804, 96, 118, -16)
+            # with a clean gentle taper toward the back of the crown (zero slit!).
+            c.rings('cloth', 'Head', [(1802, 97, 119, -16), (1818, 86, 108, -22),
+                                       (1830, 64, 86, -32), (1836, 36, 54, -44),
+                                       (1836, 12, 22, -56), (1834, 2, 4, -64)])
+            c.cord('cloth_dark', 'Head', [(0, 1804, 102), (0, 1824, 68), (0, 1836, 14),
+                                          (0, 1835, -42), (0, 1812, -104), (0, 1756, -138),
+                                          (0, 1686, -142)], [2.8, 2.6, 2.5, 2.5, 2.6, 2.4, 2.0])
+            seal(c, 'Head', (0, 1802, 104), (0, .18, 1), 10)
     mantle(c, kind)
 
 
@@ -135,28 +143,32 @@ def mantle(c, kind):
     main = 'leather' if hide else kind
     border = 'leather_dark' if hide else 'trim'
     # Mantle hem rides up over each shoulder. Three overlapping leaves for
-    # leather, long irregular points for cloth, a short round mail standard.
+    # leather, cleanly stepped ragged layers for cloth, a short round mail standard.
     layers = 3 if hide else 2 if not mail else 1
     for row in range(layers):
         def drape(t, v):
             a = abs(sin(t))
+            rag = (abs(sin(9*t + row*1.7))**1.6 * 36 + abs(cos(15*t - row*2.1))**2 * 22) if (not hide and not mail) else 0
             peak = abs(cos((5 if hide else 7)*t))**3
-            y = (1466 if mail else 1436) + (37 if hide else 26)*row + a**2*77
-            y -= (14 if mail else 40 if hide else 57)*peak*(1-a*.8)
-            y += 13*sin(3*t) if not mail else 0
-            w = (190 if mail else 231) - row*15
-            d = (168 if mail else 190) - row*7
-            fold = 5*cos(12*t)*v
-            return roundel(t, lerp(y, 1585+row*5, v), lerp(w, 105+row*12, v)+fold,
-                           lerp(d, 125+row*10, v)+fold, -26)
+            y = (1466 if mail else 1418 if not hide else 1436) + (37 if hide else 38)*row + a**2*74
+            y -= (14 if mail else 40 if hide else 42)*peak*(1-a*.75) + rag*(1-v)
+            y += 12*sin(3*t + row) if not mail else 0
+            # Keep upper ragged layer strictly outside the lower layer (zero z-overlap).
+            w = (190 if mail else 222 if not hide else 231) + (row*9 if (not hide and not mail) else -row*15)
+            d = (168 if mail else 182 if not hide else 190) + (row*8 if (not hide and not mail) else -row*7)
+            fold = (6 if (not hide and not mail) else 5)*cos(12*t + row)*v
+            return roundel(t, lerp(y, 1578+row*6, v), lerp(w, 106+row*7, v)+fold,
+                           lerp(d, 118+row*7, v)+fold, -22)
         c.sweep(main if row != 1 else 'leather_dark' if hide else 'cloth_dark', hood,
                 [0, .1, .27, .55, .8, 1], drape, n=56)
-        c.sweep(border, hood, [0, .12], lambda t, v: drape(t, v) + Vector((sin(t)*3, 2, cos(t)*3)), n=56)
+        if hide or mail or row == 0:
+            c.sweep('cloth_dark' if (not hide and not mail) else border, hood, [0, .10],
+                    lambda t, v: drape(t, v) + Vector((sin(t)*3, 2, cos(t)*3)), n=56)
         if hide:
             for i in range(10):
                 t = i*tau/10
                 c.stud('brass', hood, drape(t, .12), (sin(t), .3, cos(t)), 6)
-    seal(c, hood, (0, 1501, 149 if not mail else 123), (0, .2, 1), 23, 'leather' if hide else 'cloth')
+    seal(c, hood, (0, 1501, 146 if not mail else 123), (0, .2, 1), 18 if not mail else 23, 'leather' if hide else 'cloth')
 
 
 def head(c, kind):
@@ -294,7 +306,7 @@ def sleeves(c, kind, sign, side):
         radius, y = profile(measurements, x)
         r = radius+add
         if kind == 'cloth':
-            r += 5*cos(t*10+x*.011) + 10*sin(.024*x)**2 + 48*smooth(363, 552, x)*smooth(570, 535, x)
+            r += 5*cos(t*10+x*.011) + 7*sin(.022*x)**2 + 16*smooth(363, 540, x)*smooth(575, 530, x)
         return Vector((sign*x, y+sin(t)*r, -69+cos(t)*r*.92))
     base = 'mail' if kind == 'plate' else kind
     levels = [row[0] for row in measurements]

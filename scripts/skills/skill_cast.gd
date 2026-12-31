@@ -142,6 +142,13 @@ func can_hit(unit: Node3D) -> bool:
 ## not one per collision shape, and use actual centres for area boundaries.
 func enemies(at: Vector3, radius: float) -> Array[Node3D]:
 	var targets: Array[Node3D] = []
+	var rad_sq := radius * radius
+	if is_instance_valid(run) and is_instance_valid(run.director) and run.director.has_method("live_mobs"):
+		for raw_u in run.director.live_mobs():
+			var unit := raw_u as Node3D
+			if can_hit(unit) and at.distance_squared_to(center(unit)) <= rad_sq:
+				targets.append(unit)
+		return targets
 	_sphere.radius = radius
 	_overlap.transform = Transform3D(Basis.IDENTITY, at)
 	var seen := {}
@@ -149,7 +156,7 @@ func enemies(at: Vector3, radius: float) -> Array[Node3D]:
 		if seen.has(entry.collider_id): continue
 		seen[entry.collider_id] = true
 		var unit := entry.collider as Node3D
-		if can_hit(unit) and at.distance_squared_to(center(unit)) <= radius * radius:
+		if can_hit(unit) and at.distance_squared_to(center(unit)) <= rad_sq:
 			targets.append(unit)
 	return targets
 
@@ -175,6 +182,9 @@ func hit(unit: Node3D, base: float, element := Elements.PHYSICAL, crit_bonus := 
 		if strike != null: strike.landed(unit, amount)
 		return amount
 	amount *= Elements.multiplier(unit, element, actor)
+	if id in ["earthsplitter", "blade_dance", "earthquake", "bladestorm", "whirling_axe", "impale", "shield_ricochet"] \
+			and unit.has_method("melee_damage_multiplier"):
+		amount *= float(unit.melee_damage_multiplier())
 	if unit.has_method("note_attacker"): unit.note_attacker(actor)
 	var before: float = unit.get("health")
 	unit.take_damage(amount, actor.combat.source_id, false)

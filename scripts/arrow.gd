@@ -21,6 +21,7 @@ const ImpactRules = preload("res://scripts/impact_rules.gd")
 const SfxScript = preload("res://scripts/audio/sfx.gd")
 const CombatReceipts = preload("res://scripts/warband/combat_receipts.gd")
 const Perf = preload("res://scripts/perf_probe.gd")
+const MobLod = preload("res://scripts/mob_lod.gd")
 const ArrowPlumage = preload("res://scripts/vfx/arrow_plumage.gd")
 const GRAVITY := Vector3(0.0, -4.0, 0.0)
 const VISUAL_BLEND_SECONDS := 0.12
@@ -28,6 +29,8 @@ const STUCK_LIFETIME := 10.0 # Total age, including flight.
 # Never tunnel through a crowd to finish a tick. Pathological clusters carry
 # their remaining flight time forward, without aging or steering twice.
 const MAX_CONTACTS_PER_TICK := 8
+const MAX_LIVE_ARROWS := 48
+static var _live_arrows: Array[Node3D] = []
 var _pending_flight := 0.0
 var velocity := Vector3.ZERO
 var flying := true
@@ -123,6 +126,18 @@ func _ready() -> void:
 	_visual.position.z = _shaft_length
 	add_child(_visual)
 	_query.collision_mask = hit_mask
+	if not hostile_visuals:
+		var kept: Array[Node3D] = []
+		for a in _live_arrows:
+			if is_instance_valid(a) and not a.is_queued_for_deletion():
+				kept.append(a)
+		var cap := 22 if MobLod.crowd_count >= 24 else MAX_LIVE_ARROWS
+		while kept.size() >= cap:
+			var oldest: Node3D = kept.pop_front()
+			oldest.set("flying", false)
+			oldest.queue_free()
+		kept.append(self)
+		_live_arrows = kept
 
 func launch(origin: Vector3, direction: Vector3, speed: float, shot_damage: float, excluded: Array[RID], visual_start: Vector3 = Vector3.INF, pierce_count: int = 0) -> void:
 	global_position = origin
@@ -211,7 +226,14 @@ func _fly(delta: float) -> void:
 	age += delta
 	_visual_elapsed = minf(_visual_elapsed + delta,VISUAL_BLEND_SECONDS)
 	if not flying:
-		if age > STUCK_LIFETIME:
+		set_physics_process(false)
+		var rem := maxf(0.15, minf(3.0, STUCK_LIFETIME - age))
+		var tr := get_tree()
+		if tr != null:
+			tr.create_timer(rem).timeout.connect(func() -> void:
+				if is_instance_valid(self):
+					queue_free())
+		else:
 			queue_free()
 		return
 	if homing > 0.0:

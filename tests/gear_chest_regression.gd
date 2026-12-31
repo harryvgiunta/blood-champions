@@ -144,6 +144,7 @@ func _chest(tier: String, chosen_index: int) -> void:
 	var pick_idx := chosen_index % offers.size()
 	var chosen: Dictionary = descriptors[offers[pick_idx]]
 	var packed: Dictionary = player.packed_armor.duplicate(true)
+	var prev_wep: Dictionary = player.weapon_piece.duplicate(true)
 	var pack: Dictionary = game.warband.pack_of(player.player_id).counts().duplicate()
 	var worn: Dictionary = player.armor.duplicate(true)
 	var props_before: int = director._props.size()
@@ -162,8 +163,13 @@ func _chest(tier: String, chosen_index: int) -> void:
 	check(claimed_res.get("ok", false) and director.prop_for_serial(serial) == null and not director._owed_chests.has(serial),
 		"one confirmed choice spends and releases its chest")
 	check(director._props.size() == props_before - 1, "one grant only, with no random bonus or Faulty Chests leftovers")
-	check(player.packed_armor == packed and game.warband.pack_of(player.player_id).counts() == pack,
-		"picking a reward leaves carried spares untouched")
+	var expected_packed: Dictionary = packed.duplicate(true)
+	if str(chosen.slot) == "main" and not prev_wep.is_empty():
+		var prev_uid := str(prev_wep.get("uid", ""))
+		if not prev_uid.is_empty() and prev_uid != str(chosen.uid):
+			expected_packed[prev_uid] = prev_wep
+	check(player.packed_armor == expected_packed and game.warband.pack_of(player.player_id).counts() == pack,
+		"picking a reward stashes only a displaced weapon and leaves other carried spares untouched")
 	if str(chosen.slot) == "main":
 		check(player.weapon_piece == chosen and player.weapon_id == str(chosen.item_id)
 			and str(body.rig.held_main_id) == str(chosen.item_id), "claiming a rolled weapon equips it immediately")

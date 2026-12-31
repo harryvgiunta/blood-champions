@@ -210,6 +210,7 @@ static func install(parent: Node3D, style: WorldStyle, data: Bake) -> Dictionary
 		var view := MeshInstance3D.new()
 		view.mesh = tile
 		view.material_override = material
+		view.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		tiles.add_child(view)
 	var body := StaticBody3D.new()
 	body.name = "TerrainBody"

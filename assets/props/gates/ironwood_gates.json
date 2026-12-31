@@ -67,6 +67,43 @@
     3.684,
     0.5912
    ]
+  },
+  "causeway": {
+   "node": "Gate_Causeway",
+   "triangles": 17776,
+   "materials": [
+    "Gate_Driftwood",
+    "Gate_Seairon",
+    "Gate_Seastone"
+   ],
+   "min": [
+    -2.109,
+    0.0,
+    -0.41
+   ],
+   "max": [
+    2.109,
+    3.78,
+    0.4898
+   ]
+  },
+  "glacier": {
+   "node": "Gate_Glacier",
+   "triangles": 8392,
+   "materials": [
+    "Gate_GlacierIce",
+    "Gate_GlacierSlate"
+   ],
+   "min": [
+    -2.0407,
+    0.0,
+    -0.44
+   ],
+   "max": [
+    1.9125,
+    4.0073,
+    0.5659
+   ]
   }
  },
  "textures": {
@@ -76,21 +113,21 @@
    "bake_seconds": {
     "color": 0.7,
     "normal": 0.6,
-    "rough": 1.4,
-    "ao": 8.2
+    "rough": 1.7,
+    "ao": 11.4
    },
    "files": {
     "albedo": {
      "file": "textures/gate_granite_albedo.png",
-     "sha256": "62f689848e7b2bf8252c8d5ff67f47fcdd101c634d4b502473070bfb54d7ed11"
+     "sha256": "17da8395f1f490f6d9ef3a52835c022feb77393acc203e81d893644f81e35d62"
     },
     "normal": {
      "file": "textures/gate_granite_normal.png",
-     "sha256": "82a50b97bbe898ea5f8cfc1843e4d45522841f99eca3a6c947a0c26747e28f4e"
+     "sha256": "3850f5525389bb0b32582adda98e68162e14d44ed5ee519ca7696ec5fe85c809"
     },
     "orm": {
      "file": "textures/gate_granite_orm.png",
-     "sha256": "d8a3abad69eb718cdf038fb967aa2a5681106cec73b1ada66773d22889b1dd5d"
+     "sha256": "268719e845a5f95e6182eb811e6bc8ac70d34ede7114a695dbfabc6d148ddd74"
     }
    }
   },
@@ -100,21 +137,21 @@
    "bake_seconds": {
     "color": 0.2,
     "normal": 0.2,
-    "rough": 0.3,
-    "ao": 1.7
+    "rough": 0.4,
+    "ao": 1.6
    },
    "files": {
     "albedo": {
      "file": "textures/gate_basalt_albedo.png",
-     "sha256": "9498246a96245d42cceea69566a6fd841b08de3eaebda882576065c03fe985a5"
+     "sha256": "a8c6a33fedb83c3dde200d7b10f959ea4cc0c83998e9569f89736095e34f5fd0"
     },
     "normal": {
      "file": "textures/gate_basalt_normal.png",
-     "sha256": "f14f8e1c21c7631a64ee561ce1958ff1f18fe399877ef4108fdd84e95953ab90"
+     "sha256": "48a78f8425fdf0d623e967771c447abafe84953081dc28e3f3c4e070cbf91f3b"
     },
     "orm": {
      "file": "textures/gate_basalt_orm.png",
-     "sha256": "d55e2c914757352e16ec2e71e44acfed0d55a753a1b15ec51f348624db09efd4"
+     "sha256": "35377a3ba9217964fff4fa170721116f4ccee9f933eb902aaf3d7b3c0f5e1b72"
     }
    }
   },
@@ -130,15 +167,15 @@
    "files": {
     "albedo": {
      "file": "textures/gate_bone_albedo.png",
-     "sha256": "db7deb08b6dee65cd5a95e1bf3e840fd0cfb094537b95cd8a3fb65e622002d10"
+     "sha256": "9172aa985ae684bbe394d3a95bf8fbb7912c35a9e7301df22829f9ab9f950a55"
     },
     "normal": {
      "file": "textures/gate_bone_normal.png",
-     "sha256": "3ea3370b34e341277e8af7ada7267cdb4e3b5a3171fe3d8d15fd1705db320d92"
+     "sha256": "b5ff3f205b083a06fda67b4feae4060f60b78f2bbf0d8d2f79d4cdeef0915fdb"
     },
     "orm": {
      "file": "textures/gate_bone_orm.png",
-     "sha256": "9d80ea582f4aba2fee16cbd073318efc2a1a099d3b325b0893b86bea4ed422b0"
+     "sha256": "077f65f655cf9ec4249e341a4a5528fc83ae273adb2b48e7a0363a45e41f2de4"
     }
    }
   },
@@ -146,7 +183,7 @@
    "size": 1024,
    "metallic": 0.0,
    "bake_seconds": {
-    "color": 0.2,
+    "color": 0.3,
     "normal": 0.2,
     "rough": 0.3,
     "ao": 1.5
@@ -154,15 +191,15 @@
    "files": {
     "albedo": {
      "file": "textures/gate_flesh_albedo.png",
-     "sha256": "4f8bd0cf8c907af0c7bebb0d2e9f4ee7d656f18d0a6a693dfbfc5b35bf1816b7"
+     "sha256": "3f22294e006f56a780c19da079c0dc14a217eae713d4eb1de1223dd179784520"
     },
     "normal": {
      "file": "textures/gate_flesh_normal.png",
-     "sha256": "7c98ce6a3be455612747a5ddef9ff836d21c6337489a19939becf9bcde97443e"
+     "sha256": "03df072959a0c8492dc6ca127e3d5abea5128fc1603ddac8e73dff2b81593e5b"
     },
     "orm": {
      "file": "textures/gate_flesh_orm.png",
-     "sha256": "78e1502222ab6ff58cb66c0010cef5350a34a29d85c898d178b1ae8d5b011419"
+     "sha256": "91ed9db5b41f8c962635ae68256fd82a6372eda1ed4ac8d5f19981a047983cc3"
     }
    }
   },
@@ -173,28 +210,148 @@
     "color": 0.5,
     "normal": 0.5,
     "rough": 0.6,
-    "ao": 1.9
+    "ao": 2.2
    },
    "files": {
     "albedo": {
      "file": "textures/gate_iron_albedo.png",
-     "sha256": "1347acaf37207237c8ca0f54550812ffca094113685a06563f4902f42ed3e20e"
+     "sha256": "6479dfe5bba48ab87a89fb6dfd7726c0dca3ce983ddde21ab71bd6d7f181aa98"
     },
     "normal": {
      "file": "textures/gate_iron_normal.png",
-     "sha256": "fa025303308ce7c607a054cf27b2307210fbf69870d1b1348cb1154266b6bedd"
+     "sha256": "632d550e814e3a171c247252d1b99d12a58606ed94a80a40c7744a26749ef99e"
     },
     "orm": {
      "file": "textures/gate_iron_orm.png",
-     "sha256": "2ed381a327aeaa89ae9edb8879398eb68a786f905ebd5c5c06fc6dbea34783ad"
+     "sha256": "55ae37d47ece10ba1e18bcf932271ef6a19ddab635c48247262f161e42e440de"
+    }
+   }
+  },
+  "seastone": {
+   "size": 1024,
+   "metallic": 0.0,
+   "bake_seconds": {
+    "color": 0.3,
+    "normal": 0.2,
+    "rough": 0.3,
+    "ao": 1.0
+   },
+   "files": {
+    "albedo": {
+     "file": "textures/gate_seastone_albedo.png",
+     "sha256": "ccbcef4044ee885bb00ab2ec2d28eab54f94b53850dedea9a782061a603622b1"
+    },
+    "normal": {
+     "file": "textures/gate_seastone_normal.png",
+     "sha256": "a1d2af4863b8615fa2dc003b914f376102fef45177e2dc5a67a296885c98bccf"
+    },
+    "orm": {
+     "file": "textures/gate_seastone_orm.png",
+     "sha256": "ead3239519a6abd5ef7687e0e5eb3ba5e952504eea4bdcab393e370800c371c1"
+    }
+   }
+  },
+  "driftwood": {
+   "size": 1024,
+   "metallic": 0.0,
+   "bake_seconds": {
+    "color": 0.3,
+    "normal": 0.3,
+    "rough": 0.5,
+    "ao": 2.4
+   },
+   "files": {
+    "albedo": {
+     "file": "textures/gate_driftwood_albedo.png",
+     "sha256": "4a87cb3d3bc85eed5c4f52b95d4b07443c31016c8ffa3413e461f6fa3486f7b4"
+    },
+    "normal": {
+     "file": "textures/gate_driftwood_normal.png",
+     "sha256": "54d32c462c981ffa6301d929959bf9a0fb442b829e1a7ec1879da316c450474f"
+    },
+    "orm": {
+     "file": "textures/gate_driftwood_orm.png",
+     "sha256": "2dfb34d6fbad336d56d434e1d2063977e6bdad7f1b84c90eff261db69c5b6800"
+    }
+   }
+  },
+  "seairon": {
+   "size": 1024,
+   "metallic": 0.62,
+   "bake_seconds": {
+    "color": 0.3,
+    "normal": 0.2,
+    "rough": 0.2,
+    "ao": 0.6
+   },
+   "files": {
+    "albedo": {
+     "file": "textures/gate_seairon_albedo.png",
+     "sha256": "632668c038c847d748d0958807327ee85717cd1c827458442d1154a975d3316b"
+    },
+    "normal": {
+     "file": "textures/gate_seairon_normal.png",
+     "sha256": "10d056ae1d63f789b9ae7ffaa09b0fc870f0e7b591bf9e0b7e478bbc5b068de6"
+    },
+    "orm": {
+     "file": "textures/gate_seairon_orm.png",
+     "sha256": "ad8881a2ca77586157eb6b74e4fa70bb24502d85036939a399bfb3c6bd772f8e"
+    }
+   }
+  },
+  "glacier_slate": {
+   "size": 1024,
+   "metallic": 0.0,
+   "bake_seconds": {
+    "color": 0.5,
+    "normal": 0.6,
+    "rough": 1.2,
+    "ao": 4.1
+   },
+   "files": {
+    "albedo": {
+     "file": "textures/gate_glacier_slate_albedo.png",
+     "sha256": "6ef71b68fca3e9b61d744517c451b1fe83c155d9ce63c90e138e022e28e2ca02"
+    },
+    "normal": {
+     "file": "textures/gate_glacier_slate_normal.png",
+     "sha256": "6638a98b89971f8bfb1c77ec9125496a9d8574cf1e83a6c5af08e3a1cfdbd3e6"
+    },
+    "orm": {
+     "file": "textures/gate_glacier_slate_orm.png",
+     "sha256": "69961cd1fc10f713e44a4227dab5a2a94260437f5e1b3705fe3b04721b6086e6"
+    }
+   }
+  },
+  "glacier_ice": {
+   "size": 1024,
+   "metallic": 0.0,
+   "bake_seconds": {
+    "color": 0.9,
+    "normal": 0.8,
+    "rough": 1.7,
+    "ao": 1.8
+   },
+   "files": {
+    "albedo": {
+     "file": "textures/gate_glacier_ice_albedo.png",
+     "sha256": "648307a03be4d0e9e28e587dc60a35f4c956ba3e67bf0cd554f73bfbc670b1f3"
+    },
+    "normal": {
+     "file": "textures/gate_glacier_ice_normal.png",
+     "sha256": "e85e6f6616886535f2d7ec690254ef00210f6e508730252f14d27e6d77e1dc32"
+    },
+    "orm": {
+     "file": "textures/gate_glacier_ice_orm.png",
+     "sha256": "b749f5d35ffc66131bced85cf951d6d64becd473c1a7a4e60e27b4a0381b0e61"
     }
    }
   }
  },
  "file": {
   "name": "ironwood_gates.glb",
-  "sha256": "6a224e607d478dd096ccea921df3a2ae308e596475d085011aa777bda1e810f4",
-  "bytes": 13360592
+  "sha256": "fd9882c2582467f108284829a61935e397886376acd785895e79e97da0d4791f",
+  "bytes": 24571868
  },
- "build_seconds": 67.3
+ "build_seconds": 136.3
 }

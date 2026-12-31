@@ -25,6 +25,8 @@ const BUS_MUSIC := "Music"
 const BUS_SFX := "SFX"
 const BUS_UI := "UI"
 const BUS_REVERB := "Reverb"
+const BUS_WORLD := "World"
+const BUS_AMBIENT := "Ambient"
 const DEFAULT_SAVE_PATH := "user://audio_settings.json"
 const SAVE_VERSION := 1
 const MAIN_TRACK := "main"
@@ -65,14 +67,64 @@ const VOICES_VOICE := 4
 ## The 3D shape a spoken line gets when its row does not ask for another: the
 ## widest in the mix, because a growl has to carry from the far side of a
 ## clearing and a shout does not need muffling.
-const LINE_UNIT_SIZE := 9.0
-const LINE_MAX_DISTANCE := 70.0
-const LINE_CUTOFF := 11000.0
-## The 3D shape a voice gets when its event does not ask for another: a world
-## one-shot heard across the field.
-const VOICE_UNIT_SIZE := 7.0
-const VOICE_MAX_DISTANCE := 80.0
-const VOICE_CUTOFF := 9000.0
+const AMBIENT_TRACKS := {
+	"pale_gorge": "res://assets/audio/sfx/ambient/amb_pale_gorge.ogg",
+	"drowned_causeway": "res://assets/audio/sfx/ambient/amb_drowned_causeway.ogg",
+	"wilderness": "res://assets/audio/sfx/ambient/amb_wilderness.ogg",
+	"caves": "res://assets/audio/sfx/ambient/amb_caves.ogg",
+	"sanctuary": "res://assets/audio/sfx/ambient/amb_sanctuary.ogg",
+	"arena": "res://assets/audio/sfx/ambient/amb_arena.ogg",
+	"town": "res://assets/audio/sfx/ambient/amb_town.ogg",
+}
+## Per-biome spatial acoustics: warmth low-pass, subtle room reverb, seamless
+## ambient bed level, and distant 3D spatial environmental one-shot cues.
+const BIOME_ACOUSTICS := {
+	"pale_gorge": {
+		"lowpass": 7800.0, "room": 0.72, "damp": 0.56, "wet": 0.24, "dry": 0.96, "predelay": 24.0,
+		"amb_db": -18.5, "env_cues": ["glacier_creak", "chasm_gust", "crystal_shift"],
+		"env_gap": [6.0, 12.5],
+	},
+	"drowned_causeway": {
+		"lowpass": 7200.0, "room": 0.64, "damp": 0.64, "wet": 0.22, "dry": 0.96, "predelay": 20.0,
+		"amb_db": -18.0, "env_cues": ["tide_lap", "hull_creak", "harbor_chain"],
+		"env_gap": [5.5, 11.5],
+	},
+	"wilderness": {
+		"lowpass": 9000.0, "room": 0.34, "damp": 0.80, "wet": 0.10, "dry": 0.99, "predelay": 12.0,
+		"amb_db": -20.0, "env_cues": ["timber_creak", "briar_rustle", "wood_call"],
+		"env_gap": [6.5, 13.5],
+	},
+	"caves": {
+		"lowpass": 6200.0, "room": 0.82, "damp": 0.50, "wet": 0.30, "dry": 0.94, "predelay": 28.0,
+		"amb_db": -19.0, "env_cues": ["cave_drip", "rock_tumble", "cave_moan"],
+		"env_gap": [4.8, 10.5],
+	},
+	"sanctuary": {
+		"lowpass": 7400.0, "room": 0.88, "damp": 0.46, "wet": 0.32, "dry": 0.94, "predelay": 32.0,
+		"amb_db": -18.0, "env_cues": ["magma_bubble", "obsidian_crack", "sanctuary_toll"],
+		"env_gap": [5.5, 11.5],
+	},
+	"arena": {
+		"lowpass": 8400.0, "room": 0.50, "damp": 0.66, "wet": 0.16, "dry": 0.97, "predelay": 16.0,
+		"amb_db": -20.5, "env_cues": ["chain_rattle", "pit_draft", "brazier_pop"],
+		"env_gap": [6.0, 12.5],
+	},
+	"town": {
+		"lowpass": 10500.0, "room": 0.28, "damp": 0.84, "wet": 0.06, "dry": 1.0, "predelay": 10.0,
+		"amb_db": -23.0, "env_cues": [], "env_gap": [10.0, 18.0],
+	},
+}
+const AMBIENT_FADE_SECONDS := 2.4
+const LINE_UNIT_SIZE := 6.0
+const LINE_MAX_DISTANCE := 48.0
+const LINE_CUTOFF := 4600.0
+## The 3D shape a voice gets when its event does not ask for another: spatially
+## distinct with natural air muffling across distance.
+const VOICE_UNIT_SIZE := 5.5
+const VOICE_MAX_DISTANCE := 64.0
+const VOICE_CUTOFF := 4400.0
+const VOICE_FILTER_DB := -18.0
+const VOICE_PANNING := 1.18
 const VOICE_ATTENUATION := AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
 ## Two identical one-shots from the same place inside this window are one
 ## contact reported twice (an attacker and a defender both noticing the blow),
@@ -98,8 +150,18 @@ var _chill_track := _next_track(CHILL_ROTATION)
 ## that has no device to hear it. Never read by the mixer.
 var last_event := ""
 var last_event_position: Variant = null
+## Active spatial acoustics profile ("town", "wilderness", "caves", "sanctuary",
+## "drowned_causeway", "pale_gorge", "arena").
+var biome_acoustics := "town"
 
 var _beds: Array[AudioStreamPlayer] = []
+var _amb_beds: Array[AudioStreamPlayer] = []
+var _amb_index := 0
+var _amb_streams: Dictionary = {}
+var _amb_fade: Tween
+var _env_timer := 4.5
+var _world_lowpass: AudioEffectLowPassFilter
+var _world_reverb: AudioEffectReverb
 var _bed_index := 0
 ## A completed tail no longer owns a bookmark, even while it is fading out.
 var _bed_tracks: Array[String] = []
@@ -147,6 +209,8 @@ func _ready() -> void:
 	_ensure_buses()
 	_bed_index = _idle_bed()
 	_build_voices()
+	_build_ambient_beds()
+	_apply_biome_profile(biome_acoustics, true)
 	_load_settings()
 	_apply_buses()
 	set_process(true)
@@ -162,11 +226,12 @@ func _ready() -> void:
 		SfxLibraryScript.prepare_bank()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	Perf.begin("audio")
 	_sync_scene_music()
 	_seam_if_due()
 	_deliver_tracks()
+	_tick_biome_ambience(delta)
 	Perf.end()
 
 
@@ -217,6 +282,8 @@ func finish_playback() -> void:
 	set_process(false)
 	if _fade != null and _fade.is_valid():
 		_fade.kill()
+	if _amb_fade != null and _amb_fade.is_valid():
+		_amb_fade.kill()
 	var draining: Array[WeakRef] = []
 	for player in get_children():
 		if not (player is AudioStreamPlayer or player is AudioStreamPlayer3D):
@@ -381,6 +448,8 @@ func _arm_track(track: String, fade: float) -> void:
 func _fade_to(target: AudioStreamPlayer, fade: float) -> void:
 	if _fade != null and _fade.is_valid():
 		_fade.kill()
+	if _amb_fade != null and _amb_fade.is_valid():
+		_amb_fade.kill()
 	var seconds := clampf(fade, 0.05, 8.0)
 	_fade = create_tween().set_parallel().set_trans(Tween.TRANS_SINE)
 	_fade.set_ignore_time_scale(true)
@@ -480,9 +549,11 @@ func play_event(event: String, at: Variant = null) -> void:
 	var spread: Array = row.get("pitch", [1.0, 1.0])
 	var pitch := _rng.randf_range(float(spread[0]), float(spread[1]))
 	var level := float(row.get("db", 0.0))
-	# Reset the bus on every play: a voice pooled after a reverberant menu thud
-	# must not send the next blade through the same room.
-	var bus_name := str(row.get("bus", BUS_SFX))
+	# Reset the bus on every play: 3D world events without an explicit bus route
+	# through `World` (biome spatial reverb + gentle air-warmth filter -> SFX),
+	# while flat 2D & UI events stay crisp on their own buses.
+	var has_explicit_bus := row.has("bus")
+	var bus_name := str(row.get("bus", BUS_WORLD if at is Vector3 else BUS_SFX))
 	var pool := str(row.get("pool", "world"))
 	if at is Vector3:
 		var voice: AudioStreamPlayer3D
@@ -496,8 +567,8 @@ func play_event(event: String, at: Variant = null) -> void:
 			voice = _voices_3d[_voice_3d]
 			_voice_3d = (_voice_3d + 1) % _voices_3d.size()
 		voice.global_position = at
-		voice.bus = bus_name
-		voice.volume_db = level
+		voice.bus = bus_name if has_explicit_bus else BUS_WORLD
+		voice.volume_db = level + _rng.randf_range(-0.9, 0.9)
 		voice.pitch_scale = pitch
 		voice.stream = stream
 		_shape(voice, row)
@@ -518,7 +589,7 @@ func play_event(event: String, at: Variant = null) -> void:
 # --- internals -------------------------------------------------------------
 
 func _ensure_buses() -> void:
-	for bus_name in [BUS_MUSIC, BUS_SFX, BUS_UI, BUS_REVERB]:
+	for bus_name in [BUS_MUSIC, BUS_SFX, BUS_UI, BUS_REVERB, BUS_WORLD, BUS_AMBIENT]:
 		if AudioServer.get_bus_index(bus_name) >= 0:
 			continue
 		var index := AudioServer.bus_count
@@ -533,6 +604,130 @@ func _ensure_buses() -> void:
 		AudioServer.set_bus_send(reverb_bus, BUS_SFX)
 		if AudioServer.get_bus_effect_count(reverb_bus) == 0:
 			AudioServer.add_bus_effect(reverb_bus, _make_reverb())
+	# World spatial bus: gentle biome-tailored air absorption + canyon/cavern reverb,
+	# returning into SFX so the effects slider and mute button own everything.
+	var world_bus := AudioServer.get_bus_index(BUS_WORLD)
+	if world_bus >= 0:
+		AudioServer.set_bus_send(world_bus, BUS_SFX)
+		if AudioServer.get_bus_effect_count(world_bus) == 0:
+			_world_lowpass = AudioEffectLowPassFilter.new()
+			_world_lowpass.cutoff_hz = 9500.0
+			_world_lowpass.resonance = 0.5
+			_world_reverb = AudioEffectReverb.new()
+			_world_reverb.room_size = 0.34
+			_world_reverb.damping = 0.78
+			_world_reverb.spread = 0.85
+			_world_reverb.dry = 0.98
+			_world_reverb.wet = 0.08
+			_world_reverb.predelay_msec = 14.0
+			AudioServer.add_bus_effect(world_bus, _world_lowpass)
+			AudioServer.add_bus_effect(world_bus, _world_reverb)
+		else:
+			if AudioServer.get_bus_effect_count(world_bus) >= 1 and AudioServer.get_bus_effect(world_bus, 0) is AudioEffectLowPassFilter:
+				_world_lowpass = AudioServer.get_bus_effect(world_bus, 0) as AudioEffectLowPassFilter
+			if AudioServer.get_bus_effect_count(world_bus) >= 2 and AudioServer.get_bus_effect(world_bus, 1) is AudioEffectReverb:
+				_world_reverb = AudioServer.get_bus_effect(world_bus, 1) as AudioEffectReverb
+	var amb_bus := AudioServer.get_bus_index(BUS_AMBIENT)
+	if amb_bus >= 0:
+		AudioServer.set_bus_send(amb_bus, BUS_SFX)
+
+
+## Switch biome spatial acoustics (reverb, air warmth, looping ambient bed, and
+## 3D environmental one-shots). Idempotent so scenes can call it every tick.
+func set_biome_acoustics(biome_id: String) -> void:
+	var key := biome_id if BIOME_ACOUSTICS.has(biome_id) else "town"
+	if biome_acoustics == key:
+		return
+	biome_acoustics = key
+	_apply_biome_profile(key, false)
+
+
+func _apply_biome_profile(key: String, immediate: bool) -> void:
+	var cfg: Dictionary = BIOME_ACOUSTICS.get(key, BIOME_ACOUSTICS["town"])
+	if _world_lowpass != null:
+		_world_lowpass.cutoff_hz = float(cfg.get("lowpass", 9500.0))
+	if _world_reverb != null:
+		_world_reverb.room_size = float(cfg.get("room", 0.34))
+		_world_reverb.damping = float(cfg.get("damp", 0.78))
+		_world_reverb.wet = float(cfg.get("wet", 0.10))
+		_world_reverb.dry = float(cfg.get("dry", 0.98))
+		_world_reverb.predelay_msec = float(cfg.get("predelay", 14.0))
+	var gap: Array = cfg.get("env_gap", [6.0, 12.0])
+	_env_timer = _rng.randf_range(float(gap[0]) * 0.45, float(gap[1]) * 0.75)
+	if not is_available() or _amb_beds.is_empty():
+		return
+	_crossfade_ambient(key, float(cfg.get("amb_db", -20.0)), 0.05 if immediate else AMBIENT_FADE_SECONDS)
+
+
+func _build_ambient_beds() -> void:
+	if not _amb_beds.is_empty():
+		return
+	for i in 2:
+		var bed := AudioStreamPlayer.new()
+		bed.name = "AmbientBed%d" % i
+		bed.bus = BUS_AMBIENT
+		bed.volume_linear = 0.0
+		bed.process_mode = Node.PROCESS_MODE_ALWAYS
+		add_child(bed)
+		_amb_beds.append(bed)
+
+
+func _ambient_stream_for(key: String) -> AudioStream:
+	if _amb_streams.has(key):
+		return _amb_streams[key] as AudioStream
+	var path := str(AMBIENT_TRACKS.get(key, ""))
+	if path.is_empty() or not ResourceLoader.exists(path):
+		return null
+	var loaded := load(path) as AudioStream
+	if loaded is AudioStreamOggVorbis:
+		(loaded as AudioStreamOggVorbis).loop = true
+	_amb_streams[key] = loaded
+	return loaded
+
+
+func _crossfade_ambient(key: String, target_db: float, fade_s: float) -> void:
+	var stream := _ambient_stream_for(key)
+	var next_idx := (_amb_index + 1) % _amb_beds.size()
+	var incoming := _amb_beds[next_idx]
+	var outgoing := _amb_beds[_amb_index]
+	if stream != null:
+		incoming.stream = stream
+		incoming.volume_linear = 0.0
+		incoming.play(_rng.randf_range(0.0, 4.0))
+	_amb_index = next_idx
+	if _amb_fade != null and _amb_fade.is_valid():
+		_amb_fade.kill()
+	var target_lin := db_to_linear(target_db) if stream != null else 0.0
+	_amb_fade = create_tween().set_parallel().set_trans(Tween.TRANS_SINE)
+	_amb_fade.set_ignore_time_scale(true)
+	if stream != null:
+		_amb_fade.tween_property(incoming, "volume_linear", target_lin, maxf(0.05, fade_s)).set_ease(Tween.EASE_OUT)
+	if outgoing.playing:
+		_amb_fade.tween_property(outgoing, "volume_linear", 0.0, maxf(0.05, fade_s)).set_ease(Tween.EASE_IN)
+		_amb_fade.chain().tween_callback(outgoing.stop)
+
+
+func _tick_biome_ambience(delta: float) -> void:
+	if not is_available() or delta <= 0.0:
+		return
+	var cfg: Dictionary = BIOME_ACOUSTICS.get(biome_acoustics, {})
+	var cues: Array = cfg.get("env_cues", [])
+	if cues.is_empty():
+		return
+	_env_timer -= delta
+	if _env_timer > 0.0:
+		return
+	var gap: Array = cfg.get("env_gap", [6.0, 12.5])
+	_env_timer = _rng.randf_range(float(gap[0]), float(gap[1]))
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp != null else null
+	if cam == null or not is_instance_valid(cam):
+		return
+	var cue := str(cues[_rng.randi_range(0, cues.size() - 1)])
+	var angle := _rng.randf_range(0.0, TAU)
+	var dist := _rng.randf_range(13.0, 26.0)
+	var at := cam.global_position + Vector3(cos(angle) * dist, _rng.randf_range(0.8, 5.5), sin(angle) * dist)
+	play_event(cue, at)
 
 
 ## A short, dark tail for the menu door, mostly dry to preserve its attack.
@@ -692,6 +887,8 @@ func _shape(voice: AudioStreamPlayer3D, row: Dictionary) -> void:
 	voice.unit_size = float(row.get("unit_size", LINE_UNIT_SIZE if line else VOICE_UNIT_SIZE))
 	voice.max_distance = float(row.get("max_distance", LINE_MAX_DISTANCE if line else VOICE_MAX_DISTANCE))
 	voice.attenuation_filter_cutoff_hz = float(row.get("cutoff", LINE_CUTOFF if line else VOICE_CUTOFF))
+	voice.attenuation_filter_db = float(row.get("filter_db", VOICE_FILTER_DB))
+	voice.panning_strength = float(row.get("pan", VOICE_PANNING))
 	voice.attenuation_model = int(row.get("attenuation", VOICE_ATTENUATION))
 
 

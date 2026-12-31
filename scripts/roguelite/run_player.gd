@@ -30,6 +30,7 @@ const Traits = preload("res://scripts/attack_traits.gd")
 const DamageNumbers = preload("res://scripts/damage_numbers.gd")
 const Elements = preload("res://scripts/elements.gd")
 const SkillRunner = preload("res://scripts/skills/skill_runner.gd")
+const SkillRules = preload("res://scripts/skills/skill_rules.gd")
 const Meatball = preload("res://scripts/skills/screaming_meatball.gd")
 const Warthog = preload("res://scripts/skills/warthog_recoil.gd")
 const SpectralOrbit = preload("res://scripts/skills/spectral_orbit.gd")
@@ -64,6 +65,8 @@ const OVERHEAT_BASE_RADIUS := 8.5
 ## Every consecutive hit adds +3% weapon length, +3% bleed, and +3% cleave force
 ## for the rest of the wave (no cap).
 const LIAR_GROWTH_PER_HIT := 0.03
+## Starting gold price of a Skill Point from the Peddler; doubles with every buy.
+const PEDDLER_SP_BASE_PRICE := 100
 
 var body = null
 var director = null
@@ -95,8 +98,17 @@ var packed_armor: Dictionary = {} # unique piece uid -> complete rolled piece
 var weapon_piece: Dictionary = {}
 ## Optional second 1H weapon piece worn in the off-hand when Dual Wield is unlocked.
 var off_weapon_piece: Dictionary = {}
-## Lectern passive & active skill ranks bought with gold: node_id -> rank.
+## Display name of the previous 1H weapon automatically shifted into Off Hand on the last equip.
+var last_equip_moved_to_offhand := ""
+## Lectern passive & active skill ranks unlocked via Skill Chests / Skill Points: node_id -> rank.
 var lectern_ranks: Dictionary = {}
+## Skill Points earned from clearing floors / Skill Chests / Peddler purchases
+## (bonus SP also comes live from worn Gear).
+var skill_points_earned: int = 0
+## Number of Skill Points bought from the Peddler this run (price = 100 * 2^bought).
+var skill_points_bought: int = 0
+## Practice Attunement bias direction per practice (-1 suppress, 0 neutral, +1 favor).
+var practice_bias: Dictionary = {}
 ## Per-hotkey remaining cooldowns (seconds): slot_key ("rmb","f","g","1".."4") -> left.
 var slot_cooldowns: Dictionary = {}
 ## Short internal cooldowns (seconds) per triggered proc skill so multi-hit bursts stay clean.
@@ -134,6 +146,7 @@ func bind(owner_body, run_director, owner_peer: int, owner_player: int, main_wea
 	name = "RoguelitePlayer%d" % peer_id
 	_roster_main_id = main_weapon
 	set_weapon(main_weapon)
+	ensure_weapon_piece()
 	if body != null:
 		body.roguelite = self
 		body.roguelite_hold_downed = true
@@ -294,7 +307,9 @@ func inventory_snapshot() -> Dictionary:
 			"armor": armor.duplicate(true), "packed_armor": packed_armor.duplicate(true)},
 		"upgrades": {"ability_levels": ability_levels.duplicate(), "included_starters": _included_starters.duplicate(),
 			"ability_tiers": ability_tiers.duplicate(true), "stacks": engine.stacks.duplicate(),
-			"lectern_ranks": lectern_ranks.duplicate()},
+			"lectern_ranks": lectern_ranks.duplicate(), "skill_points_earned": skill_points_earned,
+			"skill_points_bought": skill_points_bought,
+			"practice_bias": practice_bias.duplicate()},
 		"hotkeys": {"f": sk_f, "g": sk_g, "extra": hotkeys},
 		"state": {"kills": kills, "islands": islands, "rate_window": _rate_window,
 			"damage_window": _damage_window, "pool_debt": _pool_debt,
@@ -334,7 +349,18 @@ func restore_inventory(snapshot: Dictionary) -> bool:
 	var lectern_changed := next_lectern != lectern_ranks
 	if lectern_changed:
 		lectern_ranks = next_lectern.duplicate()
-	if changed or lectern_changed:
+	var next_sp := int(upgrades.get("skill_points_earned", skill_points_earned))
+	var sp_changed := next_sp != skill_points_earned
+	skill_points_earned = next_sp
+	var next_bought := maxi(0, int(upgrades.get("skill_points_bought", skill_points_bought)))
+	if next_bought != skill_points_bought:
+		skill_points_bought = next_bought
+		sp_changed = true
+	var next_bias: Dictionary = upgrades.get("practice_bias", practice_bias)
+	var bias_changed := next_bias != practice_bias
+	if bias_changed:
+		practice_bias = next_bias.duplicate()
+	if changed or lectern_changed or sp_changed:
 		engine.set_lectern(LecternTree.stat_totals(lectern_ranks))
 		engine.set_worn(worn_all())
 	var levels: Dictionary = upgrades.ability_levels
@@ -389,7 +415,7 @@ func restore_inventory(snapshot: Dictionary) -> bool:
 				body.extra_skills[slot_key] = str(extra[slot_key])
 	var stacks_changed: bool = engine.replace_stacks(upgrades.stacks)
 	# The caller dresses changed gear and refreshes once against the finished rig.
-	if not changed and (stacks_changed or levels_changed or starters_changed or state_changed or lectern_changed):
+	if not changed and (stacks_changed or levels_changed or starters_changed or state_changed or lectern_changed or sp_changed or bias_changed):
 		apply_stats()
 	return changed
 
@@ -796,6 +822,10 @@ func effective_skill_level(skill_id: String) -> int:
 	return LecternTree.effective_skill_rank(skill_id, lectern_ranks, _granted_skills(), bonuses)
 
 
+static func starter_weapon_uid(owner_peer: int, item_id: String) -> String:
+	return "starter:%d:%s" % [maxi(1, owner_peer), item_id]
+
+
 func ensure_weapon_piece() -> Dictionary:
 	if not weapon_piece.is_empty() and str(weapon_piece.get("item_id", "")) == weapon_id:
 		return weapon_piece
@@ -803,6 +833,8 @@ func ensure_weapon_piece() -> Dictionary:
 		return {}
 	var implicit := LecternTree.weapon_implicit(weapon_id)
 	var piece := {
+		"uid": starter_weapon_uid(peer_id, weapon_id),
+		"starter": true,
 		"slot": GearStats.WEAPON_SLOT,
 		"set": -1,
 		"item_id": weapon_id,
@@ -824,32 +856,139 @@ func ensure_weapon_piece() -> Dictionary:
 	return weapon_piece
 
 
-func refund_lectern_node(node_id: String) -> Dictionary:
+func refund_lectern_node(_node_id: String) -> Dictionary:
+	return {"ok": false, "refund": 0, "message": "Skill tree choices are permanent for this run."}
+
+
+func gear_skill_points() -> int:
+	return 0
+
+
+func total_skill_points() -> int:
+	return skill_points_earned
+
+
+func spent_skill_points() -> int:
+	var spent := 0
+	for id: String in lectern_ranks:
+		spent += maxi(0, int(lectern_ranks[id]))
+	return spent
+
+
+func available_skill_points() -> int:
+	return maxi(0, total_skill_points() - spent_skill_points())
+
+
+func skill_point_debt() -> int:
+	return 0
+
+
+func grant_skill_points(amount: int) -> void:
+	if amount > 0:
+		skill_points_earned += amount
+
+
+## Current Peddler price for +1 Skill Point: starts at 100g and doubles on every buy.
+func peddler_sp_price() -> int:
+	return PEDDLER_SP_BASE_PRICE * (1 << mini(maxi(0, skill_points_bought), 20))
+
+
+func buy_peddler_skill_point() -> Dictionary:
+	skill_points_earned += 1
+	skill_points_bought += 1
+	var sp := available_skill_points()
+	var next_price := peddler_sp_price()
+	return {
+		"ok": true,
+		"sp": sp,
+		"bought": skill_points_bought,
+		"next_price": next_price,
+		"message": "+1 Skill Point (%d available, press T)  ·  Next SP costs %dg." % [sp, next_price],
+	}
+
+
+func set_practice_bias(practice: String, dir: int) -> Dictionary:
+	if not (practice in LecternTree.PRACTICE_BRANCHES):
+		return {"ok": false, "message": "Unknown practice."}
+	var att_id := "attune_" + practice
+	if int(lectern_ranks.get(att_id, 0)) <= 0:
+		return {"ok": false, "message": "Unlock %s first." % str(LecternTree.NODES.get(att_id, {}).get("name", att_id))}
+	var clamped_dir := clampi(dir, -1, 1)
+	practice_bias[practice] = clamped_dir
+	var lbl := LecternTree.practice_bias_label(practice, lectern_ranks, practice_bias)
+	return {"ok": true, "practice": practice, "dir": clamped_dir,
+		"message": "%s set to %s." % [str(LecternTree.BRANCH_LABELS.get(practice, practice.to_upper())), lbl]}
+
+
+func _apply_node_rank_gain(node_id: String, source_label: String = "unlocked") -> Dictionary:
+	var cur := int(lectern_ranks.get(node_id, 0))
+	lectern_ranks[node_id] = cur + 1
+	var node: Dictionary = LecternTree.NODES[node_id]
+	if cur == 0 and node.has("attune_practice"):
+		var ap := str(node.attune_practice)
+		if not practice_bias.has(ap):
+			practice_bias[ap] = 1
+	var went_to_spellbook := false
+	if cur == 0 and str(node.get("kind", "")) == "skill" and is_instance_valid(body):
+		var already_bound := false
+		for slot_key in ["rmb", "f", "g", "1", "2", "3", "4"]:
+			if body.skill_for_slot(slot_key) == node_id:
+				already_bound = true
+				break
+		if not already_bound:
+			var bound := false
+			# A starter Gnarled Staff begins with no innate RMB spell — auto-bind the
+			# player's first unlocked active skill onto RMB so right-click casts immediately.
+			var slot_order: Array = ["rmb", "f", "g", "1", "2", "3", "4"] \
+				if weapon_id.begins_with("staff_") and str(body.skill_for_slot("rmb")).is_empty() \
+				else ["f", "g", "1", "2", "3", "4"]
+			for slot_key in slot_order:
+				if str(body.skill_for_slot(slot_key)).is_empty():
+					body.bind_skill_slot(slot_key, node_id)
+					bound = true
+					break
+			went_to_spellbook = not bound
+	apply_stats()
+	var msg := "%s rank %d %s." % [str(node.name), cur + 1, source_label]
+	if went_to_spellbook:
+		msg = "%s %s -> Spellbook (press U to organize hotbar)." % [str(node.name), source_label]
+	return {"ok": true, "cost": 0, "sp_cost": 1, "rank": cur + 1, "id": node_id, "message": msg}
+
+
+## Discover & unlock/upgrade a card offered by an end-of-level Skill Chest.
+## Every floor's Skill Chest carries its own +1 SP reward (earning +1 & spending +1
+## atomically) so unequipping +SP gear never blocks or softlocks future chests.
+func discover_and_grant_node(node_id: String) -> Dictionary:
 	var granted := _granted_skills()
 	var bonuses := _gear_skill_bonuses()
+	if not LecternTree.has_node(node_id):
+		return {"ok": false, "message": "Unknown skill node."}
 	var cur := int(lectern_ranks.get(node_id, 0))
-	if cur <= 0:
-		return {"ok": false, "refund": 0, "message": "Nothing invested in that node."}
-	if not LecternTree.can_refund(node_id, lectern_ranks, granted, bonuses):
-		var deps := LecternTree.dependents_of(node_id, lectern_ranks)
-		return {"ok": false, "refund": 0, "message": "Required by: %s." % ", ".join(deps)}
-	var refund := LecternTree.refund_value(node_id, cur)
-	if cur == 1:
-		lectern_ranks.erase(node_id)
-	else:
-		lectern_ranks[node_id] = cur - 1
-	if is_instance_valid(body) and not is_skill_unlocked(node_id):
-		for slot_key in ["f", "g", "rmb", "1", "2", "3", "4"]:
-			if body.skill_for_slot(slot_key) == node_id:
-				body.bind_skill_slot(slot_key, "")
-	# Refunding the Dual Wield keystone stashes any dual-wielded off-hand weapon (never a shield).
-	if not can_dual_wield() and not is_shield_id(off_weapon_id) \
-			and (not off_weapon_id.is_empty() or not off_weapon_piece.is_empty()):
-		unequip_offhand(true)
-	apply_stats()
-	var node: Dictionary = LecternTree.NODES[node_id]
-	return {"ok": true, "refund": refund, "rank": cur - 1, "id": node_id,
-		"message": "Refunded %s (+%dg)." % [str(node.name), refund]}
+	if cur >= int(LecternTree.NODES[node_id].max_rank):
+		return {"ok": false, "message": "Already at maximum rank."}
+	if cur == 0 and not LecternTree.can_buy(node_id, lectern_ranks, granted, bonuses):
+		var missing := LecternTree.missing_prereqs(node_id, lectern_ranks, granted, bonuses)
+		if not missing.is_empty():
+			return {"ok": false, "message": "Requires: %s." % ", ".join(missing)}
+		return {"ok": false, "message": "Already at maximum rank."}
+	skill_points_earned += 1
+	return _apply_node_rank_gain(node_id, "learned")
+
+
+## Spend 1 Skill Point directly from the personal Tree Viewer on an ALREADY discovered,
+## non-maxed node. Gold can never buy skill points and undiscovered nodes stay locked behind RNG.
+func spend_skill_node(node_id: String) -> Dictionary:
+	var granted := _granted_skills()
+	var bonuses := _gear_skill_bonuses()
+	if not LecternTree.has_node(node_id):
+		return {"ok": false, "message": "Unknown skill node."}
+	if not LecternTree.is_discovered(node_id, lectern_ranks, granted, bonuses):
+		return {"ok": false, "message": "Unexplored node — discover it via an end-of-level Skill Chest."}
+	if int(lectern_ranks.get(node_id, 0)) >= int(LecternTree.NODES[node_id].max_rank):
+		return {"ok": false, "message": "Already at maximum rank."}
+	if available_skill_points() < 1:
+		return {"ok": false, "message": "No Skill Points left. Clear floors or buy SP from the Peddler."}
+	return _apply_node_rank_gain(node_id, "ranked up")
 
 
 func forge_upgrade_cost(piece: Dictionary) -> int:
@@ -934,41 +1073,8 @@ func skill_source_label(skill_id: String) -> String:
 	return " · ".join(sources) if not sources.is_empty() else "Spellbook"
 
 
-func buy_lectern_node(node_id: String, available_gold: int) -> Dictionary:
-	var granted := _granted_skills()
-	var bonuses := _gear_skill_bonuses()
-	var cur := int(lectern_ranks.get(node_id, 0))
-	var cost := LecternTree.gold_cost(node_id, cur)
-	if not LecternTree.can_buy(node_id, lectern_ranks, granted, bonuses):
-		var missing := LecternTree.missing_prereqs(node_id, lectern_ranks, granted, bonuses)
-		if not missing.is_empty():
-			return {"ok": false, "cost": cost, "message": "Requires: %s." % ", ".join(missing)}
-		return {"ok": false, "cost": 0, "message": "Already at maximum rank."}
-	if available_gold < cost:
-		return {"ok": false, "cost": cost, "message": "Need %d gold." % cost}
-	lectern_ranks[node_id] = cur + 1
-	var node: Dictionary = LecternTree.NODES[node_id]
-	# Auto-bind a newly unlocked active skill to the first empty hotkey slot.
-	var went_to_spellbook := false
-	if cur == 0 and str(node.get("kind", "")) == "skill" and is_instance_valid(body):
-		var already_bound := false
-		for slot_key in ["rmb", "f", "g", "1", "2", "3", "4"]:
-			if body.skill_for_slot(slot_key) == node_id:
-				already_bound = true
-				break
-		if not already_bound:
-			var bound := false
-			for slot_key in ["f", "g", "1", "2", "3", "4"]:
-				if str(body.skill_for_slot(slot_key)).is_empty():
-					body.bind_skill_slot(slot_key, node_id)
-					bound = true
-					break
-			went_to_spellbook = not bound
-	apply_stats()
-	var msg := "%s rank %d unlocked." % [str(node.name), cur + 1]
-	if went_to_spellbook:
-		msg = "%s unlocked -> Spellbook (press U or I to organize hotbar)." % str(node.name)
-	return {"ok": true, "cost": cost, "rank": cur + 1, "id": node_id, "message": msg}
+func buy_lectern_node(node_id: String, _available_gold: int = 0) -> Dictionary:
+	return spend_skill_node(node_id)
 
 
 func sell_price_of(piece: Dictionary) -> int:
@@ -981,13 +1087,32 @@ func equip_weapon_piece(piece: Dictionary, stash_previous: bool = true) -> bool:
 	var item_id := str(piece.get("item_id", ""))
 	if item_id.is_empty() or not State.ITEMS.has(item_id) or not Weapons.has(item_id):
 		return false
+	if weapon_piece.is_empty() and not weapon_id.is_empty():
+		ensure_weapon_piece()
 	var prev_weapon_id := weapon_id
 	var prev_piece := weapon_piece.duplicate(true)
+	if stash_previous and not prev_piece.is_empty() and str(prev_piece.get("uid", "")).is_empty() \
+			and not prev_weapon_id.is_empty():
+		prev_piece["uid"] = starter_weapon_uid(peer_id, prev_weapon_id)
+		prev_piece["starter"] = true
 	var next_piece := piece.duplicate(true)
 	next_piece["slot"] = GearStats.WEAPON_SLOT
 	var next_uid := str(next_piece.get("uid", ""))
-	if stash_previous and not prev_piece.is_empty():
-		var prev_uid := str(prev_piece.get("uid", ""))
+	var prev_uid := str(prev_piece.get("uid", ""))
+	last_equip_moved_to_offhand = ""
+	# When Dual Wield is unlocked, Off Hand is empty, and both weapons are 1H melee,
+	# automatically slide the previous weapon (starter or looted!) into Off Hand
+	# instead of hiding/stashing it — instant Dual Wielding!
+	var auto_to_offhand := stash_previous and can_dual_wield() \
+		and off_weapon_id.is_empty() and off_weapon_piece.is_empty() \
+		and is_one_hand_melee_id(item_id) and is_one_hand_melee_id(prev_weapon_id) \
+		and not prev_piece.is_empty() and not prev_uid.is_empty() and prev_uid != next_uid
+	if auto_to_offhand:
+		off_weapon_id = prev_weapon_id
+		off_weapon_piece = prev_piece
+		packed_armor.erase(prev_uid)
+		last_equip_moved_to_offhand = GearStats.display_name(prev_piece)
+	elif stash_previous and not prev_piece.is_empty():
 		if not prev_uid.is_empty() and prev_uid != next_uid:
 			packed_armor[prev_uid] = prev_piece
 	if not next_uid.is_empty():
@@ -1041,10 +1166,14 @@ func equip_offhand_piece(piece: Dictionary, stash_previous: bool = true) -> Dict
 		return {"ok": false, "message": "Two-handed weapons, bows, and staves cannot be dual wielded."}
 	if not is_one_hand_melee_id(weapon_id):
 		return {"ok": false, "message": "Equip a one-handed main weapon to dual wield."}
+	if weapon_piece.is_empty() and not weapon_id.is_empty():
+		ensure_weapon_piece()
 	var prev_piece := off_weapon_piece.duplicate(true)
 	var next_piece := piece.duplicate(true)
 	next_piece["slot"] = GearStats.WEAPON_SLOT
 	var next_uid := str(next_piece.get("uid", ""))
+	if not next_uid.is_empty() and next_uid == str(weapon_piece.get("uid", "")):
+		return {"ok": false, "message": "That weapon is already equipped in your Main Hand."}
 	if stash_previous and not prev_piece.is_empty():
 		var prev_uid := str(prev_piece.get("uid", ""))
 		if not prev_uid.is_empty() and prev_uid != next_uid:
@@ -1264,7 +1393,7 @@ func timed_rate_multiplier() -> float:
 
 func on_juiced_floor() -> bool:
 	return is_instance_valid(director) \
-		and (bool(director.get("_risk_shrine_active")) or str(director.get("biome_id")) == "arena")
+		and (bool(director.get("_risk_shrine_active")) or RunDirector.is_detour_biome(str(director.get("biome_id"))))
 
 
 func move_scale() -> float:
@@ -1520,18 +1649,44 @@ func remove_worn(slot: String, expected: String, pack: bool) -> Dictionary:
 	if slot == GearStats.WEAPON_SLOT:
 		if expected.is_empty() or weapon_piece.is_empty() or str(weapon_piece.get("uid", "")) != expected:
 			return {}
+		var removing_starter := bool(weapon_piece.get("starter", false))
+		if removing_starter and (off_weapon_piece.is_empty() or not is_one_hand_melee_id(off_weapon_id)):
+			return {}
 		var removed := weapon_piece.duplicate(true)
 		var prev_weapon_id := weapon_id
 		if pack:
 			packed_armor[expected] = removed
-		var fallback := _roster_main_id if State.ITEMS.has(_roster_main_id) and Weapons.has(_roster_main_id) else ""
-		weapon_piece = {}
-		set_weapon(fallback)
-		ensure_weapon_piece()
+		if removing_starter:
+			# Promote the off-hand 1H weapon cleanly into Main Hand!
+			var promoted := off_weapon_piece.duplicate(true)
+			var promoted_id := off_weapon_id
+			off_weapon_id = ""
+			off_weapon_piece = {}
+			weapon_piece = promoted
+			set_weapon(promoted_id)
+		else:
+			var fallback := _roster_main_id if State.ITEMS.has(_roster_main_id) and Weapons.has(_roster_main_id) else ""
+			var s_uid := starter_weapon_uid(peer_id, fallback) if not fallback.is_empty() else ""
+			if not s_uid.is_empty() and packed_armor.has(s_uid):
+				var restored: Dictionary = packed_armor[s_uid]
+				packed_armor.erase(s_uid)
+				weapon_piece = restored
+				set_weapon(fallback)
+			elif not s_uid.is_empty() and str(off_weapon_piece.get("uid", "")) == s_uid:
+				var restored_off := off_weapon_piece.duplicate(true)
+				off_weapon_id = ""
+				off_weapon_piece = {}
+				weapon_piece = restored_off
+				set_weapon(fallback)
+			else:
+				weapon_piece = {}
+				set_weapon(fallback)
+				ensure_weapon_piece()
 		if engine != null:
 			engine.set_worn(worn_all())
 		if is_instance_valid(body) and body.has_method("bind_skill_slot"):
 			_sync_weapon_default_slots(prev_weapon_id)
+		apply_stats()
 		return removed
 	var piece := armor_piece(slot)
 	if expected.is_empty() or str(piece.get("uid", "")) != expected:
@@ -1707,8 +1862,25 @@ func spell_damage_multiplier() -> float:
 	return maxf(0.0, 1.0 + engine.stat_for("staff", "spell_damage_mult") + _bonus_global("spell_damage_mult") + ossuary_spell_damage_bonus())
 
 
+func cooldown_reduction() -> float:
+	if engine == null:
+		return 0.0
+	var base_cdr := float(engine.stat("throw_cooldown_reduction"))
+	var staff_mod := float(engine.stat_for("staff", "spell_cast_mult"))
+	return clampf(base_cdr + staff_mod, -0.5, 0.75)
+
+
+func effective_skill_cooldown(id: String, rank: int = -1, min_cd: float = 0.18) -> float:
+	var eff_rank := rank if rank > 0 else maxi(1, effective_skill_level(id))
+	var base_cd := SkillRules.cooldown(id, eff_rank)
+	return maxf(min_cd, base_cd * (1.0 - cooldown_reduction()))
+
+
 func spell_cast_scale() -> float:
-	return maxf(0.2, 1.0 + engine.stat_for("staff", "spell_cast_mult") + _bonus_global("cast_speed_mult") + overheat_attack_speed_bonus()) if engine != null else 1.0
+	if engine == null:
+		return 1.0
+	var cd_haste := maxf(0.0, -_bonus_global("skill_cd_mult"))
+	return maxf(0.2, 1.0 + engine.stat_for("staff", "spell_cast_mult") + _bonus_global("cast_speed_mult") + cd_haste + overheat_attack_speed_bonus())
 
 
 func bow_draw_scale() -> float:
@@ -2399,9 +2571,13 @@ func _landed(ctx: Dictionary) -> void:
 		var fire: float = ctx.damage * float(ctx.get("fire_share", 0.0))
 		var poison := float(ctx.get("poison_total", 0.0))
 		if poison > 0.0: poison *= 1.0 + engine.stat("nature_damage_mult")
-		var bow_physical: bool = ctx.kind == "ranged" and ctx.element == Elements.PHYSICAL \
-			and str(ctx.get("profile", {}).get("item_kind", "")) == "bow"
-		if not bow_physical:
+		var item_kind := str(ctx.get("profile", {}).get("item_kind", ""))
+		var no_innate_bleed: bool = ctx.element == Elements.PHYSICAL and (
+			(ctx.kind == "ranged" and item_kind == "bow")
+			or item_kind == "staff"
+			or str(ctx.get("family", "")) == "staff"
+		)
+		if not no_innate_bleed:
 			var elem_paid: float = ctx.damage - fire
 			if liar_hit and ctx.element == Elements.PHYSICAL:
 				elem_paid = maxf(elem_paid, ctx.damage * 0.5) * (1.0 + liar_bleed_bonus(hit_hand))

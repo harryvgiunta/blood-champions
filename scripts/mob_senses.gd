@@ -106,23 +106,27 @@ func step(owner: Node3D, candidates: Array, delta: float, sight_range: float,
 	var began := not aggressive()
 	var best: CharacterBody3D = null
 	var best_distance := INF
+	var max_dist_sq := sight_range * sight_range
+	var owner_pos := owner.global_position
 	# Keep the remembered target if it is still in view, then let any nearer
-	# visible body take over.
-	if is_instance_valid(target) and _accepted(target, accept) \
-			and can_see(owner, target, sight_range, eye_height):
-		best = target
-		best_distance = owner.global_position.distance_squared_to(target.global_position)
+	# visible body take over. Prune strictly by distance BEFORE raycasting!
+	if is_instance_valid(target) and _accepted(target, accept):
+		var t_dist_sq := owner_pos.distance_squared_to(target.global_position)
+		if t_dist_sq <= max_dist_sq and can_see(owner, target, sight_range, eye_height):
+			best = target
+			best_distance = t_dist_sq
 	for candidate in candidates:
 		if not is_instance_valid(candidate) or candidate == best:
+			continue
+		var distance: float = owner_pos.distance_squared_to(candidate.global_position)
+		if distance >= best_distance or distance > max_dist_sq:
 			continue
 		if not _accepted(candidate, accept):
 			continue
 		if not can_see(owner, candidate, sight_range, eye_height):
 			continue
-		var distance: float = owner.global_position.distance_squared_to(candidate.global_position)
-		if distance < best_distance:
-			best = candidate
-			best_distance = distance
+		best = candidate
+		best_distance = distance
 	if best != null:
 		target = best
 		last_seen = best.global_position

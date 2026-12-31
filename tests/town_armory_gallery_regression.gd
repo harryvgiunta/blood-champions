@@ -49,7 +49,7 @@ func _run() -> void:
 	other = town.controller.spawn_player(2, second, town.spawn_posts()[1], true)
 	check(other != null and other != actor, "the visitor has an independent character")
 	ids = Registry.armory_ids()
-	check(ids.size() == 6, "starter armory displays exactly the 6 starter kits (%d)" % ids.size())
+	check(ids.size() == 3, "starter armory displays exactly the 3 starter kits (%d)" % ids.size())
 	for id: String in State.ITEMS:
 		if id not in ids:
 			check(not room.service_point("armory_item:" + id).is_finite(), "no town stand for non-starter gear: " + id)

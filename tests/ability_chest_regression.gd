@@ -192,8 +192,21 @@ func _check_first_chest() -> void:
 	var killed: Dictionary = run.admin_kill_all()
 	check(bool(killed.get("ok", false)), "the field is emptied")
 	run.tick(0.2)
-	check(run.level_cleared and run._owed_chests.is_empty() and run._opened.has("chest"),
-		"floor 1 clears with no reward chest and unseals the gate immediately")
+	var f1_skill_chests: Array = run._props.filter(func(p): return Props.prop_kind(p) == "chest" and Props.payload_of(p).get("offer_kind") == "skill")
+	check(run.level_cleared and f1_skill_chests.size() == 1 and not run._opened.has("chest"),
+		"floor 1 clears with a personal Skill Chest sealing the gate until claimed")
+	if not f1_skill_chests.is_empty():
+		var f1sc: Node3D = f1_skill_chests[0]
+		var f1sc_s := int(f1sc.get_meta("serial"))
+		body.teleport_to(f1sc.global_position + Vector3.BACK * 2.0, 0.0)
+		run._open_chest(f1sc_s, body)
+		check(run._opened.has("chest"), "touching floor 1 Skill Chest immediately unseals the gate")
+		check(not bool(run.skip_skill_chest(1, f1sc_s).ok), "floor 1 Skill Chest refuses banking SP")
+		var f1_off: Array = run._offers_for(f1sc_s, 1)
+		if not f1_off.is_empty():
+			run.choose_draft(1, f1sc_s, 0, str(f1_off[0]))
+		game.roguelite_hud.close_all()
+	check(run._opened.has("chest"), "floor 1 exit gate stays unsealed after claiming Skill Chest")
 	check(bool(run.admin_goto_level(5).get("ok", false)), "jumps to milestone floor 5 for the first reward chest")
 	check(bool(run.admin_kill_all().get("ok", false)), "floor 5 is emptied")
 	run.tick(0.2)
@@ -225,8 +238,18 @@ func _check_first_chest() -> void:
 	var pick := str(offers[pick_idx])
 	var award: Dictionary = run.choose_draft(1, serial, pick_idx, pick)
 	hud.close_all()
-	check(award.get("ok", false) and run.prop_for_serial(serial) == null and run._opened.has("chest"),
-		"claiming the PoE gear spends the chest and unseals the forward gate")
+	check(award.get("ok", false) and run.prop_for_serial(serial) == null,
+		"claiming the PoE gear spends the gear chest")
+	for sc_prop in run._props.duplicate():
+		if Props.prop_kind(sc_prop) == "chest" and Props.payload_of(sc_prop).get("offer_kind") == "skill":
+			var scs := int(sc_prop.get_meta("serial"))
+			body.teleport_to(sc_prop.global_position + Vector3.BACK * 2.0, 0.0)
+			run._open_chest(scs, body)
+			var sc_off: Array = run._offers_for(scs, 1)
+			if not sc_off.is_empty():
+				run.choose_draft(1, scs, 0, str(sc_off[0]))
+			hud.close_all()
+	check(run._opened.has("chest"), "claiming gear + skill chests unseals the forward gate")
 	check(not run.admin_give_ability(1, "bone_spear").ok,
 		"a crossbow cannot be awarded a staff-only spell, even by the host console")
 	check(int(run.keys_earned) == 0, "ordinary floors pay no boss keys")
@@ -412,6 +435,9 @@ func _check_limited_skill_deals(guest: RunPlayer) -> void:
 	var guest_boxes := 0
 	var guest_chest: Node3D = null
 	for serial: int in run._owed_chests:
+		var box_p := Props.payload_of(run.prop_for_serial(serial))
+		if str(box_p.get("offer_kind", "")) != "gear":
+			continue
 		if int(run._owed_chests[serial]) == 1:
 			host_boxes += 1
 		elif int(run._owed_chests[serial]) == 2:
@@ -429,36 +455,40 @@ func _check_limited_skill_deals(guest: RunPlayer) -> void:
 			"host cannot steal the guest's open gear chest")
 
 
-## Single forward Cave transition with no detour or 2x gate choice.
+## Act transition offers 2 branching unvisited biome portals with PoE gear chests.
 func _check_gate_promise() -> void:
 	var contracts: Array = run._gate_contracts(DirectorScript.LEVELS_PER_ISLAND + 1)
-	check(contracts.size() == 1 and contracts[0].biome == "caves", "one Cave transition stands")
+	check(contracts.size() == 2 and contracts[0].biome != contracts[1].biome
+		and not run.visited_biomes.has(contracts[0].biome) and not run.visited_biomes.has(contracts[1].biome),
+		"two distinct unvisited biome transitions stand after act 1")
 	check(str(contracts[0].chest.get("payout", "")) == Mods.PAYOUT_GEAR,
-		"the Cave transition promises a PoE gear chest")
-	check(int(contracts[0].chest.get("mult", 1)) == 1, "the Cave transition does not double the primary promise")
-	for floor_number in [4, 7, 14, 17, 24, 27]:
+		"the biome transition promises a PoE gear chest")
+	check(int(contracts[0].chest.get("mult", 1)) == 1, "the biome transition does not double the primary promise")
+	for floor_number in [4, 7, 14, 17, 24]:
 		var board: Array = run._gate_contracts(floor_number)
-		var forward: Array = board.filter(func(c): return not bool(c.get("blood_arena", false)))
+		var forward: Array = board.filter(func(c): return not bool(c.get("blood_arena", false)) and not bool(c.get("optional", false)))
 		check(forward.size() == 1 and str(forward[0].chest.get("payout", "")) == Mods.PAYOUT_GEAR,
 			"floor %d stands one single forward gear gate" % floor_number)
 
 
-## Lectern skill unlock, prerequisite gating, rank-up, and 70% refund work through gold.
+## Skill Points unlock nodes via Skill Chests / Tree Viewer (never gold, no refunds).
 func _check_rank_up() -> void:
 	var player = run.players[1]
 	run._earn_gold(1500, player)
-	var buy_fb: Dictionary = run.lectern_buy(1, "fireball")
+	check(not run.lectern_buy(1, "fireball").get("ok", false),
+		"gold cannot buy undiscovered skill nodes")
+	player.grant_skill_points(4)
+	var buy_fb: Dictionary = player.discover_and_grant_node("fireball")
 	check(buy_fb.get("ok", false) and player.effective_skill_level("fireball") >= 1,
-		"buying Fireball at the Lectern unlocks rank 1")
-	check(not run.lectern_buy(1, "meteor").get("ok", false),
+		"discovering Fireball via Skill Chest / SP unlocks rank 1")
+	check(not player.discover_and_grant_node("meteor").get("ok", false),
 		"Meteor stays locked until both Flame Nova and Fire Ray are unlocked")
-	check(run.lectern_buy(1, "fire_nova").get("ok", false)
-		and run.lectern_buy(1, "fire_ray").get("ok", false)
-		and run.lectern_buy(1, "meteor").get("ok", false),
-		"buying Flame Nova + Fire Ray unlocks Meteor")
-	var refund: Dictionary = run.lectern_refund(1, "meteor")
-	check(refund.get("ok", false) and int(refund.get("refund", 0)) > 0,
-		"refunding Meteor returns 70% gold")
+	check(player.discover_and_grant_node("fire_nova").get("ok", false)
+		and player.discover_and_grant_node("fire_ray").get("ok", false)
+		and player.discover_and_grant_node("meteor").get("ok", false),
+		"learning Flame Nova + Fire Ray unlocks Meteor with Skill Points")
+	check(not run.lectern_refund(1, "meteor").get("ok", false),
+		"skill tree choices are permanent (no gold refunds)")
 
 
 ## Closing a run relinquishes all Lectern ranks and weapon pieces; a fresh run starts clean.

@@ -241,6 +241,9 @@ static func _light(parent: Node3D, label: String, pos: Vector3, colour: Color, p
 	lamp.omni_range = reach
 	lamp.omni_attenuation = 0.74
 	lamp.shadow_enabled = false
+	lamp.distance_fade_enabled = true
+	lamp.distance_fade_begin = 15.0
+	lamp.distance_fade_length = 6.0
 	parent.add_child(lamp)
 
 

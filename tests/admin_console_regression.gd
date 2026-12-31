@@ -282,12 +282,12 @@ func _check_field_gear() -> void:
 
 
 func _check_gates_and_chests() -> void:
-	check(run.level_cleared and _count_gates() == 1 and _count_props("chest") == 0,
-		"non-milestone floor 1 clears straight to the forward gate with no reward chest")
-	check(bool(run.admin_goto_level(5).get("ok", false)), "jumps to milestone floor 5")
-	check(bool(run.admin_kill_all().get("ok", false)), "empties milestone floor 5")
+	check(run.level_cleared and _count_props("chest") == 1,
+		"non-milestone floor 1 clears to its personal Skill Chest before revealing the forward gate")
+	check(bool(run.admin_goto_level(5).get("ok", false)), "jumps to Act 1 boss floor 5")
+	check(bool(run.admin_kill_all().get("ok", false)), "empties Act 1 boss floor 5")
 	run.tick(0.2)
-	check(run.level_cleared and _count_props("portal") == 0, "milestone floor 5 clear stands chests before gates")
+	check(run.level_cleared and _count_props("portal") == 0, "Act 1 boss floor 5 clear stands chests before gates")
 	check(not bool(run.admin_stand_gates(false).ok), "an admin re-stand cannot bypass the unclaimed rewards")
 	_check_opener_deal()
 	for serial in run._owed_chests.keys():
@@ -297,15 +297,15 @@ func _check_gates_and_chests() -> void:
 		if not run._offers_for(serial, 1).is_empty():
 			check(bool(run.choose_draft(1, serial, 0, str(run._offers_for(serial, 1)[0])).ok), "the admin's body settles its own reward")
 	var gates := _count_gates()
-	check(gates == 1, "settled combat rewards reveal the single forward gate (%d)" % gates)
+	check(gates == 2, "settled Act 1 boss rewards reveal two branching biome portals (%d)" % gates)
 	check(_count_market_portals() == 0, "no separate market portal stands when camp is on every floor")
 	var restood: Dictionary = run.admin_stand_gates(false)
-	check(bool(restood.get("ok", false)), "the console re-stands the gate")
-	check(_count_gates() == 1 and _count_market_portals() == 0, "and the single forward gate stands")
+	check(bool(restood.get("ok", false)), "the console re-stands the gates")
+	check(_count_gates() == 2 and _count_market_portals() == 0, "and both branching biome portals stand")
 	var rolled: Dictionary = run.admin_stand_gates(true)
-	check(bool(rolled.get("ok", false)), "the console rolls the gate")
+	check(bool(rolled.get("ok", false)), "the console rolls the gates")
 	check(int(run._gate_salt) == 1, "the roll moves the route seed")
-	check(_count_gates() == 1 and _count_market_portals() == 0, "and the fresh single forward gate stands")
+	check(_count_gates() == 2 and _count_market_portals() == 0, "and both fresh branching biome portals stand")
 
 	# The chest: re-stood with its own three cards, and rolled onto the promise
 	# the level is now paid by.
@@ -329,9 +329,9 @@ func _check_gates_and_chests() -> void:
 
 
 func _check_travel() -> void:
-	var jump: Dictionary = run.admin_goto_level(11)
+	var jump: Dictionary = run.admin_goto_level(6)
 	check(bool(jump.get("ok", false)), "the console jumps floors")
-	check(int(run.level) == 11, "level 11 is live (%d)" % int(run.level))
+	check(int(run.level) == 6, "level 6 is live (%d)" % int(run.level))
 	check(int(run.stage_index) == 1, "and the depth block moved with it (%d)" % int(run.stage_index))
 	check(run.stage != null and is_instance_valid(run.stage), "a fresh island was built")
 	check(int(run.stage.stage_index) == 1, "the stage is the second block's own")
@@ -346,9 +346,9 @@ func _check_travel() -> void:
 	check(_count_gates() > 0 and _count_market_portals() == 0,
 		"the market re-stands the next-level gates and not another shop door")
 	check(not bool(run.admin_stand_chests(false).ok), "the market keeps no reward chest to re-deal")
-	var boss: Dictionary = run.admin_goto_level(10)
-	check(int(run.level) == 10 and bool(run.boss_level), "level 10 opens a boss")
-	run._enter_level(10, 0, "arena", {}, null)
+	var boss: Dictionary = run.admin_goto_level(5)
+	check(int(run.level) == 5 and bool(run.boss_level), "level 5 opens a boss")
+	run._enter_level(5, 0, "arena", {}, null)
 	check(not run._queue.is_empty() and run._live_mobs() == 0, "the pit boss has not arrived yet")
 	var bank := int(meta.keys)
 	check(bool(run.admin_kill_all().ok), "the arena clear handles a still-inbound boss")
@@ -359,16 +359,21 @@ func _check_travel() -> void:
 		"boss clears stand personal Warden's Hoards with no legacy shared Key chest")
 	check(bool(run.admin_stand_chests(true).ok) and not run._owed_chests.is_empty(),
 		"re-dealing boss floor stands fresh personal Warden's Hoards")
+	var saw_boss_gear := false
 	for serial in run._owed_chests.keys():
 		var hoard: Node3D = run.prop_for_serial(serial)
-		check(Props.payload_of(hoard).get("payout") == Mods.PAYOUT_GEAR, "the boss re-deals the personal gear hoard")
+		var hp_payout := str(Props.payload_of(hoard).get("payout", ""))
+		if hp_payout == Mods.PAYOUT_GEAR:
+			saw_boss_gear = true
+		check(hp_payout in [Mods.PAYOUT_GEAR, Mods.PAYOUT_SKILLS], "the boss re-deals personal gear hoard & skill chests")
 		body.global_position = hoard.global_position + Vector3.BACK
 		run._open_chest(serial, body)
 		var h_offers: Array = run._offers_for(serial, 1)
 		if not h_offers.is_empty():
 			run.choose_draft(1, serial, 0, str(h_offers[0]))
-	check(meta.keys == bank and _count_gates() == 1 and _count_market_portals() == 0,
-		"the re-dealt floor settles cleanly with one gate and no legacy key bounty")
+	check(saw_boss_gear, "the boss re-deals the personal gear hoard")
+	check(meta.keys == bank and _count_gates() == 2 and _count_market_portals() == 0,
+		"the re-dealt Act 1 boss settles cleanly with two branching biome gates and no legacy key bounty")
 	var town: Dictionary = run.admin_goto_town()
 	check(bool(town.get("ok", false)), "the console walks the party home")
 	check(not run.is_running(), "the run closes")
@@ -727,7 +732,8 @@ func _count_gates() -> int:
 	for prop in run._props:
 		if is_instance_valid(prop) and Props.prop_kind(prop) == "portal" \
 				and not bool(Props.payload_of(prop).get("market", false)) \
-				and not bool(Props.payload_of(prop).get("blood_arena", false)):
+				and not bool(Props.payload_of(prop).get("blood_arena", false)) \
+				and not bool(Props.payload_of(prop).get("optional", false)):
 			count += 1
 	return count
 
@@ -755,13 +761,16 @@ func _gate_labels() -> PackedStringArray:
 
 
 func _check_opener_deal() -> void:
-	var primary := 0
+	var gear_boxes := 0
+	var skill_boxes := 0
 	for serial in run._owed_chests:
 		var payload := Props.payload_of(run.prop_for_serial(serial))
 		check(run._owed_chests[serial] == 1 and payload.get("owner") == 1, "the admin's opener box is personal")
-		check(payload.get("offer_kind") == "gear" and payload.get("payout") == Mods.PAYOUT_GEAR
-			and payload.get("offers", {}).get(1, []).size() == 3,
-			"the opener box deals three PoE gear offers")
-		primary += 1
-	check(primary == 1 and _count_props("chest") == 1,
-		"an opener deal stands exactly one personal PoE gear chest")
+		if payload.get("payout") == Mods.PAYOUT_GEAR:
+			check(payload.get("offer_kind") == "gear" and payload.get("offers", {}).get(1, []).size() == 3,
+				"the opener box deals three PoE gear offers")
+			gear_boxes += 1
+		elif payload.get("payout") == Mods.PAYOUT_SKILLS:
+			skill_boxes += 1
+	check(gear_boxes == 1 and skill_boxes >= 1,
+		"an opener deal stands one personal PoE gear chest plus skill chest (gear=%d skill=%d)" % [gear_boxes, skill_boxes])

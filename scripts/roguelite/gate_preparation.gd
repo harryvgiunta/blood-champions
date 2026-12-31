@@ -68,7 +68,7 @@ func _init() -> void:
 	size = Vector2i(WARM_WIDTH, 240)
 
 
-func prepare(biome: String, run_seed: int, index: int, variation: int, floor_number: int) -> void:
+func prepare(biome: String, run_seed: int, index: int, variation: int, floor_number: int, target_loop: int = 0) -> void:
 	var tree := get_tree()
 	# The caller may have attached us while its scene was still entering tree.
 	await _next_frame()
@@ -77,7 +77,7 @@ func prepare(biome: String, run_seed: int, index: int, variation: int, floor_num
 	var reads := ChosenReads.new()
 	reads.process_mode = Node.PROCESS_MODE_ALWAYS
 	reads.gate = self
-	reads.files = _chosen_files(biome, variation)
+	reads.files = _chosen_files(biome, variation, target_loop)
 	reads.held = _held
 	tree.root.add_child(reads)
 	await reads.finished
@@ -104,13 +104,25 @@ func prepare(biome: String, run_seed: int, index: int, variation: int, floor_num
 	phase = "Ready"
 
 
-func _chosen_files(biome: String, variation: int) -> PackedStringArray:
+func _chosen_files(biome: String, variation: int, target_loop: int = 0) -> PackedStringArray:
 	var files := PackedStringArray()
 	if biome != "arena":
 		var id := ArenaLayout.asset_id(biome, variation)
 		files.append(ArenaLayout.DIR + id + ".glb")
 		files.append(ArenaLayout.DIR + id + "_navigation.res")
 	var layers := PackedStringArray(["terrain_noise"])
+	# Loop 1+ mixes cross-biome invasions and roaming bosses across all 5 realms:
+	# preload every native faction's character models cleanly so zero hitch occurs.
+	if target_loop >= 1:
+		const LoopSanctuaryArt := preload("res://scripts/sanctuary_mob_visual.gd")
+		const LoopTidebornArt := preload("res://scripts/tideborn_mob_visual.gd")
+		const LoopFrostboundArt := preload("res://scripts/frostbound_mob_visual.gd")
+		for path: String in LoopSanctuaryArt.MODELS.values():
+			if not files.has(path): files.append(path)
+		for path: String in LoopTidebornArt.MODELS.values():
+			if not files.has(path): files.append(path)
+		for path: String in LoopFrostboundArt.MODELS.values():
+			if not files.has(path): files.append(path)
 	if biome == "sanctuary":
 		const SanctuaryArt := preload("res://scripts/sanctuary_mob_visual.gd")
 		for path: String in SanctuaryArt.MODELS.values(): files.append(path)
@@ -120,6 +132,21 @@ func _chosen_files(biome: String, variation: int) -> PackedStringArray:
 			files.append(CaveKit.DIR + "textures/cave_basalt_" + channel + ".png")
 		layers.append_array(PackedStringArray(["rock", "rock_n", "granite", "granite_n", "flame",
 			"stone_blocks", "bone", "bone_n"]))
+	elif biome == "drowned_causeway":
+		const TidebornArt := preload("res://scripts/tideborn_mob_visual.gd")
+		for path: String in TidebornArt.MODELS.values(): files.append(path)
+		for key in ArenaLayout.Causeway.MAPS:
+			files.append(ArenaLayout.Causeway.DIR + key + ".png")
+		files.append(ArenaLayout.Causeway.SKY_PATH)
+		layers.append_array(PackedStringArray(["water_normal", "rock", "granite", "granite_n", "flame"]))
+	elif biome == "pale_gorge":
+		const FrostboundArt := preload("res://scripts/frostbound_mob_visual.gd")
+		for path: String in FrostboundArt.MODELS.values(): files.append(path)
+		for stem in ["snow_ice", "glacier_wall", "chasm_rock", "monolith"]:
+			for ch in ["albedo", "normal", "orm"]:
+				files.append(ArenaLayout.Gorge.DIR + stem + "_" + ch + ".png")
+		files.append(ArenaLayout.Gorge.DIR + "ice_scratches.png")
+		files.append(ArenaLayout.Gorge.SKY_PATH)
 	elif biome != "caves":
 		# The title's threaded world load normally already holds these panoramas.
 		var sky: Texture2D = WorldEnvironmentKit.OUTDOORS[biome].sky

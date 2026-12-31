@@ -197,16 +197,17 @@ class Builder:
 
 	# Hourglass long bone (flared rounded condyles at both ends, slender mid-shaft).
 	func long_bone(a: Vector3, b: Vector3, r_mid: float, r_start: float, r_end: float,
-			bone_idx: int, segs := 8, condyle_axis := Vector3.FORWARD) -> void:
+			bone_idx: int, segs := 5, condyle_axis := Vector3.FORWARD) -> void:
 		var delta := b - a
 		var length := delta.length()
 		if length < 0.006:
 			return
+		var use_segs := clampi(segs, 4, 6)
 		var pts: Array[Vector3] = [
 			a,
-			a + delta * 0.14,
+			a + delta * 0.20,
 			a + delta * 0.50,
-			a + delta * 0.86,
+			a + delta * 0.80,
 			b,
 		]
 		var radii: Array[Vector2] = [
@@ -216,15 +217,16 @@ class Builder:
 			Vector2(r_end * 0.76, r_end * 0.70),
 			Vector2(r_end * 0.98, r_end * 0.86),
 		]
-		tube(bone_surf, pts, radii, segs, bone_idx, BONE_SHADE, BONE_ALBEDO, condyle_axis)
-		var rot := basis_along(delta, condyle_axis)
-		ellipsoid(bone_surf, a, Vector3(r_start * 1.04, r_start * 0.88, r_start * 0.94), rot, bone_idx, BONE_WARM, BONE_SHADE, 8, 5)
-		ellipsoid(bone_surf, b, Vector3(r_end * 1.12, r_end * 0.86, r_end * 0.92), rot, bone_idx, BONE_WARM, BONE_SHADE, 8, 5)
+		tube(bone_surf, pts, radii, use_segs, bone_idx, BONE_SHADE, BONE_ALBEDO, condyle_axis)
+		if length >= 0.06:
+			var rot := basis_along(delta, condyle_axis)
+			ellipsoid(bone_surf, a, Vector3(r_start * 1.04, r_start * 0.88, r_start * 0.94), rot, bone_idx, BONE_WARM, BONE_SHADE, 5, 3)
+			ellipsoid(bone_surf, b, Vector3(r_end * 1.12, r_end * 0.86, r_end * 0.92), rot, bone_idx, BONE_WARM, BONE_SHADE, 5, 3)
 
 	# Individual vertebra drum with a protruding dorsal spinous process.
 	func vertebra(pos: Vector3, up_dir: Vector3, radius: float, height: float, bone_idx: int) -> void:
 		var rot := basis_along(up_dir, Vector3.FORWARD)
-		ellipsoid(bone_surf, pos, Vector3(radius * 1.08, height * 0.58, radius * 0.95), rot, bone_idx, BONE_WARM, BONE_SHADE, 8, 4)
+		ellipsoid(bone_surf, pos, Vector3(radius * 1.08, height * 0.58, radius * 0.95), rot, bone_idx, BONE_WARM, BONE_SHADE, 5, 3)
 		# Dorsal fin pointing back (-Z) and slightly down.
 		var back := Vector3(0.0, -height * 0.25, -radius * 1.65)
 		var spine_pts: Array[Vector3] = [pos + Vector3(0.0, 0.0, -radius * 0.55), pos + back]

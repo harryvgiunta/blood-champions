@@ -172,7 +172,7 @@ func melee() -> void:
 		clock(0.25 / rate)
 		check(target.blows.is_empty(), "no hitbox before authored contact")
 		clock(0.28 / rate)
-		var expected := Rules.damage_for(Rules.by_id("double_slash"), body.rig) * Rules.proc_power("double_slash", 2) * float(run_player.active_profile().damage_mult)
+		var expected: float = Rules.damage_for(Rules.by_id("double_slash"), body.rig) * Rules.proc_power("double_slash", 2) * float(run_player.active_profile().damage_mult) * float(run_player.engine.melee_damage_multiplier())
 		check(target.blows.size() == 2 and is_equal_approx(target.blows[0], expected) and is_equal_approx(target.blows[1], expected), "both authored beats deal rank-scaled damage")
 		clock(0.48 / rate)
 		check(not body.ability.active and body.rig.phase == "READY" and rolls == prev + 3, "hit and recovery cues do not roll again")

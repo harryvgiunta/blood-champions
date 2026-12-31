@@ -18,6 +18,7 @@ const Seal := preload("res://scripts/roguelite/portal_seal.gd")
 const TEMPEST := preload("res://assets/props/gates/portal_tempest.png")
 const VARIANTS := {
 	"wilderness": "Gate_Watchers", "caves": "Gate_Demons", "arena": "Gate_Clones",
+	"drowned_causeway": "Gate_Causeway", "pale_gorge": "Gate_Glacier",
 }
 ## The opening the sheet fills, in metres, and where the lamp sits in front of it.
 const OPENING := Vector2(2.0, 2.9)

@@ -142,9 +142,9 @@ static func _describe_piece(item_id: String, piece: Dictionary, slot: String) ->
 		meta_parts.append("LV %d" % lv)
 	var lines := PackedStringArray()
 	if is_wep:
-		var base_dmg := float(AbilityRules.ITEM_DAMAGE.get(item_id, 0.0))
-		if base_dmg > 0.0:
-			lines.append("%d base weapon damage" % roundi(base_dmg))
+		var phys_line := GearStats.weapon_phys_line(item_id, piece)
+		if not phys_line.is_empty():
+			lines.append(phys_line)
 	elif slot in ArmorData.SLOTS:
 		var s_idx := int(item.get("set", piece.get("set", ArmorData.NONE)))
 		var g := ArmorData.reduction_for(s_idx, slot) * 100.0
@@ -173,12 +173,14 @@ static func _collect_deltas(deltas: Array[Dictionary], slot: String,
 		var w_arch := GearStats.archetype_label(worn_id) if not worn_empty else ""
 		if not w_arch.is_empty() and c_arch != w_arch:
 			deltas.append({"text": "⇄ %s -> %s" % [w_arch, c_arch], "good": 0})
-		var c_base := float(AbilityRules.ITEM_DAMAGE.get(cand_id, 0.0))
-		var w_base := 0.0 if worn_empty else float(AbilityRules.ITEM_DAMAGE.get(worn_id, 0.0))
-		var dd := c_base - w_base
+		var c_dmg := GearStats.weapon_phys_damage(cand_id, cand_piece)
+		var w_dmg := {} if worn_empty else GearStats.weapon_phys_damage(worn_id, worn_piece)
+		var c_eff := float(c_dmg.get("effective", 0.0))
+		var w_eff := float(w_dmg.get("effective", 0.0))
+		var dd := c_eff - w_eff
 		if absf(dd) >= 0.5:
 			deltas.append({
-				"text": "%s %+d base weapon damage" % ["▲" if dd > 0.0 else "▼", roundi(dd)],
+				"text": "%s %+d physical damage" % ["▲" if dd > 0.0 else "▼", roundi(dd)],
 				"good": 1 if dd > 0.0 else -1,
 			})
 
@@ -262,7 +264,7 @@ static func _collect_deltas(deltas: Array[Dictionary], slot: String,
 		var cl := int(c_grants.get(sk, 0))
 		var wl := int(w_grants.get(sk, 0))
 		if cl == wl: continue
-		var pretty := sk.replace("_", " ").capitalize()
+		var pretty := GearStats.skill_display_name(sk)
 		if wl == 0:
 			deltas.append({"text": "▲ +Grants Lv%d %s" % [cl, pretty], "good": 1})
 		elif cl == 0:
@@ -283,7 +285,7 @@ static func _collect_deltas(deltas: Array[Dictionary], slot: String,
 		var wb := int(w_sb.get(sk, 0))
 		var db := cb - wb
 		if db == 0: continue
-		var pretty := sk.replace("_", " ").capitalize()
+		var pretty := GearStats.skill_display_name(sk)
 		deltas.append({"text": "%s %+d to %s" % ["▲" if db > 0 else "▼", db, pretty], "good": 1 if db > 0 else -1})
 
 

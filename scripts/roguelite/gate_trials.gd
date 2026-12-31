@@ -46,6 +46,18 @@ const CHAMPIONS := {
 		{"id": "vicious", "label": "Elite vicious clone", "champion": {"kind": "clone", "damage": 1.5}},
 		{"id": "veteran", "label": "Elite veteran", "champion": {"kind": "clone", "veteran": true}},
 	],
+	"drowned_causeway": [
+		{"id": "anchor", "label": "Elite Anchor Brute", "champion": {"kind": "tideborn", "species": "anchor_brute"}},
+		{"id": "stalker", "label": "Elite Fin Stalker", "champion": {"kind": "tideborn", "species": "fin_stalker"}},
+		{"id": "iron_anchor", "label": "Armoured Anchor Brute", "champion": {"kind": "tideborn", "species": "anchor_brute", "life": 1.5}},
+		{"id": "swift_stalker", "label": "Swift Fin Stalker", "champion": {"kind": "tideborn", "species": "fin_stalker", "speed": 1.5}},
+	],
+	"pale_gorge": [
+		{"id": "glacier_ram", "label": "Elite Glacier Ram", "champion": {"kind": "frostbound", "species": "glacier_ram"}},
+		{"id": "valkyrie", "label": "Elite Frost Valkyrie", "champion": {"kind": "flying", "species": "frost_valkyrie"}},
+		{"id": "iron_glacier_ram", "label": "Armoured Glacier Ram", "champion": {"kind": "frostbound", "species": "glacier_ram", "life": 1.5}},
+		{"id": "swift_valkyrie", "label": "Swift Frost Valkyrie", "champion": {"kind": "flying", "species": "frost_valkyrie", "speed": 1.5}},
+	],
 }
 
 

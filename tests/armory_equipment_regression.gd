@@ -1,11 +1,12 @@
 extends SceneTree
 ## Starter Armory & Starter Armor regression:
-## - Exactly 6 starter kits exist in Hearthstead's Armory (Ember Staff, Bone Staff,
-##   Twig Bow, Makeshift Hatchet, Makeshift Sword, Ironwood Shiv).
+## - Exactly 3 starter kits exist in Hearthstead's Armory (Gnarled Staff,
+##   Makeshift Sword, Twig Bow).
+## - Gnarled Staff is melee-only to start with ZERO free innate spell.
 ## - Selecting any starter equips its weapon AND its 5 zero-bonus starter armor pieces
-##   (0% damage reduction, distinct non-Ranger silhouettes per class).
-## - No Town Skill Lectern, no Starter Rites, no non-starter weapons/shields, no keys.
-## - Runs start with zero unearned F/G skills; looting/equipping real armor replaces
+##   (0% damage reduction, distinct silhouettes per class).
+## - No Town Skill Lectern, no Starter Rites, no retired/non-starter weapons/shields, no keys.
+## - Runs start with zero unearned F/G/RMB skills; looting/equipping real armor replaces
 ##   zero-bonus starter garb and grants real armor defense.
 
 const Rules = preload("res://scripts/ability_rules.gd")
@@ -94,16 +95,16 @@ func run() -> void:
 	var hall = world.town.armory
 	var fresh: Dictionary = band.to_dict()
 
-	# 1. Exact 6 starter kits in Town Armory, no Skill Lectern, no Starter Rites, no non-starters.
-	var expected_starters := ["staff_fire", "staff_bone", "hatchet_makeshift", "sword_makeshift", "dagger_ironwood", "bow_twig"]
+	# 1. Exact 3 starter kits in Town Armory, no Skill Lectern, no Starter Rites, no non-starters.
+	var expected_starters := ["staff_makeshift", "sword_makeshift", "bow_twig"]
 	var got_armory := Weapons.armory_ids()
 	var got_default := Weapons.default_ids()
 	var sorted_expected := expected_starters.duplicate()
 	got_armory.sort()
 	got_default.sort()
 	sorted_expected.sort()
-	check(got_armory == sorted_expected, "armory_ids is strictly the 6 starter weapons")
-	check(got_default == sorted_expected, "default_ids is strictly the 6 starter weapons")
+	check(got_armory == sorted_expected, "armory_ids is strictly the 3 starter weapons")
+	check(got_default == sorted_expected, "default_ids is strictly the 3 starter weapons")
 	check(Weapons.SHIELD_KEYS.is_empty(), "town armory issues no shields")
 	check(not hall.service_point("armory_skills").is_finite() and not world.town.service_point("armory_skills").is_finite(),
 		"town Skill Lectern is completely removed")
@@ -119,13 +120,19 @@ func run() -> void:
 	check(is_zero_approx(body.rig.armor_reduction()),
 		"starter armor grants 0%% damage reduction (got %.4f)" % body.rig.armor_reduction())
 
-	# 3. Every one of the 6 starter kits equips its weapon + distinct zero-bonus starter armor.
+	# 3. Every one of the 3 starter kits equips its weapon + distinct zero-bonus starter armor.
+	#    Gnarled Staff is strictly melee to start (zero innate spell).
 	var visual_signatures := {}
 	for id: String in expected_starters:
 		press(id)
 		var worn: Dictionary = band.roster.equipped_of(player_id)
 		var expected_armor := StarterKits.armor_for_weapon(id)
 		check(worn.main == id and worn.off == "", "starter stand equips %s with empty offhand" % id)
+		if id == "staff_makeshift":
+			check(body.rig.staff_active and Rules.staff_cast(body.rig) == "" and not body.has_staff_cast(),
+				"Gnarled Staff equips as melee staff with zero free innate spell")
+			check(not body.cast_staff_primary(world, Vector3.FORWARD),
+				"Gnarled Staff RMB cast is refused until a spell is unlocked")
 		check(band.is_armory_issue(player_id, "main") and band.pack_of(player_id).counts().is_empty(),
 			"%s issues no tradable pack copy" % id)
 		var sig: Array[int] = []
@@ -148,10 +155,11 @@ func run() -> void:
 				"%s keeps bare lower legs visible under shorts" % id)
 		visual_signatures[str(sig)] = true
 		check(ledger.keys == 0, "selecting %s costs zero keys" % id)
-	check(visual_signatures.size() == 6, "all 6 starter classes wear visually distinct starter armor silhouettes (%d)" % visual_signatures.size())
+	check(visual_signatures.size() == 3, "all 3 starter kits wear visually distinct starter armor silhouettes (%d)" % visual_signatures.size())
 
-	# 4. Non-starter weapons, shields, offhand armory requests, and field gear are all refused.
-	for banned: String in ["bow_long", "bow_short", "bow_recurve", "xbow_heavy", "xbow_auto",
+	# 4. Non-starter & retired starter weapons, shields, offhand requests, and field gear are all refused.
+	for banned: String in ["staff_fire", "staff_bone", "hatchet_makeshift", "dagger_ironwood",
+			"bow_long", "bow_short", "bow_recurve", "xbow_heavy", "xbow_auto",
 			"sword_short", "sword_arming", "sword_great", "dagger_iron", "shield_wood",
 			"shield_buckler", "shield_kite", "armor_plate_chest", "torch_hand"]:
 		var verb := "armory_item:" + banned
@@ -159,7 +167,7 @@ func run() -> void:
 			"non-starter has no stand or interaction in Starter Armory: " + banned)
 		check(not QM.use(world.town, body, banned, "main").ok and not band.fit_armory(player_id, "main", banned, true).ok,
 			"quartermaster and warband refuse non-starter town issue: " + banned)
-	check(not band.fit_armory(player_id, "off", "dagger_ironwood", true).ok,
+	check(not band.fit_armory(player_id, "off", "sword_makeshift", true).ok,
 		"town armory refuses offhand practice issues")
 
 	# 5. Selected starter kit stays strictly session-level (no disk saves), and legacy saved

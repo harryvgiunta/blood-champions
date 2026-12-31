@@ -128,14 +128,15 @@ def skirt(c, kind, sign, side):
         return between('calf_'+side, 'thigh_'+side, smooth(240, 640, p.y))
     for face in (0, pi):
         def fold(t, v):
-            hem = (174 if cloth else 697) + (85 if cloth else 29)*abs(sin(t*3.6))
+            shred = (44*abs(sin(t*13.5 + face)) + 26*abs(cos(t*21.0))) if cloth else 0.
+            hem = (174 if cloth else 697) + (78 if cloth else 29)*abs(sin(t*3.6)) + shred
             if face == pi:
-                hem -= 43 if cloth else 12
+                hem -= 38 if cloth else 12
             y = lerp(hem, 1006, v)
             a = face + sign*(.07 + t*(1.53 if cloth else 1.49))
-            r = (12 if cloth else 4)*cos(t*22+v*2)*(.9-.6*v)
-            w = lerp(307 if cloth else 223, 186, v) + r
-            d = lerp(216 if cloth else 159, 146, v) + r
+            r = (14 if cloth else 4)*cos(t*22+v*2)*(.9-.6*v)
+            w = lerp(302 if cloth else 223, 186, v) + r
+            d = lerp(212 if cloth else 159, 146, v) + r
             return roundel(a, y, w, d, -37)
         height = [0, .035, .08, .17, .3, .48, .62, .74, .85, .93, 1] if cloth else [0, .12, .4, .7, 1]
         c.sweep(kind, bind, height, fold, n=21, arc=(0, 1), flip=sign < 0)

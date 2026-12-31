@@ -178,6 +178,7 @@ var _revive_start_msec := -1
 var _revive_start_offset := 0.0
 var _revive_player := -1
 var _panel_blocked_input := false
+var _town_suspended := false
 var _last_ping_msec: Dictionary = {}
 var _local_ping_msec := 0
 var _prompt_text := ""
@@ -387,6 +388,7 @@ func _step_world(delta: float) -> void:
 		_update_prompt()
 		return
 	_sync_watch()
+	_sync_town_active()
 	controller.physics_step(delta)
 	sync_field_inventories()
 	# Range, obstruction, damage and bleed-out are read from this simulation step,
@@ -442,6 +444,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				_hide_panels()
 				paperdoll.open_spellbook(_local_player_id())
 			get_viewport().set_input_as_handled()
+		KEY_T:
+			if roguelite != null and roguelite.is_running() and roguelite_hud != null and roguelite_hud.has_method("toggle_lectern"):
+				if roguelite_hud.is_lectern_open():
+					roguelite_hud.close_all()
+				else:
+					_hide_panels()
+					roguelite_hud.open_lectern()
+				get_viewport().set_input_as_handled()
 		KEY_ESCAPE:
 			if admin_console != null and admin_console.close_top():
 				get_viewport().set_input_as_handled()
@@ -547,7 +557,7 @@ func _build_camera() -> void:
 	camera.current = true
 	camera.fov = 62.0
 	camera.near = 0.08
-	camera.far = 260.0
+	camera.far = 160.0
 	camera.position = Vector3(0.0, 14.0, 30.0)
 	add_child(camera)
 	camera.look_at(Vector3(0.0, 1.0, 0.0))
@@ -1714,17 +1724,37 @@ func _all_bodies_out() -> bool:
 
 ## Hold the mix to the current run state. Idempotent and polled every physics
 ## tick so host and co-op guests alike follow state transitions cleanly.
+func _sync_town_active() -> void:
+	var want_suspend: bool = roguelite != null and bool(roguelite.is_running())
+	if want_suspend == _town_suspended:
+		return
+	_town_suspended = want_suspend
+	if is_instance_valid(town):
+		town.visible = not want_suspend
+		town.process_mode = Node.PROCESS_MODE_DISABLED if want_suspend else Node.PROCESS_MODE_INHERIT
+	var terr := get_node_or_null("Terrain") as Node3D
+	if is_instance_valid(terr):
+		terr.visible = not want_suspend
+
+
 func _sync_run_music() -> void:
 	if audio == null:
 		return
 	if roguelite != null and roguelite.is_running():
+		var biome := "wilderness"
+		if is_instance_valid(roguelite.stage):
+			biome = str(roguelite.stage.biome_id)
+		if audio.has_method("set_biome_acoustics"):
+			audio.set_biome_acoustics(biome)
 		if bool(roguelite.level_cleared) or bool(roguelite.shop_level):
 			audio.play_chill_music(roguelite.pose_field())
-		elif bool(roguelite.boss_level):
+		elif bool(roguelite.boss_level) or (roguelite.has_method("optin_boss_active") and bool(roguelite.optin_boss_active())):
 			audio.play_music(audio.BOSS_TRACK)
 		else:
 			audio.play_combat_music(roguelite.pose_field())
 		return
+	if audio.has_method("set_biome_acoustics"):
+		audio.set_biome_acoustics("town")
 	audio.reset_combat_rotation()
 	audio.play_chill_music()
 

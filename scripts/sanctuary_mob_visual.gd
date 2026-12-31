@@ -63,6 +63,11 @@ func _animate(delta: float) -> void:
 		_player.seek(minf(_combat_time, float(_data.duration)), true)
 		_blend_native_entry(smoothstep(0.0, 0.09, _combat_time))
 		return
+	if _combat_state == "CAST" and mob_id == "brimstone_ram" and not _dead:
+		var dur := float(_data.duration)
+		_player.seek(minf(_combat_time * 1.18, dur), true)
+		_blend_native_entry(smoothstep(0.0, 0.08, _combat_time))
+		return
 	super(delta)
 
 func die(_direction := Vector3.ZERO) -> void:

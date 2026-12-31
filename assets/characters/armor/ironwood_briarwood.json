@@ -1,0 +1,76 @@
+{
+  "asset": "ironwood_briarwood.glb",
+  "set_id": "briarwood",
+  "biome": "wilderness",
+  "name": "Thornwarden",
+  "materials": [
+    "M_Briar_Bark",
+    "M_Briar_Cloth",
+    "M_Briar_Brass",
+    "M_Briar_Bone"
+  ],
+  "head_shell": {
+    "radial": 0.1761,
+    "below": 0.2522,
+    "above": 0.2349,
+    "sphere": 0.2987
+  },
+  "total_triangles": 49132,
+  "pieces": {
+    "Armor_Briarwood_Head": {
+      "slot": "head",
+      "triangles": 4354,
+      "vertices": 2589,
+      "materials": [
+        "M_Briar_Cloth",
+        "M_Briar_Bark",
+        "M_Briar_Brass",
+        "M_Briar_Bone"
+      ]
+    },
+    "Armor_Briarwood_Chest": {
+      "slot": "chest",
+      "triangles": 18876,
+      "vertices": 10656,
+      "materials": [
+        "M_Briar_Cloth",
+        "M_Briar_Bark",
+        "M_Briar_Brass",
+        "M_Briar_Bone"
+      ]
+    },
+    "Armor_Briarwood_Hands": {
+      "slot": "hands",
+      "triangles": 7510,
+      "vertices": 4829,
+      "materials": [
+        "M_Briar_Cloth",
+        "M_Briar_Bark",
+        "M_Briar_Brass",
+        "M_Briar_Bone"
+      ]
+    },
+    "Armor_Briarwood_Legs": {
+      "slot": "legs",
+      "triangles": 9244,
+      "vertices": 5444,
+      "materials": [
+        "M_Briar_Cloth",
+        "M_Briar_Brass",
+        "M_Briar_Bark",
+        "M_Briar_Bone"
+      ]
+    },
+    "Armor_Briarwood_Feet": {
+      "slot": "feet",
+      "triangles": 9148,
+      "vertices": 5404,
+      "materials": [
+        "M_Briar_Bark",
+        "M_Briar_Cloth",
+        "M_Briar_Brass",
+        "M_Briar_Bone"
+      ]
+    }
+  }
+}

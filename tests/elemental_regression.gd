@@ -220,7 +220,15 @@ func check_rewards(enemy: Spawn, a: Player, b: Player) -> void:
 	check(a.take_mod("mark_expert").ok, "can acquire Elemental Expert")
 	near(Elements.multiplier(enemy, "physical", a.body), 1.0, "held ailments do not count as ailments on a foe")
 	a.melee_hit(enemy, "right", 50.0, false, Traits.Hit.MELEE)
-	near(Elements.multiplier(enemy, "physical", a.body), 1.16 * 1.07, "all four statuses count once on the next hit")
+	check(Elements.count(int(enemy.get_meta(Elements.MARKS, 0)), Elements.PHYSICAL) == 0,
+		"plain staff melee hit does not inherently apply Bleed without bleed upgrades")
+	near(Elements.multiplier(enemy, "physical", a.body), 1.12 * 1.04, "three coated statuses count before bleed upgrade")
+	# Adding Flaying Edge (bleed_claws) upgrades staff melee hits to inflict Bleed!
+	check(a.engine.add_mod("bleed_claws", 10), "upgrade staff with Flaying Edge bleed mod")
+	a.melee_hit(enemy, "right", 50.0, false, Traits.Hit.MELEE)
+	check(Elements.count(int(enemy.get_meta(Elements.MARKS, 0)), Elements.PHYSICAL) >= 1,
+		"upgraded staff with bleed_claws DOES inflict Bleed")
+	near(Elements.multiplier(enemy, "physical", a.body), 1.16 * 1.07, "all four statuses count once bleed upgrade applies")
 	near(Elements.multiplier(enemy, "fire", b.body), 1.04, "team shares exposure but not personal upgrades")
 	var events: int = a.engine.events
 	host.elements.advance(5.0)
@@ -282,7 +290,7 @@ func check_masteries(a: Player, b: Player) -> void:
 			hp = enemy.health
 			a.hit_hook().call(enemy, enemy.global_position, 10.0, false, 1.0)
 			host.elements.advance(4.0)
-			near(hp - enemy.health, 10.0 * (0.16 * 1.03 + 2.30 * Elements.DOT[element]), mastery + " boosts oil on a physical hit")
+			near(hp - enemy.health, 10.0 * (2.30 * Elements.DOT[element]), mastery + " boosts oil on a physical staff hit without innate bleed")
 			hp = enemy.health
 			a.hit_hook({}, element).call(enemy, enemy.global_position, 23.0, false, 1.0)
 			host.elements.advance(4.0)

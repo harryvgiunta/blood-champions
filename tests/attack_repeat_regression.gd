@@ -293,8 +293,8 @@ func _bow_profiles() -> void:
 	for row in [["bow_short", 1.0, 0.28, 0.475, 3.0, 1.0, 35.0, 1.0],
 		["bow_recurve", 2.0, 0.28, 0.95, 2.25, 1.0, 38.0, 1.18],
 		["bow_long", 3.0, 0.28, 0.95, 1.5, 1.0, 60.0, 1.36],
-		["xbow_heavy", 0.0, 0.16, 2.95, 1.0, 0.8, 90.0, 1.15],
-		["xbow_auto", 0.0, 0.14, 0.32, 1.0, 1.0, 16.0, 0.55]]:
+		["xbow_heavy", 0.0, 0.14, 0.96, 1.0, 1.0, 90.0, 1.15],
+		["xbow_auto", 0.0, 0.12, 0.22, 1.0, 1.0, 16.0, 0.55]]:
 		case_name = "base_cadence/" + row[0]
 		reset(row[0], "snap_shot", true)
 		near(body.rig.charge_seconds(), row[1] / (row[4] * row[5]), "base draw and unchanged run modifier")
@@ -748,5 +748,7 @@ func _staff_melee_repeat() -> void:
 			else:
 				near(elapsed, reference[haste], "staff bonus matches actual greatsword bonus recovery", DT * 2.0)
 			near(clock - start_time, interval / (1.3 * 5.0), "staff bonus pays its normal return-cut momentum and five-times clock", DT * 8.0)
-			near(paid - target.health, (100000.0 - paid) * 1.03, "staff repeat benefits from its first physical Bleed", 0.02)
+			var bleed_mult := 1.03 if weapon == "sword_great" else 1.0
+			near(paid - target.health, (100000.0 - paid) * bleed_mult,
+				"greatsword benefits from innate Bleed while staff has no innate Bleed", 0.02)
 			check(target.paid.size() == 2 and world.receipts.is_empty(), "one extra staff swing cannot duplicate its hit or guarantee a spell")

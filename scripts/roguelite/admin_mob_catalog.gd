@@ -13,6 +13,7 @@ const RankBody = preload("res://scripts/roguelite/elites/rank_body.gd")
 const STANDARD: Array[String] = ["normal", "elite"]
 const RANKED: Array[String] = ["normal", "elite", "boss"]
 const MINI: Array[String] = ["normal"]
+const BOSS_ONLY: Array[String] = ["boss"]
 const MATRIARCH: Array[String] = ["elite"] # Her authored giant physique/litter replaces the ordinary rank curve.
 # Enclosing radius and crown height, not melee reach or a replacement hitbox.
 # Rounded up from the fitted/native GLB bounds (the warden's antlers count).
@@ -66,6 +67,8 @@ static func _build() -> void:
 	_wildkin()
 	_flying()
 	_ocular()
+	_tideborn()
+	_frostbound()
 	_clones()
 	_blood()
 
@@ -128,6 +131,38 @@ static func _ocular() -> void:
 			(" Sac bursts into 20–50 spiderlings on death." if carrier else "")),
 			MINI, {"kind": "ocular", "species": species, "egg_sac": carrier}, bounds)
 
+
+
+static func _tideborn() -> void:
+	for row in [
+		{"id": "anchor_brute", "title": "Anchor Brute", "desc": "Barnacle-crusted sea-giant dragging a massive iron anchor; overhead slams unleash lingering water-shockwaves.", "ranks": RANKED},
+		{"id": "fin_stalker", "title": "Fin Stalker", "desc": "Fast pack rusher that skims half-submerged through black tidewater before lunging out of the surface.", "ranks": STANDARD},
+		{"id": "reef_crab", "title": "Reef-Crab", "desc": "Armored skittering tide-crab that flanks in surround packs to pinch with bone claws; heavy chitinous carapace resists melee blows.", "ranks": RANKED},
+		{"id": "abyssal_mortar", "title": "Abyssal Mortar", "desc": "Armored crustacean mortar that burrows to lob high-arcing acid globs and uproots to crawl closer when foes retreat.", "ranks": STANDARD},
+		{"id": "sea_captain", "title": "Rotten Sea Captain", "desc": "Drowned Causeway boss emerging from the Sunken Treasure Hoard: Phantom Broadside, Naval-Mine Pinball, Harpoon-Chain Guillotine, and Maelstrom Turbine.", "ranks": BOSS_ONLY},
+	]:
+		var art: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/characters/tideborn/ironwood_" + str(row.id) + ".json"))
+		var box: Dictionary = art.animated_bounds_m
+		var extent := Vector2(maxf(absf(box.min[0]), absf(box.max[0])), maxf(absf(box.min[2]), absf(box.max[2])))
+		var bounds := Vector2(minf(2.1, extent.length() + 0.04), minf(3.6, float(box.max[1]) + 0.04))
+		_add(str(row.id), str(row.title), "Tideborn", "tideborn", str(row.desc), row.ranks,
+			{"kind": "tideborn", "species": str(row.id)}, bounds)
+
+
+static func _frostbound() -> void:
+	for row in [
+		{"id": "glacier_ram", "kind": "frostbound", "title": "Glacier Ram", "desc": "Frost-plated charger beast that locks its line and slide-charges across the ice; shatters monoliths on impact.", "ranks": RANKED},
+		{"id": "shard_hound", "kind": "frostbound", "title": "Shard Hound", "desc": "Fast, brittle crystalline swarmer that shatters into a ring of slowing ice-spikes when killed.", "ranks": MINI},
+		{"id": "rime_sapling", "kind": "frostbound", "title": "Rime Sapling", "desc": "Hollow-eyed miniature glacial tree elemental that lashes foes with twin ice whips at mid-range and swipes with left/right claws up close.", "ranks": RANKED},
+		{"id": "frost_valkyrie", "kind": "flying", "title": "Frost Valkyrie", "desc": "Hovering spear-thrower that pins glacial ice-lances into the floor, raising temporary destructible ice walls.", "ranks": RANKED},
+		{"id": "glacier_sovereign", "kind": "frostbound", "title": "Glacier Sovereign", "desc": "Pale Gorge boss warlord: Ice-Lance Firing Squad, Avalanche Pinball, Black-Ice Ricochet, Chasm-Splitter, and Prism-Core Detonation.", "ranks": BOSS_ONLY},
+	]:
+		var art: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://assets/characters/frostbound/ironwood_" + str(row.id) + ".json"))
+		var box: Dictionary = art.animated_bounds_m
+		var extent := Vector2(maxf(absf(box.min[0]), absf(box.max[0])), maxf(absf(box.min[2]), absf(box.max[2])))
+		var bounds := Vector2(minf(2.1, extent.length() + 0.04), minf(3.6, float(box.max[1]) + 0.04))
+		_add(str(row.id), str(row.title), "Frostbound", "frostbound", str(row.desc), row.ranks,
+			{"kind": str(row.kind), "species": str(row.id)}, bounds)
 
 
 static func _wildkin() -> void:

@@ -203,7 +203,7 @@ func refresh() -> void:
 	if _view == "spellbook":
 		title_label.text = "Spellbook"
 		spellbook_board.populate(body, run)
-		_hint.text = "Press U to toggle Spellbook anytime. Drag spells onto hotbar boxes, click a slot pill, or right-click a box to clear."
+		_hint.text = "Press U to toggle Spellbook anytime. Click spells to bind, drag between boxes to swap, or drag down / right-click to clear."
 		return
 	title_label.text = "Inventory"
 	var groups := {"damage":[], "ability":[], "upgrade":[], "worn":[], "pack":[]}
@@ -213,29 +213,34 @@ func refresh() -> void:
 		rmb_sk = str(body.skill_for_slot("rmb"))
 	if not rmb_sk.is_empty():
 		var rmb_lv := int(run.effective_skill_level(rmb_sk)) if is_instance_valid(run) else skill_level
-		groups.ability.append(_skill_entry("RMB", "rmb", rmb_sk, maxi(1, rmb_lv), Skills.cooldown(rmb_sk, maxi(1, rmb_lv)), price))
+		var rmb_cd := float(run.effective_skill_cooldown(rmb_sk, maxi(1, rmb_lv))) if is_instance_valid(run) else Skills.cooldown(rmb_sk, maxi(1, rmb_lv))
+		groups.ability.append(_skill_entry("RMB", "rmb", rmb_sk, maxi(1, rmb_lv), rmb_cd, price))
 		bound_seen[rmb_sk] = true
 	if not skill_id.is_empty():
 		var f_lv := int(run.effective_skill_level(skill_id)) if is_instance_valid(run) else skill_level
-		groups.ability.append(_skill_entry("F", "f", skill_id, maxi(1, f_lv), interval, price))
+		var f_cd := float(run.effective_skill_cooldown(skill_id, maxi(1, f_lv))) if is_instance_valid(run) else interval
+		groups.ability.append(_skill_entry("F", "f", skill_id, maxi(1, f_lv), f_cd, price))
 		bound_seen[skill_id] = true
 	if not skill_f_id.is_empty():
 		var g_lv := int(run.effective_skill_level(skill_f_id)) if is_instance_valid(run) else skill_level
-		groups.ability.append(_skill_entry("G", "g", skill_f_id, maxi(1, g_lv), interval_f, price))
+		var g_cd := float(run.effective_skill_cooldown(skill_f_id, maxi(1, g_lv))) if is_instance_valid(run) else interval_f
+		groups.ability.append(_skill_entry("G", "g", skill_f_id, maxi(1, g_lv), g_cd, price))
 		bound_seen[skill_f_id] = true
 	for extra_slot: String in ["1", "2", "3", "4"]:
 		var esk := str(extra_skills.get(extra_slot, ""))
 		if not esk.is_empty():
 			var elv := int(run.effective_skill_level(esk)) if is_instance_valid(run) else skill_level
-			groups.ability.append(_skill_entry(extra_slot, extra_slot, esk, maxi(1, elv), Skills.cooldown(esk, maxi(1, elv)), price))
+			var ecd := float(run.effective_skill_cooldown(esk, maxi(1, elv))) if is_instance_valid(run) else Skills.cooldown(esk, maxi(1, elv))
+			groups.ability.append(_skill_entry(extra_slot, extra_slot, esk, maxi(1, elv), ecd, price))
 			bound_seen[esk] = true
 	if is_instance_valid(run):
 		for sk: String in unlocked_skills:
 			if bound_seen.has(sk):
 				continue
 			var slv := maxi(1, int(run.effective_skill_level(sk)))
+			var scd := float(run.effective_skill_cooldown(sk, slv))
 			var src_lbl: String = run.skill_source_label(sk) if run.has_method("skill_source_label") else "Spellbook"
-			groups.ability.append(_spellbook_entry(sk, slv, Skills.cooldown(sk, slv), price, src_lbl))
+			groups.ability.append(_spellbook_entry(sk, slv, scd, price, src_lbl))
 	for data: Dictionary in Passive.carried(body):
 		var source := str(data.source)
 		data.key = data.id
@@ -265,9 +270,12 @@ func refresh() -> void:
 		var data := _gear_entry(item_id, piece, source, slot)
 		data.caption = Rules.slot_label(slot)
 		data.expected = str(piece.get("uid", item_id))
-		data.can_unequip = not item_id.is_empty() and not Rules.bare_garment(item_id) and (not in_town or slot == "off")
+		var is_only_starter_main: bool = slot == "main" and bool(piece.get("starter", false)) \
+			and (not is_instance_valid(run) or run.off_weapon_piece.is_empty() or not bool(run.is_one_hand_melee_id(run.off_weapon_id)))
+		data.can_unequip = not item_id.is_empty() and not Rules.bare_garment(item_id) and (not in_town or slot == "off") and not is_only_starter_main
 		data.can_drop = data.can_unequip and (source == "run_worn" or not _warband.is_armory_issue(selected_player, slot))
-		if data.can_unequip and not data.can_drop: data.restriction = "Armory issue. Unequipping returns it to the armory."
+		if is_only_starter_main: data.restriction = "Starting weapon. Equip or buy another weapon to stash or off-hand it."
+		elif data.can_unequip and not data.can_drop: data.restriction = "Armory issue. Unequipping returns it to the armory."
 		elif in_town and slot == "main" and not item_id.is_empty(): data.restriction = "Starting weapon. Armory issues cannot be dropped."
 		groups.worn.append(data)
 	var ids := pack.keys()
@@ -353,10 +361,12 @@ func _gear_entry(id: String, piece: Dictionary, source: String, key: String, cou
 		words = _line(words, "\"%s\"" % str(piece.flavor))
 	if item.get("category") == "bow":
 		words = _line(words, "Basic shots deal Physical damage. Bleed requires bleed upgrades or skills.")
-	elif item.get("category") in ["1h", "2h", "staff"]:
+	elif item.get("category") == "staff":
+		words = _line(words, "Basic staff hits deal Physical damage. Bleed requires bleed upgrades or skills.")
+	elif item.get("category") in ["1h", "2h"]:
 		words = _line(words, Elements.summary(Elements.PHYSICAL) + " Skills use their own element.")
 	var facts := PackedStringArray()
-	for fact: Dictionary in ItemCard.detail_rows(id, item): facts.append("%s: %s" % [str(fact.label).capitalize(), fact.value])
+	for fact: Dictionary in ItemCard.detail_rows(id, item, piece): facts.append("%s: %s" % [str(fact.label).capitalize(), fact.value])
 	if count > 1: facts.append("Quantity: %d" % count)
 	var name_of_piece := GearStats.display_name(piece) if not piece.is_empty() else _item_name(id)
 	var piece_rarity := ArmorLoot.rarity_of(piece) if not piece.is_empty() else ""

@@ -1,0 +1,66 @@
+{
+  "asset": "ironwood_starter_rags.glb",
+  "pieces": {
+    "Rags_Levy_Head": {
+      "triangles": 1292,
+      "vertices": 774
+    },
+    "Rags_Levy_Chest": {
+      "triangles": 5336,
+      "vertices": 3408
+    },
+    "Rags_Levy_Hands": {
+      "triangles": 1840,
+      "vertices": 1130
+    },
+    "Rags_Levy_Legs": {
+      "triangles": 3328,
+      "vertices": 1992
+    },
+    "Rags_Levy_Feet": {
+      "triangles": 2000,
+      "vertices": 1120
+    },
+    "Rags_Scout_Head": {
+      "triangles": 1432,
+      "vertices": 864
+    },
+    "Rags_Scout_Chest": {
+      "triangles": 6112,
+      "vertices": 3920
+    },
+    "Rags_Scout_Hands": {
+      "triangles": 1840,
+      "vertices": 1130
+    },
+    "Rags_Scout_Legs": {
+      "triangles": 3328,
+      "vertices": 1992
+    },
+    "Rags_Scout_Feet": {
+      "triangles": 2000,
+      "vertices": 1120
+    },
+    "Rags_Mage_Head": {
+      "triangles": 1548,
+      "vertices": 942
+    },
+    "Rags_Mage_Chest": {
+      "triangles": 6112,
+      "vertices": 3920
+    },
+    "Rags_Mage_Hands": {
+      "triangles": 1840,
+      "vertices": 1130
+    },
+    "Rags_Mage_Legs": {
+      "triangles": 3328,
+      "vertices": 1992
+    },
+    "Rags_Mage_Feet": {
+      "triangles": 2000,
+      "vertices": 1120
+    }
+  },
+  "total_triangles": 43336
+}

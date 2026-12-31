@@ -25,7 +25,7 @@ func _run() -> void:
 		if item.slot in ["main", "off"] or item.category == "jewelry":
 			continue
 		var path := Goods.source_path(item)
-		if armor_only and path not in [Goods.RANGER, Goods.MAKESHIFT]:
+		if armor_only and path not in [Goods.RANGER, Goods.MAKESHIFT] and path not in Goods.BIOME_ARMOR.values():
 			continue
 		if not sheets.has(path):
 			sheets[path] = Goods.Sheet.new()

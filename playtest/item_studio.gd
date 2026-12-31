@@ -122,6 +122,26 @@ func _render_all() -> void:
 	var ids: Array = StateScript.ITEMS.keys()
 	# `-- --only <item id>` re-shoots one icon without rewriting the other sixty.
 	var args := OS.get_cmdline_user_args()
+	var sets_index := args.find("--sets")
+	if sets_index >= 0 and sets_index + 1 < args.size():
+		var wanted := str(args[sets_index + 1]).split(",", false)
+		for item_id: String in ids:
+			var item: Dictionary = StateScript.ITEMS[item_id]
+			if item.category == "armor" and not bool(item.get("starter_armor", false)):
+				var set_name := str(ArmorData.SET_IDS[int(item["set"])])
+				if set_name in wanted:
+					await _render_item(item_id, "%s/%s.png" % [OUT_DIR, item_id])
+					print("ITEM_ICON ", item_id)
+		_armor_key.visible = true
+		for kind: String in wanted:
+			var idx := ArmorData.SET_IDS.find(kind)
+			if idx >= 0:
+				_show_character()
+				_apply_armor_set(idx)
+				await _capture_alpha(Vector3(0, 0.96, 0), 1.03, Vector3(0.22, 0.08, -1),
+					"%s/armor_%s.png" % [OUT_DIR, kind])
+				print("ITEM_SET_PORTRAIT ", kind)
+		return
 	if args.has("--armor"):
 		for item_id: String in ids:
 			var item: Dictionary = StateScript.ITEMS[item_id]

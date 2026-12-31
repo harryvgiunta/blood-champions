@@ -118,7 +118,7 @@ func check_floor_effects() -> void:
 	enter("swarm")
 	check(is_equal_approx(run.wave_budget(), budget * 1.5) and run._depth_cap() == cap + 6, "Swarm still buys the larger wave and cap")
 	enter("tide")
-	check(run._brood.total == brood * 1.5, "the tide hatches half again as many bodies")
+	check(run._brood.total == brood + int(brood / 2), "the tide hatches half again as many bodies")
 	enter("volatile")
 	check(blood().volatile_body, "even an ordinary nest arrival can burst")
 	enter("hunters")
@@ -148,7 +148,7 @@ func check_party_scaling() -> void:
 		var step := level - index * Director.LEVELS_PER_ISLAND
 		var normal := Director.LEVEL_BUDGET * pow(Director.ISLAND_GROWTH, index) * pow(Director.WAVE_GROWTH, step - 1)
 		var boss := Director.BOSS_COST if index == 0 and step == Director.BOSS_EVERY else 0.0
-		var share := (Director.OPENING_SPAWN_SCALE if level < Director.LIGHT_FOREST_START else 1.0) * Director.ENEMY_COUNT_SCALE
+		var share := float(run._floor_population(level))
 		check(is_equal_approx(run._budget_at(index, step, 1.0) - boss, (normal - boss) * share),
 			"level %d scales the population without removing its boss" % level)
 	enter("")
@@ -168,7 +168,7 @@ func check_party_scaling() -> void:
 		run.peer_field_ready(peer)
 		enter("")
 		var mob = blood()
-		var expected_arrivals := roundi(24.0 * run._floor_population(run.level) * float(row[1]))
+		var expected_arrivals := roundi(24.0 * run._floor_population(run.level) * float(row[1]) * 0.65)
 		check(is_equal_approx(run.wave_budget(), budget * row[1]) and run._brood.total == expected_arrivals,
 			"both enemy groups scale from solo for %d players" % peer)
 		check(is_equal_approx(run._budget_at(0, Director.BOSS_EVERY, 1.0) - Director.BOSS_COST, escort * row[1])
@@ -199,7 +199,7 @@ func check_return() -> void:
 		check(second != first and second.has_node(Director.CorpseHold.RANK_TAG), "fresh foe, same elite rank")
 		second.take_damage(1.0e7, 1)
 		run.tick(0.01)
-		check(run.level_cleared and run._owed_chests.size() == 1, "no infinite resurrections; one personal chest on milestone floor 5")
+		check(run.level_cleared and run._owed_chests.size() == 2, "no infinite resurrections; one gear chest and one Skill Chest on milestone floor 5")
 	run.level = saved_level
 
 

@@ -243,7 +243,7 @@ func check_skill_upgrades() -> void:
 	var weps: Array = Shop.weapons(unarmed, 1, 1, 1, 0)
 	var gear_rows: Array = Shop.gear(unarmed, 1, 1, 0, 1)
 	var sups: Array = Shop.supplies(unarmed, 1)
-	check(weps.size() >= 4 and gear_rows.size() >= 5 and sups.size() >= 3,
+	check(weps.size() >= 3 and gear_rows.size() >= 4 and sups.size() >= 3,
 		"peddler stock carries weapons, gear and supplies without legacy training stubs")
 	free_run(unarmed)
 

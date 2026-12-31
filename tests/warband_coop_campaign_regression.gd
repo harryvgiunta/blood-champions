@@ -1014,7 +1014,8 @@ func _gate_count() -> int:
 	for prop in world.roguelite._props:
 		if Props.prop_kind(prop) == "portal" \
 				and not bool(Props.payload_of(prop).get("market", false)) \
-				and not bool(Props.payload_of(prop).get("blood_arena", false)):
+				and not bool(Props.payload_of(prop).get("blood_arena", false)) \
+				and not bool(Props.payload_of(prop).get("optional", false)):
 			n += 1
 	return n
 

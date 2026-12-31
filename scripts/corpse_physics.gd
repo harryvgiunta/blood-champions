@@ -19,6 +19,10 @@ extends RefCounted
 
 const GRAVITY := 18.0
 const MAX_BONES := 32
+## Cap concurrent live PhysicalBoneSimulator3D ragdolls so multi-kill AoE blasts
+## never spike the physics solver with 300+ rigid bodies at once.
+const MAX_ACTIVE_RAGDOLLS := 6
+static var _active_ragdolls: Array[PhysicalBoneSimulator3D] = []
 ## The corpse holds still for this long before the settle poll starts: a body
 ## must not freeze at the apex of its fall.
 const SETTLE_MIN := 1.2
@@ -64,9 +68,21 @@ static func start_limp(visual: Node3D, fall: Vector3 = Vector3.ZERO,
 	var candidates := _candidates(skeleton)
 	if candidates.is_empty():
 		return null
+	# Enforce global ragdoll cap: freeze & retire oldest simulator cleanly.
+	var live_rags: Array[PhysicalBoneSimulator3D] = []
+	for old_sim in _active_ragdolls:
+		if is_instance_valid(old_sim) and not old_sim.is_queued_for_deletion() and old_sim.is_inside_tree():
+			live_rags.append(old_sim)
+	_active_ragdolls = live_rags
+	while _active_ragdolls.size() >= MAX_ACTIVE_RAGDOLLS:
+		var victim: PhysicalBoneSimulator3D = _active_ragdolls.pop_front()
+		if is_instance_valid(victim):
+			victim.physical_bones_stop_simulation()
+			victim.queue_free()
 	var simulator := PhysicalBoneSimulator3D.new()
 	simulator.name = "CorpseRagdoll"
 	skeleton.add_child(simulator)
+	_active_ragdolls.append(simulator)
 	var made: Array[PhysicalBone3D] = []
 	for index in candidates:
 		var physical := _build_bone(skeleton, index)

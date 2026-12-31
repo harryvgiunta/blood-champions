@@ -115,6 +115,7 @@ WARBAND_TESTS = [
     "lectern_tree_regression",
     "loop_overhaul_regression",
     "biome_progression_regression",
+    "new_biomes_regression",
     "gate_trials_regression",
     "stage_transition_pacing_regression",
     "staged_geometry_regression",

@@ -76,7 +76,7 @@ Shift + LMB: weapon-specific cuts.    Ctrl + Wheel: zoom.    Hold X: sell ground
 Wheel: up to stab, down for overhead. Two-handed melee: 2x overhead (spears: up thrusts).
 Dual: wheel guards for 1s. Main-hand dagger: wheel up for a fast stab instead.
 Bow: hold RMB for 3 arrows (3x stamina). Wheel: +/- nocks (-10% each, reset on shot).
-Staff: LMB swings, RMB casts, wheel overheads.    F / G / 1-4: Lectern skills (unlocked with gold)."""
+Staff: LMB swings, RMB casts, wheel overheads.    T: Skill Tree  ·  F / G / 1-4: Skills (Skill Chests & SP)."""
 
 # --- the action table --------------------------------------------------------
 ## Warband keys as the scenes implement them. `[label, key, band]`; every key is

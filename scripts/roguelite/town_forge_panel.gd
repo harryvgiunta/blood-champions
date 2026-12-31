@@ -173,7 +173,7 @@ func _portal_rows(meta) -> void:
 	_row("Starter kit   /   %s" % label, INK, 32)
 	if not starter_note.is_empty():
 		_row(starter_note, GOOD, 24)
-	_row("Clear floors for gold, claim reward chests every 5 floors, and spend gold at every floor's Peddler, Forge, and Arcane Lectern to build your hero.", MUTED, 54)
+	_row("Short, intense floors. Floor 1's First Skill Chest guarantees an active skill; your starter weapon nudges your build direction while RNG charts the tree (T). Bosses drop 2 Skill Chests (including a Boss Ascension Box). Buy extra SP at the Peddler (100g, doubling each buy).", MUTED, 68)
 	var record := "First expedition" if int(meta.runs) == 0 else "Best floor %d" % int(meta.best_level)
 	_row("%s   ·   Defeat The Lich on floor 10" % record, GOOD, 28)
 	var world = town.get("host") if town != null else null

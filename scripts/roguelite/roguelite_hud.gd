@@ -20,6 +20,7 @@ const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
 const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
 const LecternTree = preload("res://scripts/roguelite/lectern_tree.gd")
 const SkillIcons = preload("res://scripts/skills/skill_icons.gd")
+const TreeNodeIcons = preload("res://scripts/roguelite/tree_node_icons.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const LecternPanel = preload("res://scripts/roguelite/lectern_panel.gd")
 const Props = preload("res://scripts/roguelite/roguelite_props.gd")
@@ -178,6 +179,8 @@ var _hotkey_widgets: Dictionary = {}
 var _hotkey_icons: Dictionary = {}
 var _spellbook_badge: PanelContainer
 var _spellbook_count_lbl: Label
+var _skill_tree_badge: PanelContainer
+var _skill_tree_count_lbl: Label
 var _forge_button: Button
 var _trial_label: Label
 var _downed_label: Label
@@ -325,8 +328,8 @@ func _build() -> void:
 	_hotkey_bar = HBoxContainer.new()
 	_hotkey_bar.name = "ActiveHotkeyBar"
 	_hotkey_bar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	_hotkey_bar.offset_left = -316
-	_hotkey_bar.offset_right = 316
+	_hotkey_bar.offset_left = -354
+	_hotkey_bar.offset_right = 354
 	_hotkey_bar.offset_top = -88
 	_hotkey_bar.offset_bottom = -14
 	_hotkey_bar.add_theme_constant_override("separation", 8)
@@ -484,6 +487,60 @@ func _build() -> void:
 	_spellbook_count_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bhold.add_child(_spellbook_count_lbl)
 	_hotkey_bar.add_child(_spellbook_badge)
+
+	_skill_tree_badge = PanelContainer.new()
+	_skill_tree_badge.name = "SkillTreeBadge"
+	_skill_tree_badge.custom_minimum_size = Vector2(68, 68)
+	_skill_tree_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var t_box := StyleBoxFlat.new()
+	t_box.bg_color = Color(0.08, 0.08, 0.14, 0.92)
+	t_box.border_color = Color(0.56, 0.44, 0.78, 0.92)
+	t_box.set_border_width_all(2)
+	t_box.set_corner_radius_all(5)
+	t_box.content_margin_left = 4
+	t_box.content_margin_right = 4
+	t_box.content_margin_top = 4
+	t_box.content_margin_bottom = 4
+	_skill_tree_badge.add_theme_stylebox_override("panel", t_box)
+	var thold := Control.new()
+	thold.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skill_tree_badge.add_child(thold)
+	var t_cap := Label.new()
+	t_cap.text = "T"
+	t_cap.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	t_cap.offset_left = -2
+	t_cap.offset_top = -2
+	t_cap.custom_minimum_size = Vector2(20, 18)
+	t_cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t_cap.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	t_cap.add_theme_font_override("font", Ledger.FONT_DISPLAY)
+	t_cap.add_theme_font_size_override("font_size", 13)
+	t_cap.add_theme_color_override("font_color", Color(1.0, 0.96, 0.84))
+	var tcap_box := StyleBoxFlat.new()
+	tcap_box.bg_color = Color(0.05, 0.06, 0.09, 0.96)
+	tcap_box.border_color = Color(0.92, 0.78, 0.44, 0.96)
+	tcap_box.set_border_width_all(1)
+	tcap_box.set_corner_radius_all(3)
+	tcap_box.content_margin_left = 4
+	tcap_box.content_margin_right = 4
+	t_cap.add_theme_stylebox_override("normal", tcap_box)
+	t_cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	thold.add_child(t_cap)
+	_skill_tree_count_lbl = Label.new()
+	_skill_tree_count_lbl.name = "SkillTreeCount"
+	_skill_tree_count_lbl.text = "TREE"
+	_skill_tree_count_lbl.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_skill_tree_count_lbl.offset_top = 14
+	_skill_tree_count_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_skill_tree_count_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_skill_tree_count_lbl.add_theme_font_override("font", Ledger.FONT_DISPLAY)
+	_skill_tree_count_lbl.add_theme_font_size_override("font_size", 13)
+	_skill_tree_count_lbl.add_theme_color_override("font_color", INK)
+	_skill_tree_count_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.95))
+	_skill_tree_count_lbl.add_theme_constant_override("outline_size", 2)
+	_skill_tree_count_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	thold.add_child(_skill_tree_count_lbl)
+	_hotkey_bar.add_child(_skill_tree_badge)
 
 	_downed_label = Label.new()
 	_downed_label.name = "Downed"
@@ -782,12 +839,18 @@ func _refresh_level() -> void:
 		_last_biome = biome
 		_island_label.text = RunDirector.floor_name(biome).capitalize()
 	var stop := ""
+	var optin_boss: bool = director.has_method("optin_boss_active") and bool(director.optin_boss_active())
+	var miniboss_live: bool = bool(director.get("_miniboss_active")) and not bool(director.level_cleared)
 	if director.market_level:
 		stop = "Market"
+	elif optin_boss:
+		stop = "Opt-In Boss Ambush"
 	elif director.boss_level:
 		stop = "Boss defeated" if director.level_cleared else "Boss floor"
 	elif director.level_cleared:
 		stop = "Cleared"
+	elif miniboss_live:
+		stop = "Wandering Mini-Boss"
 	var contract: Dictionary = director.active_contract
 	var params: Dictionary = contract.get("trial_params", {})
 	var trial := str(params.get("label", contract.get("trial", "")))
@@ -823,21 +886,34 @@ func _refresh_level() -> void:
 		_last_trial = trial
 		_last_double = doubled
 		_last_risk = risk
-		var region: String = "BLOOD ARENA" if biome == "arena" else str(RogueliteStage.biome(director.run_biome_id).region)
+		var region: String = "BLOOD ARENA" if biome == "arena" else str(RogueliteStage.biome(biome).get("region", "REALM"))
 		if loop_n > 0:
-			_wave_label.text = "LOOP %d  ·  %s   /   FLOOR %02d / %d" % [loop_n, region, level, RunDirector.FINAL_LEVEL]
+			_wave_label.text = "LOOP %d  ·  ACT %d/5 %s   /   FLOOR %02d / %d" % [loop_n, island, region, level, RunDirector.FINAL_LEVEL]
 		else:
-			_wave_label.text = "%s   /   FLOOR %02d / %d" % [region, level, RunDirector.FINAL_LEVEL]
+			_wave_label.text = "ACT %d/5 %s   /   FLOOR %02d / %d" % [island, region, level, RunDirector.FINAL_LEVEL]
 		var tags := PackedStringArray()
 		if loop_n > 0:
-			tags.append("LOOP %d · %.1f× SWARMS" % [loop_n, float(director.loop_swarm_mult())])
+			if director.boss_level:
+				tags.append("LOOP %d · SUPERBOSSES" % loop_n)
+			else:
+				tags.append("LOOP %d · %.1f× SWARMS" % [loop_n, float(director.loop_swarm_mult())])
+			var guests: Variant = director.get("_guest_biomes")
+			if guests is Array and not (guests as Array).is_empty():
+				var g_names := PackedStringArray()
+				for gb in (guests as Array):
+					g_names.append(str(RogueliteStage.biome(str(gb)).get("region", str(gb).to_upper())))
+				tags.append("BREACH: " + " + ".join(g_names))
 		if biome == "arena":
 			tags.append("2× GOLD BONUS")
+		elif biome == "drowned_causeway":
+			tags.append("SURGE WAVES")
+		elif biome == "pale_gorge":
+			tags.append("SHATTERED ICE")
 		if not stop.is_empty():
 			tags.append(stop)
 		if not risk_short.is_empty():
 			tags.append(risk_short)
-		elif not trial.is_empty() and (stop.is_empty() or trial != "open") and not (biome == "arena" and trial == "2× Gold Bonus"):
+		elif not trial.is_empty() and (stop.is_empty() or trial != "open") and not (RunDirector.is_detour_biome(biome) and trial == "2× Gold Bonus"):
 			tags.append(trial if doubled else trial.capitalize() + " trial")
 		if doubled:
 			tags.append("2× reward")
@@ -891,14 +967,14 @@ func _build_recap() -> void:
 	page.add_child(HSeparator.new())
 	page.add_child(totals)
 	_recap_kills = _recap_row(totals, "Hostiles defeated")
-	_recap_earned = _recap_row(totals, "Lectern ranks unlocked")
+	_recap_earned = _recap_row(totals, "Skill ranks unlocked")
 	_recap_bank_caption = _ledger_label(totals, 18, Ledger.BONE_DIM, "Final weapon")
 	_recap_bank_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_recap_bank = _recap_value(totals)
 	_recap_gold = _recap_row(totals, "Gold carried (resets next run)")
 	page.add_child(HSeparator.new())
 	_ledger_label(page, 17, Ledger.BONE, "Starter kits wait in Hearthstead's Armory.")
-	_ledger_label(page, 17, Ledger.BONE, "Lost on death: run gear, supplies, and Lectern skills.")
+	_ledger_label(page, 17, Ledger.BONE, "Lost on death: run gear, supplies, and skill tree.")
 	_recap_guide = _ledger_label(page, 18, BRASS)
 	_recap_guide.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var dismiss := Button.new()
@@ -925,7 +1001,7 @@ func _show_recap(receipt: Dictionary, previous_best: int, banked_keys: int) -> v
 	var reached := int(receipt.level)
 	var eff_reached := int(receipt.get("effective_level", reached + loop_n * RunDirector.FINAL_LEVEL))
 	if receipt.get("reason") == "victory":
-		_recap_title.text = "Victory — Loop %d Conquered!" % loop_n if loop_n > 0 else "Victory — Black Sanctuary conquered"
+		_recap_title.text = "Victory — Loop %d Conquered!" % loop_n if loop_n > 0 else "Victory — All 5 Realms Conquered!"
 	else:
 		_recap_title.text = "The band has fallen  ·  Loop %d" % loop_n if loop_n > 0 else "The band has fallen"
 	if loop_n > 0:
@@ -1002,7 +1078,7 @@ func _dismiss_recap() -> void:
 func open_draft(serial: int, offers: Array, title: String = "REWARD CHEST",
 		hint: String = "Equip one piece immediately, or sell it right now for gold.",
 		kind: String = "gear", tier: String = "") -> void:
-	if offers.is_empty() or kind != "gear" or not is_instance_valid(director) or not is_instance_valid(world):
+	if offers.is_empty() or (kind != "gear" and kind != "skill") or not is_instance_valid(director) or not is_instance_valid(world):
 		return
 	var chest: Node3D = director.prop_for_serial(serial)
 	if Props.prop_kind(chest) != "chest" or not is_instance_valid(world.controller):
@@ -1022,7 +1098,179 @@ func open_draft(serial: int, offers: Array, title: String = "REWARD CHEST",
 	driver.cancel_attack()
 	if actor.combat.blocking:
 		driver.act("block", {"pressed": false, "forward": Vector3.ZERO})
-	_open_gear_choice(serial, chest, offers, title, hint)
+	if kind == "skill":
+		_open_skill_choice(serial, chest, offers, title, hint)
+	else:
+		_open_gear_choice(serial, chest, offers, title, hint)
+
+
+## 3-option RNG Skill Chest modal:
+##   0) Starter node on a random constellation
+##   1) Already known (but not maxed) node upgrade
+##   2) New tree/fork (including cross-branch combo unlocks)
+func _open_skill_choice(serial: int, chest: Node3D, offers: Array, title: String, hint: String) -> void:
+	_close_gear_choice()
+	var payload := Props.payload_of(chest)
+	var skill_meta_list: Array = payload.get("skill_offers", [])
+	var meta_by_id := {}
+	for row in skill_meta_list:
+		if row is Dictionary and row.has("id"):
+			meta_by_id[str(row.id)] = row
+	var modal := Control.new()
+	modal.name = "SkillChoiceOverlay"
+	modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	modal.mouse_filter = Control.MOUSE_FILTER_STOP
+	_root.add_child(modal)
+	_gear_choice = modal
+	_gear_choice_serial = serial
+	_gear_choice_pending = false
+	_gear_choice_count = offers.size()
+	PointerGate.release()
+
+	var shade := ColorRect.new()
+	shade.color = Color(0.015, 0.015, 0.036, 0.78)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	shade.mouse_filter = Control.MOUSE_FILTER_STOP
+	modal.add_child(shade)
+
+	var panel := PanelContainer.new()
+	panel.name = "SkillChoicePanel"
+	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	panel.offset_left = -600
+	panel.offset_right = 600
+	panel.offset_top = -340
+	panel.offset_bottom = 340
+	panel.theme = Ledger.get_theme()
+	panel.add_theme_stylebox_override("panel", _panel_skin())
+	modal.add_child(panel)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 12)
+	panel.add_child(col)
+
+	var local_run = _local_player()
+	var avail_sp := int(local_run.available_skill_points()) if is_instance_valid(local_run) else 0
+
+	var header := _ledger_row(col)
+	var heading := _ledger_label(header, 28, Color("d3a8ff"), title.to_upper())
+	heading.add_theme_font_override("font", Ledger.FONT_DISPLAY)
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var sp_pill := _ledger_label(header, 16, BRASS if avail_sp > 0 else Color("e57c6c"),
+		"SKILL POINTS: %d" % avail_sp)
+	sp_pill.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+
+	var view_btn := Button.new()
+	view_btn.name = "ViewTreeBtn"
+	view_btn.text = "VIEW MY TREE [T]"
+	view_btn.pressed.connect(func() -> void: open_lectern())
+	header.add_child(view_btn)
+
+	var close_btn := Button.new()
+	close_btn.text = "STEP AWAY  ·  ESC"
+	close_btn.pressed.connect(_close_gear_choice)
+	header.add_child(close_btn)
+
+	var cards := HBoxContainer.new()
+	cards.add_theme_constant_override("separation", 14)
+	cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	col.add_child(cards)
+
+	var peer := int(director.local_peer())
+	var ranks: Dictionary = local_run.lectern_ranks if is_instance_valid(local_run) else {}
+	for index in offers.size():
+		var nid := str(offers[index])
+		if not LecternTree.has_node(nid):
+			continue
+		var node: Dictionary = LecternTree.NODES[nid]
+		var info: Dictionary = meta_by_id.get(nid, {})
+		var slot_kind := str(info.get("slot_kind", "fork"))
+		var is_combo := LecternTree.is_combo_node(nid)
+		var shape := str(node.get("shape", "minor"))
+		var branch := str(node.get("branch", "vitality"))
+		var is_skill := str(node.get("kind", "")) == "skill"
+		var sk := str(node.get("skill", ""))
+		var cur_rank := int(ranks.get(nid, 0))
+		var max_rank := int(node.get("max_rank", 1))
+		var b_label := str(LecternTree.BRANCH_LABELS.get(branch, branch.to_upper()))
+
+		var card_box := VBoxContainer.new()
+		card_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		card_box.add_theme_constant_override("separation", 6)
+		cards.add_child(card_box)
+
+		var banner_lbl := Label.new()
+		banner_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		banner_lbl.add_theme_font_size_override("font_size", 13)
+		var prereq_for: Array = info.get("prereq_for", [])
+		var info_tag := str(info.get("tag", ""))
+		if not prereq_for.is_empty():
+			banner_lbl.text = "★ PREREQ FOR %s  ·  %s" % [str(prereq_for[0]).to_upper(), b_label]
+			banner_lbl.add_theme_color_override("font_color", Color("ffd166"))
+		elif slot_kind == LecternTree.OFFER_FIRST_SKILL:
+			banner_lbl.text = "✦ %s" % (info_tag if not info_tag.is_empty() else "FIRST ACTIVE SKILL  ·  %s" % b_label)
+			banner_lbl.add_theme_color_override("font_color", Color("73ebff") if info_tag.begins_with("WILD SKILL") else Color("ffcf6e"))
+		elif slot_kind == LecternTree.OFFER_BOSS_UPGRADE:
+			banner_lbl.text = "★ %s" % (info_tag if not info_tag.is_empty() else "ASCENSION UPGRADE  ·  %s" % b_label)
+			banner_lbl.add_theme_color_override("font_color", Color("ffd166"))
+		elif is_combo and slot_kind == "fork":
+			banner_lbl.text = "★ COMBO FORK  ·  %s" % " + ".join(LecternTree.node_branches(nid).map(func(b): return str(LecternTree.BRANCH_LABELS.get(b, b.to_upper()))))
+			banner_lbl.add_theme_color_override("font_color", Color("73ebff"))
+		elif slot_kind == LecternTree.OFFER_STARTER:
+			banner_lbl.text = "✦ RANDOM STARTER  ·  %s" % b_label
+			banner_lbl.add_theme_color_override("font_color", BRASS.lightened(0.2))
+		elif slot_kind == LecternTree.OFFER_KNOWN:
+			banner_lbl.text = "▲ KNOWN UPGRADE  ·  %s" % b_label
+			banner_lbl.add_theme_color_override("font_color", Color("7eeea0"))
+		else:
+			banner_lbl.text = "⑂ NEW FORK  ·  %s" % b_label
+			banner_lbl.add_theme_color_override("font_color", Color("c9a4ff"))
+		card_box.add_child(banner_lbl)
+
+		var s_lbl: String = str({"minor": "MINOR PASSIVE", "notable": "NOTABLE", "skill": "ACTIVE SKILL", "keystone": "KEYSTONE"}.get(shape, "NODE"))
+		var meta := "%s  ·  T%d\nRank %d → %d / %d" % [s_lbl, int(node.get("tier", 0)), cur_rank, cur_rank + 1, max_rank]
+		var pbias: Dictionary = local_run.practice_bias if is_instance_valid(local_run) else {}
+		if node.has("attune_practice"):
+			var ap := str(node.attune_practice)
+			meta += "\nBias: %s" % LecternTree.practice_bias_label(ap, ranks, pbias)
+		var bonus_lines := LecternTree.rank_bonus_summary(nid, cur_rank, ranks, pbias)
+		var body_txt := str(node.get("text", ""))
+		if not bonus_lines.is_empty():
+			var b_head := "LEVEL-UP BONUS:" if cur_rank > 0 else "GAINED AT RANK 1:"
+			body_txt = "%s\n• %s\n\n%s" % [b_head, "\n• ".join(bonus_lines), body_txt]
+		var card_rarity := "legendary" if shape == "keystone" else ("rare" if is_combo else ("epic" if is_skill else ("uncommon" if slot_kind == LecternTree.OFFER_KNOWN else "common")))
+		var tex: Texture2D = TreeNodeIcons.icon(nid)
+		var card := Card.new()
+		card.compose(str(node.get("name", nid)), meta, body_txt, card_rarity, tex)
+		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		card.disabled = true
+		card.mouse_filter = Control.MOUSE_FILTER_STOP
+		card_box.add_child(card)
+
+		var pick_btn := Button.new()
+		pick_btn.name = "Equip_%d" % index
+		pick_btn.custom_minimum_size.y = 40
+		pick_btn.text = "[%d] %s" % [index + 1, "RANK UP (+1)" if cur_rank > 0 else "UNCOVER & LEARN"]
+		pick_btn.theme_type_variation = &"PrimaryButton"
+		pick_btn.disabled = false
+		pick_btn.pressed.connect(_on_chest_equip.bind(peer, serial, index, nid, false))
+		card_box.add_child(pick_btn)
+
+	var footer := HBoxContainer.new()
+	footer.alignment = BoxContainer.ALIGNMENT_CENTER
+	footer.add_theme_constant_override("separation", 18)
+	col.add_child(footer)
+	var hint_lbl := _ledger_label(footer, 14, MUTED, hint)
+	hint_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var leave_btn := Button.new()
+	leave_btn.name = "CloseSkillChest"
+	leave_btn.text = "LEAVE FOR NOW  ·  ESC"
+	leave_btn.pressed.connect(_close_gear_choice)
+	footer.add_child(leave_btn)
+
+
+func _on_skill_skip(_peer: int, _serial: int) -> void:
+	_close_gear_choice()
 
 
 ## Sleek chest gear modal offering instant EQUIP or SELL (+Xg) for every rolled piece.
@@ -1077,7 +1325,7 @@ func _open_gear_choice(serial: int, chest: Node3D, offers: Array, title: String,
 	var cur_wep: Dictionary = local_run.ensure_weapon_piece() if is_instance_valid(local_run) else {}
 	var cur_wep_id := str(cur_wep.get("item_id", ""))
 	var cur_arch := GearStats.archetype_of(cur_wep_id) if not cur_wep.is_empty() else ""
-	var cur_is_starter_wep := cur_wep_id in ["bow_twig", "sword_makeshift", "hatchet_makeshift", "dagger_ironwood"]
+	var cur_is_starter_wep := cur_wep_id in ["staff_makeshift", "sword_makeshift", "bow_twig"]
 	if not cur_wep.is_empty():
 		var cur_off: Dictionary = local_run.off_weapon_piece if is_instance_valid(local_run) else {}
 		var cur_text := "Current Weapon: %s  (%s)" % [
@@ -1149,7 +1397,11 @@ func _open_gear_choice(serial: int, chest: Node3D, offers: Array, title: String,
 			("UNIQUE" if is_unique else rarity.capitalize()),
 			(GearStats.archetype_label(str(piece.item_id)) + " · T%d" % int(piece.get("tier", 1))) if is_wep else Armor.slot_label(slot_s),
 			int(piece.get("level", 1))]
-		if not is_wep and slot_s in Armor.SLOTS:
+		if is_wep:
+			var phys_ln := GearStats.weapon_phys_line(str(piece.get("item_id", "")), piece)
+			if not phys_ln.is_empty():
+				meta += "\n" + phys_ln
+		elif slot_s in Armor.SLOTS:
 			meta += "\n%s%% %s guard" % [String.num(Armor.reduction_for(piece.set, slot_s) * 100.0, 1),
 				"head" if slot_s == "head" else "body"]
 		elif slot_s == GearStats.SHIELD_SLOT:
@@ -1230,6 +1482,8 @@ func _on_chest_equip(peer: int, serial: int, index: int, uid: String, to_offhand
 			_set_gear_choice_disabled(true)
 		else:
 			_close_gear_choice()
+	elif director.prop_for_serial(serial) == null:
+		_close_gear_choice()
 
 
 func _on_chest_sell(peer: int, serial: int, index: int, uid: String) -> void:
@@ -1244,6 +1498,8 @@ func _on_chest_sell(peer: int, serial: int, index: int, uid: String) -> void:
 			_set_gear_choice_disabled(true)
 		else:
 			_close_gear_choice()
+	elif director.prop_for_serial(serial) == null:
+		_close_gear_choice()
 
 
 func _close_gear_choice() -> void:
@@ -1294,6 +1550,17 @@ func open_lectern() -> void:
 	close_all()
 	if is_instance_valid(_lectern):
 		_lectern.open_panel()
+
+
+func toggle_lectern() -> void:
+	if is_instance_valid(_lectern) and _lectern.visible:
+		_lectern.hide()
+	else:
+		open_lectern()
+
+
+func is_lectern_open() -> bool:
+	return is_instance_valid(_lectern) and _lectern.visible
 
 
 func refresh_lectern() -> void:
@@ -1513,7 +1780,7 @@ func _draw_shop(page: ShopPage, refreshing: bool = false) -> void:
 			ShopPage.GEAR:
 				_overlay_hint.text = "PoE-style gear rolls local weapon stats, global modifiers, luck, and +skill bonuses."
 			ShopPage.SUPPLIES:
-				_overlay_hint.text = "Bandages (Z), Healing Potions (V), and paid Field Triage replace free fountains."
+				_overlay_hint.text = "Buy Skill Points (starts at 100g, doubles each purchase), Bandages (Z), Healing Potions (V), and Field Triage."
 	_shop_scroll.follow_focus = not refreshing
 	var target: Control = _close_shop
 	if refreshing:
@@ -1557,6 +1824,9 @@ func _draw_forge_tab(runner, peer: int) -> void:
 		"UNIQUE" if is_unique else rarity.capitalize(),
 		GearStats.archetype_label(str(piece.item_id)),
 		int(piece.get("level", 1)), up_lv, GearStats.MAX_UPGRADE]
+	var forge_phys := GearStats.weapon_phys_line(str(piece.item_id), piece)
+	if not forge_phys.is_empty():
+		meta += "\n" + forge_phys
 	var terms := "\n".join(GearStats.lines(piece.get("stats", {}), piece))
 	card.compose(GearStats.display_name(piece), meta, terms,
 		"legendary" if is_unique else rarity, InventoryArt.item_icon(str(piece.get("item_id", ""))))
@@ -1639,7 +1909,7 @@ func _refresh_weapon_and_hotkeys(local) -> void:
 		var col := GearStats.UNIQUE_COLOR if rar == GearStats.RARITY_UNIQUE else ArmorLoot.colour_of(piece)
 		var star := "★ " if rar == GearStats.RARITY_UNIQUE else ""
 		var off_suffix := ""
-		if local.has_shield_equipped() and not local.off_weapon_piece.is_empty():
+		if local.has_active_offhand() and not local.off_weapon_piece.is_empty():
 			off_suffix = "  +  %s" % GearStats.display_name(local.off_weapon_piece)
 		_weapon_label.text = "%s%s  [%s]%s" % [star, GearStats.display_name(piece), GearStats.archetype_label(str(piece.item_id)), off_suffix]
 		_weapon_label.add_theme_color_override("font_color", col)
@@ -1797,6 +2067,17 @@ func _refresh_weapon_and_hotkeys(local) -> void:
 			_spellbook_count_lbl.text = "BOOK"
 			_spellbook_count_lbl.add_theme_color_override("font_color", MUTED)
 			_spellbook_badge.modulate = Color(0.84, 0.84, 0.88, 0.84)
+	if _skill_tree_badge != null and _skill_tree_count_lbl != null:
+		var sp_left := int(local.available_skill_points()) if local.has_method("available_skill_points") else 0
+		_skill_tree_badge.visible = true
+		if sp_left > 0:
+			_skill_tree_count_lbl.text = "+%d SP\nTREE" % sp_left
+			_skill_tree_count_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.42))
+			_skill_tree_badge.modulate = Color(1.18, 1.08, 0.88, 1.0)
+		else:
+			_skill_tree_count_lbl.text = "TREE"
+			_skill_tree_count_lbl.add_theme_color_override("font_color", Color(0.82, 0.78, 0.96))
+			_skill_tree_badge.modulate = Color(0.84, 0.84, 0.92, 0.88)
 
 
 ## Make off-screen rows reachable by D-pad as well as Tab. The scroll view
@@ -1844,13 +2125,23 @@ func _gear_card(ware: Dictionary, runner) -> Card:
 		"UNIQUE" if is_unique else str(ware.rarity).capitalize(),
 		(GearStats.archetype_label(str(piece.item_id)) + " · T%d" % int(piece.get("tier", 1))) if is_wep else Armor.slot_label(piece.slot),
 		piece.level]
-	if is_wep and bool(piece.get("pivot", false)):
-		meta += "\n⇄ BUILD PIVOT"
-	elif not is_wep and piece.slot in Armor.SLOTS:
+	if is_wep:
+		var shop_phys := GearStats.weapon_phys_line(str(piece.item_id), piece)
+		if not shop_phys.is_empty():
+			meta += "\n" + shop_phys
+		if bool(piece.get("pivot", false)):
+			meta += "\n⇄ BUILD PIVOT"
+	elif piece.slot in Armor.SLOTS:
 		var guard := String.num(Armor.reduction_for(piece.set, piece.slot) * 100.0, 1)
 		meta += "\n%s%% %s guard" % [guard, "head" if piece.slot == "head" else "body"]
 	elif str(piece.get("slot", "")) == GearStats.SHIELD_SLOT:
 		meta += "\nOff-hand shield · Pairs with 1H weapons"
+	var can_auto_dw: bool = is_wep and is_instance_valid(runner) and runner.can_dual_wield() \
+		and str(runner.off_weapon_id).is_empty() \
+		and RunPlayer.is_one_hand_melee_id(str(piece.item_id)) \
+		and RunPlayer.is_one_hand_melee_id(str(runner.weapon_id))
+	if can_auto_dw:
+		meta += "\n⚔ Pairs with %s (Dual Wield)" % GearStats.display_name(runner.ensure_weapon_piece())
 	var terms := "\n".join(GearStats.lines(piece.stats, piece))
 	var card := Card.new()
 	card.compose(GearStats.display_name(piece), meta, terms,
@@ -1858,7 +2149,8 @@ func _gear_card(ware: Dictionary, runner) -> Card:
 	if is_unique:
 		card.modulate = Color(1.08, 0.96, 0.88)
 	var sold := bool(ware.get("sold", false))
-	var priced := _price_card(card, ware, "SOLD" if sold else "BUY & EQUIP", sold or not is_instance_valid(runner))
+	var buy_lbl := "SOLD" if sold else ("BUY & DUAL WIELD" if can_auto_dw else "BUY & EQUIP")
+	var priced := _price_card(card, ware, buy_lbl, sold or not is_instance_valid(runner))
 	priced.mouse_entered.connect(_show_compare_for_piece.bind(priced, piece))
 	priced.focus_entered.connect(_show_compare_for_piece.bind(priced, piece))
 	priced.mouse_exited.connect(_hide_compare_for.bind(priced))
@@ -1870,6 +2162,13 @@ func _shop_card(ware: Dictionary, runner, left: int) -> Card:
 	if str(ware.get("kind", "")) == "supply":
 		var card := Card.new()
 		var sk := str(ware.get("supply", ""))
+		if sk == "skill_point":
+			var icon: Texture2D = TreeNodeIcons.icon("fate_compass")
+			var cur_price := int(ware.get("price", 100))
+			var bought := int(ware.get("bought_count", 0))
+			var sp_meta := "SKILL POINT  ·  NEXT: %dG%s" % [cur_price * 2, "  ·  BOUGHT ×%d" % bought if bought > 0 else ""]
+			card.compose(str(ware.name), sp_meta, str(ware.get("description", "")), str(ware.rarity), icon)
+			return _price_card(card, ware, "BUY +1 SP", not is_instance_valid(runner))
 		var icon := InventoryArt.item_icon("bandage_linen" if sk == "bandage" else "healing_potion")
 		card.compose(str(ware.name), "SUPPLY  ·  CONSUMABLE", str(ware.get("description", "")), str(ware.rarity), icon)
 		return _price_card(card, ware, "BUY", not is_instance_valid(runner))
