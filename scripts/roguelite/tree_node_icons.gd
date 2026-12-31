@@ -882,4 +882,149 @@ static func _node_figure(id: String) -> String:
 				+ '<ellipse cx="48" cy="48" rx="36" ry="15" transform="rotate(-35 48 48)" fill="none" stroke="#ff80df" stroke-width="2.8"/>' \
 				+ '<ellipse cx="48" cy="48" rx="36" ry="15" transform="rotate(35 48 48)" fill="none" stroke="url(#cyan)" stroke-width="2.8"/>' \
 				+ _s(EYE, "translate(48 48) scale(.76)") + _s(GLINT, "translate(48 14) scale(.85)")
+
+		# ===================== FLOODED POOL PASSIVES (65 NEW BESPOKE ICONS) =====================
+		# --- Pyromancy (+8) ---
+		"pyro_tinder":
+			return '<path fill="url(#bronze)" stroke="#241010" stroke-width="2.4" d="M18 70L76 58L74 66L16 78Z"/>' \
+				+ _s(FLAME, "translate(42 46) scale(.66)") + _s(GLINT, "translate(66 30) scale(.72)")
+		"pyro_embers":
+			return _s(HEART, "translate(48 54) scale(.76)") + _s(FLAME, "translate(48 34) scale(.60)")
+		"pyro_smoke":
+			return '<circle cx="48" cy="48" r="28" fill="url(#obsidian)" stroke="#ff8844" stroke-width="2.8"/>' \
+				+ _s(WING, "translate(48 50) scale(.68)") + _s(FLAME, "translate(30 62) scale(.42)")
+		"pyro_flare":
+			return _s(BOLT, "translate(44 48) rotate(18) scale(.86)") + _s(FLAME, "translate(64 32) scale(.44)")
+		"pyro_ash_step":
+			return _s(BOOT, "translate(44 54) scale(.84)") + _s(FLAME, "translate(66 44) rotate(22) scale(.50)")
+		"pyro_crucible":
+			return _s(URN, "translate(48 54) scale(.88)") + _s(FLAME, "translate(48 26) scale(.54)")
+		"pyro_wildfire":
+			return _o('<path fill="url(#fire)" d="M48 10L53 26H43Z"/>', 6) + _s(FLAME, "translate(48 54) scale(.72)")
+		"pyro_sunforge":
+			return _s(ANVIL, "translate(48 64) scale(.82)") + '<circle cx="48" cy="30" r="14" fill="url(#fire)" stroke="#ffef9e" stroke-width="2.6"/>' \
+				+ _s(GLINT, "translate(48 30) scale(.8)")
+		# --- Necromancy (+8) ---
+		"necro_dust":
+			return _s(URN, "translate(48 52) scale(.82)") + _s(GLINT, "translate(30 26) scale(.55)") + _s(GLINT, "translate(66 28) scale(.65)")
+		"necro_sinew":
+			return _s(CHAIN_LINK, "translate(34 48) rotate(-32) scale(.82)") + _s(BONE, "translate(56 50) rotate(28) scale(.78)")
+		"necro_chill":
+			return _s(PRISM, "translate(48 48) scale(.84)") + _s(SKULL, "translate(48 50) scale(.48)")
+		"necro_reap":
+			return _s(SCYTHE, "translate(48 50) scale(.88)") + _s(DROPLET, "translate(68 62) scale(.38)")
+		"necro_husk":
+			return _s(SHIELD, "translate(48 50) scale(.82)") + _s(SKULL, "translate(48 50) scale(.52)")
+		"necro_dirge":
+			return _s(HOURGLASS, "translate(44 50) scale(.82)") + _s(BONE, "translate(62 30) rotate(45) scale(.48)")
+		"necro_legion_stride":
+			return _s(BOOT, "translate(44 56) scale(.78)") + _s(BANNER, "translate(60 36) scale(.54)")
+		"necro_catacomb":
+			return _s(PORTAL_ARCH, "translate(48 52) scale(.84)") + _s(SKULL, "translate(48 54) scale(.50)")
+		# --- Marksman (+8) ---
+		"mark_fletch":
+			return _s(ARROW, "translate(40 50) rotate(-32) scale(.92)") + _s(WING, "translate(60 44) scale(.52)")
+		"mark_keen":
+			return _s(EYE, "translate(48 44) scale(.82)") + _s(ARROW, "translate(48 66) rotate(90) scale(.62)")
+		"mark_brace":
+			return _s(BOW, "translate(46 48) scale(.88)") + _s(HOURGLASS, "translate(66 50) scale(.44)")
+		"mark_footwork":
+			return _s(BOOT, "translate(46 56) scale(.84)") + _s(ARROW, "translate(52 28) rotate(72) scale(.66)")
+		"mark_barbed":
+			return _s(ARROW, "translate(48 48) rotate(40) scale(.98)") + _s(DROPLET, "translate(32 64) scale(.44)")
+		"mark_quiver":
+			return _s(ARROW, "translate(34 48) rotate(-14) scale(.80)") + _s(ARROW, "translate(48 48) scale(.84)") + _s(ARROW, "translate(62 48) rotate(14) scale(.80)")
+		"mark_breeze":
+			return _s(WING, "translate(36 44) rotate(-18) scale(.78)") + _s(ARROW, "translate(58 54) rotate(55) scale(.76)")
+		"mark_hawk":
+			return _s(EYE, "translate(48 34) scale(.66)") + _s(BOW, "translate(50 62) rotate(-90) scale(.66)") + _s(GLINT, "translate(48 16) scale(.65)")
+		# --- Assassin (+7) ---
+		"asn_step":
+			return _s(BOOT, "translate(48 54) scale(.86)") + '<path fill="#38e8d4" opacity="0.55" d="M18 76H78L68 84H28Z"/>'
+		"asn_nick":
+			return _s(DAGGER, "translate(46 48) rotate(32) scale(.92)") + '<circle cx="66" cy="30" r="8" fill="url(#emerald)" stroke="#102b20" stroke-width="2.2"/>'
+		"asn_feint":
+			return _s(DAGGER, "translate(36 48) rotate(-25) scale(.82)") + _s(WING, "translate(62 46) scale(.58)")
+		"asn_wrist":
+			return _s(GAUNTLET, "translate(44 54) scale(.72)") + _s(DAGGER, "translate(62 34) rotate(38) scale(.68)")
+		"asn_cloak":
+			return '<path fill="url(#obsidian)" stroke="#38e8d4" stroke-width="2.6" d="M48 16L76 76H20Z"/>' + _s(SHIELD, "translate(48 54) scale(.54)")
+		"asn_artery":
+			return _s(DAGGER, "translate(48 44) rotate(-42) scale(.88)") + _s(DROPLET, "translate(60 66) scale(.50)") + _s(DROPLET, "translate(36 68) scale(.34)")
+		"asn_viper":
+			return _s(EYE, "translate(48 34) scale(.68)") + _s(DAGGER, "translate(36 62) rotate(-30) scale(.64)") + _s(DAGGER, "translate(60 62) rotate(30) scale(.64)")
+		# --- Dual Wield (+6) ---
+		"dw_grip":
+			return _s(SWORD, "translate(34 50) rotate(-18) scale(.78)") + _s(DAGGER, "translate(62 50) rotate(18) scale(.82)")
+		"dw_parry":
+			return _s(SWORD, "translate(48 48) rotate(-44) scale(.84)") + _s(SWORD, "translate(48 48) rotate(44) scale(.84)") + '<circle cx="48" cy="48" r="10" fill="#ff5c8a" stroke="#240b18" stroke-width="2.4"/>'
+		"dw_tempo":
+			return _s(HOURGLASS, "translate(48 48) scale(.76)") + _s(DAGGER, "translate(22 48) scale(.62)") + _s(DAGGER, "translate(74 48) scale(.62)")
+		"dw_shears":
+			return _s(AXE, "translate(44 48) rotate(-26) scale(.80)") + _s(DAGGER, "translate(58 50) rotate(32) scale(.84)")
+		"dw_momentum":
+			return _s(BOOT, "translate(36 58) scale(.72)") + _s(SWORD, "translate(60 40) rotate(35) scale(.76)")
+		"dw_frenzy":
+			return _s(CROWN, "translate(48 22) scale(.58)") + _s(AXE, "translate(34 58) rotate(-24) scale(.72)") + _s(SWORD, "translate(62 58) rotate(24) scale(.72)")
+		# --- Martial (+8) ---
+		"mar_grit":
+			return _s(GAUNTLET, "translate(48 52) scale(.88)") + _s(HEART, "translate(48 46) scale(.42)")
+		"mar_heft":
+			return _s(MAUL, "translate(48 50) rotate(-22) scale(.92)") + _s(GLINT, "translate(68 28) scale(.72)")
+		"mar_footing":
+			return _s(BOOT, "translate(36 56) scale(.72)") + _s(ANVIL, "translate(58 60) scale(.56)")
+		"mar_pommel":
+			return _s(SWORD, "translate(48 46) rotate(135) scale(.92)") + _s(BOLT, "translate(32 30) scale(.52)")
+		"mar_shield_rim":
+			return _s(SHIELD, "translate(48 50) scale(.92)") + _o('<path fill="url(#gold)" d="M48 10L51 19H45Z"/>', 6)
+		"mar_vanguard":
+			return _s(BANNER, "translate(50 48) scale(.88)") + _s(SHIELD, "translate(36 58) scale(.54)")
+		"mar_cleave_arc":
+			return '<path fill="none" stroke="url(#gold)" stroke-width="5" d="M16 66A36 36 0 0 1 80 34"/>' + _s(AXE, "translate(52 52) rotate(32) scale(.86)")
+		"mar_warlord":
+			return _s(CROWN, "translate(48 24) scale(.64)") + _s(MAUL, "translate(48 58) rotate(20) scale(.78)") + _s(SHIELD, "translate(32 60) scale(.46)")
+		# --- Vitality (+7) ---
+		"vit_marrow":
+			return _s(HEART, "translate(48 50) scale(.84)") + _s(BONE, "translate(48 52) rotate(-22) scale(.64)")
+		"vit_breath":
+			return _s(WING, "translate(34 48) scale(.64)") + _s(WING, "translate(62 48) scale(-.64 .64)") + '<circle cx="48" cy="52" r="10" fill="url(#emerald)" stroke="#0f3b26" stroke-width="2.4"/>'
+		"vit_briar":
+			return _s(SHIELD, "translate(48 50) scale(.78)") + _o('<path fill="url(#emerald)" d="M48 8L53 22H43Z"/>', 5)
+		"vit_vigil":
+			return _s(EYE, "translate(48 38) scale(.72)") + _s(HEART, "translate(48 64) scale(.50)")
+		"vit_resilience":
+			return _s(ANVIL, "translate(48 60) scale(.78)") + _s(HEART, "translate(48 36) scale(.54)")
+		"vit_vigor":
+			return _s(HEART, "translate(44 52) scale(.86)") + _s(BOLT, "translate(62 36) scale(.58)")
+		"vit_bastion":
+			return _s(SHIELD, "translate(48 50) scale(.94)") + _s(HEART, "translate(48 48) scale(.48)") + _s(CROWN, "translate(48 18) scale(.48)")
+		# --- Peddler (+5) ---
+		"ped_coin":
+			return _s(COIN, "translate(38 56) scale(.78)") + _s(COIN, "translate(60 40) scale(.66)")
+		"ped_scale":
+			return _s(SCROLL, "translate(44 52) scale(.76)") + _s(COIN, "translate(64 62) scale(.54)")
+		"ped_tongs":
+			return _s(ANVIL, "translate(48 62) scale(.76)") + _s(COIN, "translate(48 30) scale(.58)")
+		"ped_ledger":
+			return _s(SCROLL, "translate(48 50) scale(.92)") + _s(DIE, "translate(66 64) scale(.44)")
+		"ped_broker":
+			return _s(CHEST, "translate(48 58) scale(.82)") + _s(EYE, "translate(48 26) scale(.56)")
+		# --- Portals (+5) ---
+		"por_compass":
+			return _s(COMPASS, "translate(48 50) scale(.82)") + _s(TOTEM, "translate(48 50) scale(.44)")
+		"por_stride":
+			return _s(PORTAL_ARCH, "translate(44 50) scale(.76)") + _s(BOOT, "translate(62 60) scale(.56)")
+		"por_ward":
+			return _s(PORTAL_ARCH, "translate(48 50) scale(.84)") + _s(SHIELD, "translate(48 54) scale(.50)")
+		"por_spoils":
+			return _s(TOTEM, "translate(36 52) scale(.72)") + _s(COIN, "translate(62 56) scale(.62)")
+		"por_mastery":
+			return _s(PORTAL_ARCH, "translate(48 52) scale(.86)") + _s(CROWN, "translate(48 20) scale(.56)") + _s(TOTEM, "translate(48 56) scale(.42)")
+		# --- Attunement (+3) ---
+		"att_clarity":
+			return _s(PRISM, "translate(48 48) scale(.82)") + _s(COMPASS, "translate(48 48) scale(.54)")
+		"att_focus":
+			return _s(EYE, "translate(48 48) scale(.86)") + _s(COIN, "translate(48 74) scale(.40)")
+		"att_nexus":
+			return _s(COMPASS, "translate(48 48) scale(.88)") + _s(PRISM, "translate(48 48) scale(.52)") + _s(GLINT, "translate(24 24) scale(.7)")
 	return ""

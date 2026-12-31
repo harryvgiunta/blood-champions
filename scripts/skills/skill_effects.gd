@@ -8,9 +8,9 @@ const Silver = preload("res://scripts/skills/avatar.gdshader")
 const Grapple = preload("res://scripts/skills/grapple.gd")
 const FLIGHT := 3.0
 const AVATAR := 8.0
-const AVATAR_DAMAGE_MULT := 4.0 # +300% damage during uncontrolled Avatar rampage
-const AVATAR_ATTACK_RATE := 1.25 # +25% attack speed frenzy
-const AVATAR_MOVE_MULT := 1.35 # +35% move speed
+const AVATAR_DAMAGE_MULT := 1.90 # +90% damage during uncontrolled Avatar rampage
+const AVATAR_ATTACK_RATE := 1.15 # +15% attack speed frenzy
+const AVATAR_MOVE_MULT := 1.20 # +20% move speed
 const AVATAR_SCAN_RANGE := 32.0
 const LIFT := 0.25
 

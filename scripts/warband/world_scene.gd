@@ -1363,11 +1363,28 @@ func inventory_for_peer(peer: int, verb: String, kind: String, key: String, expe
 	elif kind in ["pack", "worn"]:
 		if kind == "worn" and run != null and run.armor.has(key):
 			return refused
-		var overlays: Dictionary = run.armor if run != null else {}
+		var overlays: Dictionary = run.armor.duplicate() if run != null else {}
+		if run != null:
+			if not run.weapon_piece.is_empty():
+				overlays["main"] = run.weapon_piece
+			if not run.off_weapon_piece.is_empty():
+				overlays["off"] = run.off_weapon_piece
 		result = GearDropScript.personal_action(warband, player_id, verb, kind, key, expected, overlays)
-		if result.ok and result.has("slot") and run != null and run.armor.has(result.slot):
-			roguelite.uncover_armor(peer, result.slot)
-			controller.refresh_gear(player_id)
+		if result.ok and run != null:
+			if result.has("slot") and run.armor.has(result.slot):
+				roguelite.uncover_armor(peer, result.slot)
+				controller.refresh_gear(player_id)
+			elif kind == "pack" and str(result.get("slot", "")) == "main":
+				run._roster_main_id = key
+				run.weapon_piece = {}
+				run.set_weapon(key)
+				run.ensure_weapon_piece()
+				controller.refresh_gear(player_id)
+			elif kind == "worn" and verb in ["unequip", "drop"] and key == "main":
+				run._roster_main_id = ""
+				run.weapon_piece = {}
+				run.set_weapon("")
+				controller.refresh_gear(player_id)
 	else:
 		return refused
 	if result.ok and verb == "drop":

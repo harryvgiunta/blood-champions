@@ -15,7 +15,7 @@ const BloodFx = preload("res://scripts/blood_fx.gd")
 const Sfx = preload("res://scripts/audio/sfx.gd")
 
 const KEY := &"ossuary_chains"
-const BONUS_PER_CORPSE := 0.10
+const BONUS_PER_CORPSE := 0.05
 const CHAIN_LINKS := 8
 const BASE_ROPE_LENGTH := 2.25
 const ROPE_STAGGER := 0.42

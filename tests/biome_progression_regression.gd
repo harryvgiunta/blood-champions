@@ -265,9 +265,9 @@ func claim_rewards() -> void:
 	var floor_number := run.level
 	var owed := run._owed_chests.keys()
 	var boss := floor_number % Director.BOSS_EVERY == 0
-	var primary_owners: Array[int] = []
-	expect(not run._owed_chests.values().has(0), "bosses stand personal Warden's Hoards with no legacy shared Key chest")
-	expect(owed.size() >= 2 and gates().is_empty(), "both players must claim before the forward gate opens")
+	var unified_owners: Array[int] = []
+	expect(not run._owed_chests.values().has(0), "bosses stand personal unified reward chests with no legacy shared Key chest")
+	expect(owed.size() == 2 and gates().is_empty(), "both players receive one unified personal chest before the forward gate opens (owed=%d)" % owed.size())
 	for serial: int in owed:
 		var owner := int(run._owed_chests[serial])
 		var claimant := owner
@@ -275,52 +275,63 @@ func claim_rewards() -> void:
 		var actor = player.body
 		var box := run.prop_for_serial(serial)
 		var payload := Props.payload_of(box)
-		var payout := str(payload.payout)
-		if payout == Mods.PAYOUT_SKILLS:
-			expect(payload.get("offer_kind") == "skill", "every floor deals personal Skill Chests with 3 RNG options")
-		elif str(payload.get("style", "")) != "mini":
-			primary_owners.append(owner)
-		if payout == Mods.PAYOUT_SKILLS:
-			pass
-		elif boss:
-			expect(payout == Mods.PAYOUT_GEAR and payload.get("offer_kind") == "gear",
-				"boss floors deal personal Legendary Warden's Hoard PoE gear chests")
-		else:
-			expect(payout in [Mods.PAYOUT_GEAR, Mods.PAYOUT_HOARD],
-				"every personal floor chest deals PoE gear or a gold & supply hoard (%s)" % payout)
+		unified_owners.append(owner)
+		var slides: Array = payload.get("slides", [])
+		expect(bool(payload.get("unified", false)) and not slides.is_empty(),
+			"every floor deals one unified slide-by-slide personal chest")
+		expect(str(payload.get("offer_kind", "")) == "skill",
+			"unified chest opens on Slide 1: Skill Path (1 SP/floor)")
+		if boss:
+			var has_gear_slide := false
+			for sl in slides:
+				if str((sl as Dictionary).get("payout", "")) == Mods.PAYOUT_GEAR:
+					has_gear_slide = true
+			expect(has_gear_slide, "boss floors include a PoE gear slide inside the unified chest")
 		var stranger = run.players[GUEST if owner == 1 else 1].body
 		stranger.global_position = box.global_position + Vector3.RIGHT
 		run._open_chest(serial, stranger)
 		expect(run._owed_chests.has(serial), "another player cannot spend this reward")
 		actor.global_position = box.global_position + Vector3.BACK
-		var offers := run._offers_for(serial, claimant)
-		var pick_idx := 1 if offers.size() > 1 else 0
-		var chosen := str(offers[pick_idx]) if not offers.is_empty() else ""
-		var gear: Dictionary = payload.get("gear", {}).get(chosen, {})
 		var gold := run.gold()
+		var had_gear_slide := false
 		run._open_chest(serial, actor)
-		if not offers.is_empty():
-			expect(run._owed_chests.has(serial) and not gates().is_empty(),
-				"touching a choice chest opens exit portals immediately while leaving its choice pending")
+		expect(run._owed_chests.has(serial) and not gates().is_empty(),
+			"touching a unified chest opens exit portals immediately while leaving slides pending")
+		var guard := 0
+		while run._owed_chests.has(serial) and guard < 6:
+			guard += 1
+			var cur_box := run.prop_for_serial(serial)
+			if cur_box == null:
+				break
+			var cur_payload := Props.payload_of(cur_box)
+			var cur_payout := str(cur_payload.get("payout", ""))
+			var offers := run._offers_for(serial, claimant)
+			if offers.is_empty():
+				break
+			var pick_idx := 1 if offers.size() > 1 else 0
+			var chosen := str(offers[pick_idx])
+			var gear: Dictionary = cur_payload.get("gear", {}).get(chosen, {})
+			if cur_payout == Mods.PAYOUT_GEAR:
+				had_gear_slide = true
 			var claim_res: Dictionary = run.choose_draft(owner, serial, pick_idx, chosen)
-			expect(bool(claim_res.ok), "the owner claims the offered chest choice (floor=%d owner=%d payout=%s idx=%d id=%s msg=%s)" % [
-				floor_number, owner, payout, pick_idx, chosen, str(claim_res.get("message", ""))])
-			world.roguelite_hud.close_all()
-			if run.run_active and payout == Mods.PAYOUT_GEAR:
+			expect(bool(claim_res.ok), "the owner claims unified slide %d (floor=%d owner=%d payout=%s idx=%d id=%s msg=%s)" % [
+				guard, floor_number, owner, cur_payout, pick_idx, chosen, str(claim_res.get("message", ""))])
+			if run.run_active and cur_payout == Mods.PAYOUT_GEAR and not gear.is_empty():
 				if str(gear.get("slot", "")) == "main":
 					expect(player.weapon_piece.get("uid") == chosen, "weapon offer equips onto weapon_piece")
 				else:
 					expect(player.armor_piece(str(gear.slot)).get("uid") == chosen, "armor/jewelry offer equips into its slot")
+		world.roguelite_hud.close_all()
 		var paid_gold := run.gold() if run.run_active else int(receipt.get("gold", 0))
-		expect(paid_gold > gold, "claim pays real gold")
-		expect(not run._owed_chests.has(serial), "a settled reward retires its debt")
+		if had_gear_slide:
+			expect(paid_gold > gold, "gear/boss unified chest pays real gold")
+		expect(not run._owed_chests.has(serial), "a settled unified chest retires its debt")
 		if serial != owed.back():
 			expect(run.run_active and run.level == floor_number and not gates().is_empty() and receipt.is_empty(),
 				"portals remain open after first chest touch so players are never stuck waiting on extra chests")
 			if not run.run_active: return
-	if Director.is_reward_chest_level(floor_number):
-		for seat in [1, GUEST]:
-			expect(primary_owners.count(seat) == 1, "each player received one personal gear reward chest")
+	for seat in [1, GUEST]:
+		expect(unified_owners.count(seat) == 1, "each player received one unified personal reward chest")
 
 
 func execute() -> void:

@@ -64,9 +64,9 @@ static func deploy(skill_cast, lifetime: float) -> Node3D:
 	var run = skill_cast.run
 	var minion_dmg := 1.0 + maxf(-0.5, float(run.engine.stat("minion_damage_mult"))) if is_instance_valid(run) else 1.0
 	var minion_life := 1.0 + maxf(-0.5, float(run.engine.stat("minion_life_mult"))) if is_instance_valid(run) else 1.0
-	var base_wep: float = maxf(28.0, float(skill_cast.weapon_damage))
-	demon.damage_base = base_wep * (1.85 + 0.30 * float(skill_cast.bonus)) * minion_dmg
-	demon.max_health = maxf(BASE_HEALTH, float(owner_body.max_health) * (2.6 + 0.35 * float(skill_cast.bonus))) * minion_life
+	var base_wep: float = maxf(14.0, float(skill_cast.weapon_damage))
+	demon.damage_base = base_wep * (1.15 + 0.16 * float(skill_cast.bonus)) * minion_dmg
+	demon.max_health = maxf(BASE_HEALTH, float(owner_body.max_health) * (2.2 + 0.25 * float(skill_cast.bonus))) * minion_life
 	demon.health = demon.max_health
 	demon.top_level = true
 	skill_cast.add_child(demon)

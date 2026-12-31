@@ -43,7 +43,7 @@ const RARITY_LEGENDARY := "legendary"
 const AUTHORED := {
 	STARTER_RANGED: {
 		"weapon_class": RANGED, "item_kind": "bow", "item_index": 5, "archetype": "starter_bow",
-		"damage_mult": 0.90, "attack_mult": 0.95, "proc": 0.90, "pierce": 0,
+		"damage_mult": 1.0, "attack_mult": 0.95, "proc": 0.90, "pierce": 0,
 		"spread": 0.0, "projectile": "arrow", "homing": 0.0, "ricochet": 0,
 		"knockback": 0.85, "gore": 0.85, "throw_charges": 0, "throw_regen": 0.0,
 		"rarity": RARITY_COMMON, "unlock_cost": 0,
@@ -51,7 +51,7 @@ const AUTHORED := {
 	},
 	"bow_long": {
 		"weapon_class": RANGED, "item_kind": "bow", "item_index": 2, "archetype": "war_bow",
-		"damage_mult": 1.36, "attack_mult": 1.0, "proc": 1.2, "pierce": 0,
+		"damage_mult": 1.0, "attack_mult": 1.0, "proc": 1.15, "pierce": 0,
 		"spread": 0.0, "projectile": "arrow", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.0, "gore": 1.0, "throw_charges": 0, "throw_regen": 0.0,
 		"rarity": RARITY_EPIC, "unlock_cost": 4,
@@ -91,7 +91,7 @@ const AUTHORED := {
 	},
 	"hatchet_makeshift": {
 		"weapon_class": MELEE, "item_kind": "sword", "item_index": 5, "archetype": "hatchet",
-		"damage_mult": 1.05, "attack_mult": 1.35, "proc": 1.0, "pierce": 0,
+		"damage_mult": 1.0, "attack_mult": 1.22, "proc": 1.0, "pierce": 0,
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.1, "gore": 1.4, "throw_charges": 2, "throw_regen": 1.1,
 		"rarity": RARITY_COMMON, "unlock_cost": 2,
@@ -100,16 +100,16 @@ const AUTHORED := {
 	},
 	"xbow_heavy": {
 		"weapon_class": RANGED, "item_kind": "bow", "item_index": 3, "archetype": "heavy_crossbow",
-		"damage_mult": 1.15, "attack_mult": 1.0, "proc": 1.5, "pierce": 1,
+		"damage_mult": 1.0, "attack_mult": 1.0, "proc": 1.4, "pierce": 1,
 		"spread": 0.0, "projectile": "bolt", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.4, "gore": 1.6, "throw_charges": 0, "throw_regen": 0.0,
 		"rarity": RARITY_EPIC, "unlock_cost": 4,
 		"description": "Fires a fast, heavy bolt instantly. Hold to repeat after a crisp windlass reload. " +
-"Pierces one body. 1.5x proc coefficient.",
+"Pierces one body. 1.4x proc coefficient.",
 	},
 	"xbow_auto": {
 		"weapon_class": RANGED, "item_kind": "bow", "item_index": 4, "archetype": "repeater",
-		"damage_mult": 0.55, "attack_mult": 1.0, "proc": 0.5, "pierce": 0,
+		"damage_mult": 1.0, "attack_mult": 1.0, "proc": 0.5, "pierce": 0,
 		"spread": 5.0, "projectile": "bolt", "homing": 0.0, "ricochet": 0,
 		"knockback": 0.7, "gore": 0.8, "throw_charges": 0, "throw_regen": 0.0,
 		"rarity": RARITY_EPIC, "unlock_cost": 4,
@@ -119,7 +119,7 @@ const AUTHORED := {
 	},
 	"axe_makeshift": {
 		"weapon_class": MELEE, "item_kind": "sword", "item_index": 5, "archetype": "throwing_axe",
-		"damage_mult": 1.1, "attack_mult": 1.0, "proc": 1.1, "pierce": 0,
+		"damage_mult": 1.0, "attack_mult": 1.0, "proc": 1.05, "pierce": 0,
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.5, "gore": 2.0, "throw_charges": 3, "throw_regen": 1.1,
 		"rarity": RARITY_COMMON, "unlock_cost": 2,
@@ -127,7 +127,7 @@ const AUTHORED := {
 	},
 	"throwing_axe": {
 		"weapon_class": MELEE, "item_kind": "sword", "item_index": 5, "archetype": "throwing_axe",
-		"damage_mult": 1.2, "attack_mult": 1.0, "proc": 1.15, "pierce": 0,
+		"damage_mult": 1.0, "attack_mult": 1.0, "proc": 1.1, "pierce": 0,
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.6, "gore": 2.2, "throw_charges": 3, "throw_regen": 1.0,
 		"rarity": RARITY_EPIC, "unlock_cost": 4,
@@ -136,7 +136,7 @@ const AUTHORED := {
 	},
 	"mace_iron": {
 		"weapon_class": MELEE, "item_kind": "sword", "item_index": 8, "archetype": "mace",
-		"damage_mult": 1.12, "attack_mult": 1.0, "proc": 1.15, "pierce": 0,
+		"damage_mult": 1.0, "attack_mult": 1.0, "proc": 1.1, "pierce": 0,
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.7, "gore": 2.1, "throw_charges": 1, "throw_regen": 2.0,
 		"rarity": RARITY_COMMON, "unlock_cost": 3,
@@ -144,7 +144,7 @@ const AUTHORED := {
 	},
 	"mace_maul": {
 		"weapon_class": MELEE, "item_kind": "sword", "item_index": 9, "archetype": "mace",
-		"damage_mult": 1.24, "attack_mult": 0.96, "proc": 1.25, "pierce": 0,
+		"damage_mult": 1.0, "attack_mult": 0.96, "proc": 1.15, "pierce": 0,
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 2.0, "gore": 2.6, "throw_charges": 1, "throw_regen": 2.2,
 		"rarity": RARITY_EPIC, "unlock_cost": 5,
@@ -152,7 +152,7 @@ const AUTHORED := {
 	},
 	"dagger_throwing": {
 		"weapon_class": MELEE, "item_kind": "dagger", "item_index": 2, "archetype": "throwing_knife",
-		"damage_mult": 0.9, "attack_mult": 1.4, "proc": 1.3, "pierce": 0,
+		"damage_mult": 1.0, "attack_mult": 1.25, "proc": 1.2, "pierce": 0,
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 0.8, "gore": 1.1, "throw_charges": 5, "throw_regen": 0.45,
 		"rarity": RARITY_COMMON, "unlock_cost": 2,
@@ -160,7 +160,7 @@ const AUTHORED := {
 	},
 	"javelin_iron": {
 		"weapon_class": MELEE, "item_kind": "sword", "item_index": 6, "archetype": "javelin",
-		"damage_mult": 1.5, "attack_mult": 0.75, "proc": 1.2, "pierce": 1,
+		"damage_mult": 1.0, "attack_mult": 0.82, "proc": 1.15, "pierce": 1,
 		"spread": 0.0, "projectile": "", "homing": 0.0, "ricochet": 0,
 		"knockback": 1.8, "gore": 2.4, "throw_charges": 2, "throw_regen": 2.2,
 		"rarity": RARITY_LEGENDARY, "unlock_cost": 6,
@@ -306,10 +306,9 @@ static func _derive(id: String, item: Dictionary, weapon_class: String) -> Dicti
 		"bow":
 			def["archetype"] = "bow"
 			def["projectile"] = "arrow"
-			# A war bow hits harder than a scout bow and draws slower; the rig
-			# already owns both numbers, so the registry only names the edge.
-			def["damage_mult"] = 1.0 + 0.18 * float(index)
-			def["proc"] = 1.0 + 0.1 * float(index)
+			# ItemBases now owns honest per-tier base damage; keep registry multiplier neutral.
+			def["damage_mult"] = 1.0
+			def["proc"] = 1.0 + 0.06 * float(index)
 			def["rarity"] = RARITY_EPIC if index >= 2 else RARITY_COMMON
 			def["unlock_cost"] = 4 if index >= 2 else 2
 		"staff":

@@ -146,20 +146,26 @@ func _check_skill_chests() -> void:
 		var chest: Node3D
 		for prop in host._props:
 			var payload := Props.payload_of(prop)
-			if Props.prop_kind(prop) == "chest" and payload.get("owner") == peer and payload.get("offer_kind") == "gear":
+			if Props.prop_kind(prop) == "chest" and payload.get("owner") == peer and bool(payload.get("unified", false)):
 				chest = prop
 				break
-		if not check(chest != null, "milestone floor 5 clear creates each human's personal PoE gear chest"): continue
+		if not check(chest != null, "milestone floor 5 clear creates each human's unified personal chest"): continue
+		var serial := int(chest.get_meta("serial"))
+		_open(chest, peer)
+		# Claim Slide 1 (Skill Path) to advance to Slide 2 (PoE Gear Drop)!
+		var sk_offers := host._offers_for(serial, peer)
+		if not check(not sk_offers.is_empty(), "Slide 1 offers Skill Path choices"): continue
+		var sk_res := host.choose_draft(peer, serial, 0, str(sk_offers[0]))
+		if not check(bool(sk_res.get("ok", false)) and sk_res.has("next_slide"),
+			"claiming Slide 1 advances cleanly to Slide 2 (PoE Gear Drop)"): continue
 		var payload := Props.payload_of(chest)
 		var offers := host.offers_of(payload, peer)
 		var run = host.players[peer]
 		check(offers.size() == 3 and payload.payout == Mods.PAYOUT_GEAR and payload.offer_kind == "gear",
-			"floor chest offers three rolled PoE gear pieces")
+			"Slide 2 offers three rolled PoE gear pieces")
 		check(host.offers_of(payload, GUEST if peer == 1 else 1).is_empty(),
 			"another human never receives the private hand")
 		if offers.is_empty(): continue
-		var serial := int(chest.get_meta("serial"))
-		_open(chest, peer)
 		var purse := host.gold()
 		var before: Dictionary = run.inventory_snapshot()
 		if peer == GUEST:
@@ -174,10 +180,10 @@ func _check_skill_chests() -> void:
 			var pick := str(offers[pick_idx])
 			var chosen: Dictionary = payload.gear[pick]
 			var res := host.choose_draft(GUEST, serial, pick_idx, pick)
-			check(res.ok and run.armor_piece(str(chosen.slot)) == chosen,
+			check(res.ok and (run.weapon_piece == chosen if str(chosen.get("slot", "")) == "main" else run.armor_piece(str(chosen.slot)) == chosen),
 				"valid guest gear pick equips cleanly on host")
 			guest.apply_event(host._inventory_event(run))
-			check(guest.players[GUEST].armor_piece(str(chosen.slot)) == chosen,
+			check((guest.players[GUEST].weapon_piece == chosen if str(chosen.get("slot", "")) == "main" else guest.players[GUEST].armor_piece(str(chosen.slot)) == chosen),
 				"guest replica mirrors equipped gear piece")
 		else:
 			var sell_idx := 1

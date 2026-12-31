@@ -71,90 +71,100 @@ const TIER_GROWTH := {
 	4: 1.42,
 }
 
+## Minimum points invested in a node's branch (or combined branches for Combo nodes)
+## before higher tiers unlock. Prevents rushing straight to Keystones on early floors!
+const TIER_BRANCH_MIN := {
+	0: 0,
+	1: 0,
+	2: 3,
+	3: 6,
+	4: 9,
+}
+
 ## Weapons that implicitly grant active skills & class bonuses while equipped.
 const WEAPON_IMPLICITS := {
 	"staff_fire": {
-		"stats": {"fire_damage_mult": 0.10},
+		"stats": {"fire_damage_mult": 0.05},
 		"grants": {"fireball": 1},
 		"default_rmb": "fireball",
 	},
 	"staff_bone": {
-		"stats": {"spell_damage_mult": 0.10},
+		"stats": {"spell_damage_mult": 0.05},
 		"grants": {"bone_spear": 1, "raise_dead": 1},
 		"default_rmb": "bone_spear",
 		"default_f": "raise_dead",
 	},
-	# Axes: 10% chance on melee hit to throw the axe at a random nearby opponent + Grants Lv1 Throw.
+	# Axes: 6% chance on melee hit to throw the axe at a random nearby opponent + Grants Lv1 Throw.
 	"hatchet_makeshift": {
-		"stats": {"axe_throw_chance": 0.10},
+		"stats": {"axe_throw_chance": 0.06},
 		"grants": {"throw": 1},
 		"default_f": "throw",
 	},
 	"axe_makeshift": {
-		"stats": {"axe_throw_chance": 0.10},
+		"stats": {"axe_throw_chance": 0.06},
 		"grants": {"throw": 1},
 		"default_f": "throw",
 	},
 	"throwing_axe": {
-		"stats": {"axe_throw_chance": 0.10},
+		"stats": {"axe_throw_chance": 0.06},
 		"grants": {"throw": 1},
 		"default_f": "throw",
 	},
-	# Swords: keen edge crit & melee damage implicits.
+	# Swords: modest keen edge crit implicits (ItemBases owns tiered implicits).
 	"sword_makeshift": {
-		"stats": {"crit_chance": 0.06, "melee_damage_mult": 0.08},
+		"stats": {"crit_chance": 0.02},
 	},
 	"sword_short": {
-		"stats": {"crit_chance": 0.06, "melee_damage_mult": 0.08},
+		"stats": {"crit_chance": 0.03},
 	},
 	"sword_arming": {
-		"stats": {"crit_chance": 0.08, "melee_damage_mult": 0.10},
+		"stats": {"crit_chance": 0.04},
 	},
-	# Greatsword: extended reach & heavy cleave knockback.
+	# Greatsword: extended reach & modest cleave knockback.
 	"sword_great": {
-		"stats": {"melee_reach": 0.30, "knockback_mult": 0.15},
+		"stats": {"melee_reach": 0.16, "knockback_mult": 0.08},
 	},
-	# Daggers: fast stabs (ItemPassives) + lethal local crit & agility.
+	# Daggers: fast stabs (ItemPassives) + local crit & slight agility.
 	"dagger_ironwood": {
-		"stats": {"local_crit_chance": 0.10, "move_mult": 0.05},
+		"stats": {"local_crit_chance": 0.05, "move_mult": 0.02},
 	},
 	"dagger_iron": {
-		"stats": {"local_crit_chance": 0.10, "move_mult": 0.05},
+		"stats": {"local_crit_chance": 0.05, "move_mult": 0.02},
 	},
 	"dagger_throwing": {
-		"stats": {"local_crit_chance": 0.10, "move_mult": 0.05},
+		"stats": {"local_crit_chance": 0.05, "move_mult": 0.02},
 	},
-	# Blunt: staggering force & heavy knockback.
+	# Blunt: staggering force & knockback.
 	"club_makeshift": {
-		"stats": {"knockback_mult": 0.25},
+		"stats": {"knockback_mult": 0.12},
 	},
 	"branch_heavy": {
-		"stats": {"knockback_mult": 0.25},
+		"stats": {"knockback_mult": 0.12},
 	},
 	"mace_iron": {
-		"stats": {"knockback_mult": 0.25, "melee_reach": 0.20},
+		"stats": {"knockback_mult": 0.14, "melee_reach": 0.10},
 	},
 	"mace_maul": {
-		"stats": {"knockback_mult": 0.35, "melee_reach": 0.30, "melee_damage_mult": 0.10},
+		"stats": {"knockback_mult": 0.18, "melee_reach": 0.14},
 	},
 	# Javelin: long polearm reach + Grants Lv1 Throw.
 	"javelin_iron": {
-		"stats": {"melee_reach": 0.40},
+		"stats": {"melee_reach": 0.24},
 		"grants": {"throw": 1},
 		"default_f": "throw",
 	},
-	# Shields: distinct passive block, guard mitigation, and build-defining implicits.
+	# Shields: distinct passive block & guard mitigation.
 	"shield_wood": {
-		"stats": {"passive_block_chance": 0.10},
+		"stats": {"passive_block_chance": 0.06},
 	},
 	"shield_buckler": {
-		"stats": {"passive_block_chance": 0.12, "crit_chance": 0.05},
+		"stats": {"passive_block_chance": 0.08, "crit_chance": 0.02},
 	},
 	"shield_kite": {
-		"stats": {"passive_block_chance": 0.18, "damage_taken_flat": -2.0},
+		"stats": {"passive_block_chance": 0.12, "damage_taken_flat": -1.0},
 	},
 	"shield_tower": {
-		"stats": {"passive_block_chance": 0.25, "damage_taken_flat": -4.0, "max_hp_flat": 35.0},
+		"stats": {"passive_block_chance": 0.16, "damage_taken_flat": -2.0, "max_hp_flat": 18.0},
 	},
 }
 
@@ -163,25 +173,55 @@ const WEAPON_IMPLICITS := {
 ## pos: local branch canvas coordinates (center X = 0, Y rises upward from Tier 0 = 0 to Tier 4 = -720).
 const NODES := {
 	# =========================================================================
-	# PYROMANCY — 24 nodes
+	# PYROMANCY — 32 nodes
 	# =========================================================================
 	"pyro_spark": {
 		"branch": "pyromancy", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(18, -330),
 		"name": "Kindling", "max_rank": 6, "base_cost": 35, "prereqs": {},
-		"per_rank": {"crit_chance": 0.03, "fire_damage_mult": 0.04},
-		"text": "+3% crit chance & +4% fire damage per rank.",
+		"per_rank": {"crit_chance": 0.015, "fire_damage_mult": 0.025},
+		"text": "+1.5% crit chance & +2.5% fire damage per rank.",
 	},
 	"fire_power": {
 		"branch": "pyromancy", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-84, -282),
 		"name": "Pyromancy Mastery", "max_rank": 10, "base_cost": 32, "prereqs": {},
-		"per_rank": {"fire_damage_mult": 0.10},
-		"text": "+10% fire damage per rank.",
+		"per_rank": {"fire_damage_mult": 0.04},
+		"text": "+4% fire damage per rank.",
+	},
+	"pyro_tinder": {
+		"branch": "pyromancy", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(115, -285),
+		"name": "Dry Tinder", "max_rank": 6, "base_cost": 30, "prereqs": {},
+		"per_rank": {"fire_damage_mult": 0.025, "dot_damage_mult": 0.03},
+		"text": "+2.5% fire damage & +3% burn/DoT damage per rank.",
+	},
+	"pyro_embers": {
+		"branch": "pyromancy", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-175, -365),
+		"name": "Warm Coals", "max_rank": 6, "base_cost": 30, "prereqs": {},
+		"per_rank": {"max_hp_flat": 5.0, "fire_damage_mult": 0.025},
+		"text": "+5 max life & +2.5% fire damage per rank.",
 	},
 	"pyro_burn": {
 		"branch": "pyromancy", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(2, -514),
 		"name": "Charred Marrow", "max_rank": 6, "base_cost": 50, "prereqs": {"pyro_spark": 1},
-		"per_rank": {"dot_damage_mult": 0.12},
-		"text": "+12% burn & DoT damage per rank.",
+		"per_rank": {"dot_damage_mult": 0.05},
+		"text": "+5% burn & DoT damage per rank.",
+	},
+	"pyro_smoke": {
+		"branch": "pyromancy", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(-240, -490),
+		"name": "Cinder Veil", "max_rank": 5, "base_cost": 48, "prereqs": {"pyro_embers": 1},
+		"per_rank": {"dodge_chance": 0.02, "fire_damage_mult": 0.03},
+		"text": "+2% dodge chance & +3% fire damage per rank.",
+	},
+	"pyro_flare": {
+		"branch": "pyromancy", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(232, -460),
+		"name": "Quick Spark", "max_rank": 5, "base_cost": 48, "prereqs": {"pyro_tinder": 1},
+		"per_rank": {"projectile_speed_mult": 0.04, "skill_cd_mult": -0.02},
+		"text": "+4% projectile speed & -2% skill cooldown per rank.",
+	},
+	"pyro_ash_step": {
+		"branch": "pyromancy", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(-265, -625),
+		"name": "Ash Stride", "max_rank": 5, "base_cost": 50, "prereqs": {"fire_power": 1},
+		"per_rank": {"move_mult": 0.025, "fire_damage_mult": 0.03},
+		"text": "+2.5% move speed & +3% fire damage per rank.",
 	},
 	"ember_edge": {
 		"branch": "pyromancy", "tier": 1, "kind": "skill", "shape": "skill", "skill": "ember_edge", "pos": Vector2(-138, -535),
@@ -196,20 +236,32 @@ const NODES := {
 	"pyro_sear": {
 		"branch": "pyromancy", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(138, -511),
 		"name": "Scorching Brand", "max_rank": 4, "base_cost": 78, "prereqs": {"fire_power": 2},
-		"per_rank": {"fire_damage_mult": 0.12, "crit_mult_flat": 0.14},
-		"text": "+12% fire damage & +14% crit damage per rank.",
+		"per_rank": {"fire_damage_mult": 0.05, "crit_mult_flat": 0.06},
+		"text": "+5% fire damage & +6% crit damage per rank.",
 	},
 	"pyro_reach": {
 		"branch": "pyromancy", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(76, -605),
 		"name": "Wide Hearth", "max_rank": 5, "base_cost": 55, "prereqs": {"fire_power": 1},
-		"per_rank": {"ability_radius": 0.12, "projectile_speed_mult": 0.08},
-		"text": "+12% spell & blast area radius & +8% projectile speed per rank.",
+		"per_rank": {"ability_radius": 0.05, "projectile_speed_mult": 0.04},
+		"text": "+5% spell & blast area radius & +4% projectile speed per rank.",
 	},
 	"pyro_cinder_ward": {
 		"branch": "pyromancy", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(184, -714),
 		"name": "Ashborne Skin", "max_rank": 5, "base_cost": 85, "prereqs": {"pyro_reach": 1},
-		"per_rank": {"damage_taken_mult": -0.04, "fire_damage_mult": 0.05},
-		"text": "-4% damage taken & +5% fire damage per rank.",
+		"per_rank": {"damage_taken_mult": -0.02, "fire_damage_mult": 0.03},
+		"text": "-2% damage taken & +3% fire damage per rank.",
+	},
+	"pyro_crucible": {
+		"branch": "pyromancy", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(288, -685),
+		"name": "Crucible Heat", "max_rank": 5, "base_cost": 88, "prereqs": {"pyro_sear": 1},
+		"per_rank": {"crit_mult_flat": 0.05, "fire_damage_mult": 0.04},
+		"text": "+5% crit damage & +4% fire damage per rank.",
+	},
+	"pyro_wildfire": {
+		"branch": "pyromancy", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(-315, -755),
+		"name": "Wildfire Reach", "max_rank": 5, "base_cost": 88, "prereqs": {"pyro_burn": 1},
+		"per_rank": {"ability_radius": 0.05, "dot_damage_mult": 0.05},
+		"text": "+5% AoE radius & +5% burn/DoT damage per rank.",
 	},
 	"fire_ray": {
 		"branch": "pyromancy", "tier": 2, "kind": "skill", "shape": "skill", "skill": "fire_ray", "pos": Vector2(-62, -735),
@@ -229,20 +281,20 @@ const NODES := {
 	"pyro_ignite_blade": {
 		"branch": "pyromancy", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(-225, -818),
 		"name": "Ignited Steel", "max_rank": 4, "base_cost": 95, "prereqs": {"ember_edge": 1, "melee_power": 1},
-		"per_rank": {"fire_damage_mult": 0.10, "melee_damage_mult": 0.10, "trigger_ember_edge_on_crit": 0.10},
-		"text": "+10% fire & melee dmg & +10% chance on crit to ignite Ember Edge per rank.",
+		"per_rank": {"fire_damage_mult": 0.04, "melee_damage_mult": 0.04, "trigger_ember_edge_on_crit": 0.04},
+		"text": "+4% fire & melee dmg & +4% chance on crit to ignite Ember Edge per rank.",
 	},
 	"pyro_nova_proc": {
-		"branch": "pyromancy", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(0, -848),
-		"name": "Living Furnace", "max_rank": 4, "base_cost": 120, "prereqs": {"pyro_ignite_blade": 1},
-		"per_rank": {"trigger_fire_nova_on_hit": 0.07, "fire_damage_mult": 0.06},
-		"text": "+7% chance on hit to erupt Flame Nova (scales with skill) & +6% fire dmg per rank.",
+		"branch": "pyromancy", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(0, -848),
+		"name": "Living Furnace", "max_rank": 4, "base_cost": 120, "prereqs": {"pyro_ignite_blade": 2},
+		"per_rank": {"trigger_fire_nova_on_hit": 0.03, "fire_damage_mult": 0.03},
+		"text": "+3% chance on hit to erupt Flame Nova (scales with skill) & +3% fire dmg per rank.",
 	},
 	"pyro_overheat": {
 		"branch": "pyromancy", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(225, -818),
 		"name": "Overheat", "max_rank": 10, "base_cost": 90, "prereqs": {"ember_edge": 1},
 		"per_rank": {"overheat_level": 1.0},
-		"text": "+5% attack speed per attack while Ember Edge is active (20s/stack). Starts at 5 max stacks (+2 max stacks/rank, 10 ranks). At max stacks, explode: take 10% max life & deal (weapon + Ember fire dmg) x rank in a huge fiery AoE.",
+		"text": "+3% attack speed per attack while Ember Edge is active (20s/stack). Starts at 5 max stacks (+2 max stacks/rank, 10 ranks). At max stacks, explode: take 10% max life & deal (weapon + Ember fire dmg) x rank in a huge fiery AoE.",
 	},
 	"fire_tornado": {
 		"branch": "pyromancy", "tier": 3, "kind": "skill", "shape": "skill", "skill": "fire_tornado", "pos": Vector2(-274, -993),
@@ -256,33 +308,39 @@ const NODES := {
 	},
 	"pyro_magma": {
 		"branch": "pyromancy", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(0, -1030),
-		"name": "Molten Heart", "max_rank": 4, "base_cost": 150, "prereqs": {"pyro_sear": 1, "pyro_burn": 1},
-		"per_rank": {"dot_damage_mult": 0.18, "skill_cd_mult": -0.05},
-		"text": "+18% burn/DoT damage & -5% skill & spell cooldown per rank.",
+		"name": "Molten Heart", "max_rank": 4, "base_cost": 150, "prereqs": {"pyro_sear": 1, "pyro_burn": 2},
+		"per_rank": {"dot_damage_mult": 0.08, "skill_cd_mult": -0.025},
+		"text": "+8% burn/DoT damage & -2.5% skill & spell cooldown per rank.",
 	},
 	"pyro_solar": {
 		"branch": "pyromancy", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(253, -1003),
 		"name": "Solar Core", "max_rank": 4, "base_cost": 165, "prereqs": {"fire_ray": 1, "pyro_cinder_ward": 1},
-		"per_rank": {"fire_damage_mult": 0.16, "ability_radius": 0.12},
-		"text": "+16% fire damage & +12% spell radius per rank.",
+		"per_rank": {"fire_damage_mult": 0.07, "ability_radius": 0.05},
+		"text": "+7% fire damage & +5% spell radius per rank.",
+	},
+	"pyro_sunforge": {
+		"branch": "pyromancy", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(355, -960),
+		"name": "Sunforge Temper", "max_rank": 4, "base_cost": 155, "prereqs": {"pyro_crucible": 1},
+		"per_rank": {"fire_damage_mult": 0.05, "crit_chance": 0.02, "max_hp_flat": 6.0},
+		"text": "+5% fire damage, +2% crit chance & +6 max life per rank.",
 	},
 	"pyro_meteor_proc": {
 		"branch": "pyromancy", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(142, -1048),
 		"name": "Starfall Brand", "max_rank": 3, "base_cost": 185, "prereqs": {"pyro_solar": 1},
-		"per_rank": {"trigger_meteor_on_crit": 0.10, "crit_mult_flat": 0.10},
-		"text": "+10% chance on crit to call Meteor (scales with skill) & +10% crit dmg per rank.",
+		"per_rank": {"trigger_meteor_on_crit": 0.04, "crit_mult_flat": 0.05},
+		"text": "+4% chance on crit to call Meteor (scales with skill) & +5% crit dmg per rank.",
 	},
 	"ks_cinder_pact": {
 		"branch": "pyromancy", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(-338, -1224),
-		"name": "Cinder Pact", "max_rank": 1, "base_cost": 380, "prereqs": {"pyro_magma": 1},
-		"per_rank": {"fire_damage_mult": 0.35, "dot_damage_mult": 0.45, "stamina_regen": -0.15},
-		"text": "KEYSTONE: +35% fire & +45% burn/DoT damage, -15% stamina recovery.",
+		"name": "Cinder Pact", "max_rank": 1, "base_cost": 380, "prereqs": {"pyro_magma": 2},
+		"per_rank": {"fire_damage_mult": 0.18, "dot_damage_mult": 0.22, "stamina_regen": -0.15},
+		"text": "KEYSTONE: +18% fire & +22% burn/DoT damage, -15% stamina recovery.",
 	},
 	"ks_glass_pyre": {
 		"branch": "pyromancy", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(-174, -1286),
-		"name": "Glass Pyre", "max_rank": 1, "base_cost": 340, "prereqs": {"fire_tornado": 1},
-		"per_rank": {"fire_damage_mult": 0.55, "max_hp_mult": -0.20},
-		"text": "KEYSTONE: +55% fire damage, -20% maximum life.",
+		"name": "Glass Pyre", "max_rank": 1, "base_cost": 340, "prereqs": {"fire_tornado": 2},
+		"per_rank": {"fire_damage_mult": 0.26, "max_hp_mult": -0.20},
+		"text": "KEYSTONE: +26% fire damage, -20% maximum life.",
 	},
 	"phoenix": {
 		"branch": "pyromancy", "tier": 4, "kind": "skill", "shape": "skill", "skill": "phoenix", "pos": Vector2(174, -1286),
@@ -291,41 +349,53 @@ const NODES := {
 	},
 	"pyromancer": {
 		"branch": "pyromancy", "tier": 4, "kind": "skill", "shape": "skill", "skill": "pyromancer", "pos": Vector2(338, -1224),
-		"name": "Pyromancer", "max_rank": 10, "base_cost": 310, "prereqs": {"meteor": 1},
+		"name": "Pyromancer", "max_rank": 10, "base_cost": 310, "prereqs": {"meteor": 2},
 		"text": "Root yourself and lob five massive burning mortars.",
 	},
 	"ks_twinflame": {
 		"branch": "pyromancy", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(0, -1270),
-		"name": "Twinflame", "max_rank": 1, "base_cost": 360, "prereqs": {"pyro_solar": 1},
-		"per_rank": {"skill_cd_mult": -0.32, "damage_taken_mult": 0.12},
-		"text": "KEYSTONE: -32% skill & spell cooldowns, +12% damage taken.",
+		"name": "Twinflame", "max_rank": 1, "base_cost": 360, "prereqs": {"pyro_solar": 2},
+		"per_rank": {"skill_cd_mult": -0.16, "damage_taken_mult": 0.14},
+		"text": "KEYSTONE: -16% skill & spell cooldowns, +14% damage taken.",
 	},
 	# =========================================================================
-	# NECROMANCY — 26 nodes
+	# NECROMANCY — 34 nodes
 	# =========================================================================
 	"necro_marrow": {
 		"branch": "necromancy", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(169, -170),
 		"name": "Cold Marrow", "max_rank": 6, "base_cost": 35, "prereqs": {},
-		"per_rank": {"crit_mult_flat": 0.12, "spell_damage_mult": 0.04},
-		"text": "+12% crit damage & +4% spell damage per rank.",
+		"per_rank": {"crit_mult_flat": 0.05, "spell_damage_mult": 0.025},
+		"text": "+5% crit damage & +2.5% spell damage per rank.",
 	},
 	"necro_leech": {
 		"branch": "necromancy", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(228, -299),
 		"name": "Grave Sip", "max_rank": 6, "base_cost": 35, "prereqs": {},
-		"per_rank": {"flat_heal_on_kill": 2.0},
-		"text": "+2 life on kill per rank.",
+		"per_rank": {"flat_heal_on_kill": 1.0},
+		"text": "+1 life on kill per rank.",
 	},
 	"bone_power": {
 		"branch": "necromancy", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(109, -265),
 		"name": "Ossuary Mastery", "max_rank": 10, "base_cost": 32, "prereqs": {},
 		"per_rank": {"ossuary_chain_cap": 1.0},
-		"text": "Automatically chain-hook tether slain ragdoll corpses to you each level (+1 corpse slot per rank, up to 10). Grants +10% spell & necromancy damage per attached corpse — resets each floor so you must drag corpses behind you for the bonus.",
+		"text": "Automatically chain-hook tether slain ragdoll corpses to you each level (+1 corpse slot per rank, up to 10). Grants +5% spell & necromancy damage per attached corpse — resets each floor so you must drag corpses behind you for the bonus.",
 	},
 	"necro_marrow_vessel": {
 		"branch": "necromancy", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(305, -217),
 		"name": "Undying Vessels", "max_rank": 8, "base_cost": 34, "prereqs": {},
-		"per_rank": {"minion_life_mult": 0.22, "minion_duration_mult": 0.10},
-		"text": "+22% minion maximum life & +10% minion duration per rank.",
+		"per_rank": {"minion_life_mult": 0.10, "minion_duration_mult": 0.05},
+		"text": "+10% minion maximum life & +5% minion duration per rank.",
+	},
+	"necro_dust": {
+		"branch": "necromancy", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(275, -110),
+		"name": "Grave Dust", "max_rank": 6, "base_cost": 30, "prereqs": {},
+		"per_rank": {"spell_damage_mult": 0.025, "dot_damage_mult": 0.03},
+		"text": "+2.5% spell damage & +3% DoT damage per rank.",
+	},
+	"necro_sinew": {
+		"branch": "necromancy", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(150, -375),
+		"name": "Bound Sinew", "max_rank": 6, "base_cost": 30, "prereqs": {},
+		"per_rank": {"minion_life_mult": 0.08, "minion_duration_mult": 0.04},
+		"text": "+8% minion life & +4% minion duration per rank.",
 	},
 	"bone_shrapnel": {
 		"branch": "necromancy", "tier": 1, "kind": "skill", "shape": "skill", "skill": "bone_shrapnel", "pos": Vector2(248, -488),
@@ -335,13 +405,31 @@ const NODES := {
 	"bone_spear": {
 		"branch": "necromancy", "tier": 1, "kind": "skill", "shape": "skill", "skill": "bone_spear", "pos": Vector2(350, -417),
 		"name": "Bone Spear", "max_rank": 10, "base_cost": 55, "prereqs": {},
-		"text": "Piercing bone shard (+18% dmg, +1 pierce & -0.14s CD/level). Default RMB on Bone Staff.",
+		"text": "Piercing bone shard (+9% dmg, +1 pierce & -0.14s CD/level). Default RMB on Bone Staff.",
 	},
 	"necro_wither": {
 		"branch": "necromancy", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(437, -328),
 		"name": "Withering Hex", "max_rank": 5, "base_cost": 78, "prereqs": {"bone_power": 1},
-		"per_rank": {"spell_damage_mult": 0.10, "dot_damage_mult": 0.12},
-		"text": "+8% spell & +10% DoT damage per rank.",
+		"per_rank": {"spell_damage_mult": 0.04, "dot_damage_mult": 0.05},
+		"text": "+4% spell & +5% DoT damage per rank.",
+	},
+	"necro_chill": {
+		"branch": "necromancy", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(530, -355),
+		"name": "Crypt Chill", "max_rank": 5, "base_cost": 50, "prereqs": {"necro_dust": 1},
+		"per_rank": {"crit_mult_flat": 0.04, "projectile_speed_mult": 0.04},
+		"text": "+4% crit damage & +4% projectile speed per rank.",
+	},
+	"necro_reap": {
+		"branch": "necromancy", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(215, -590),
+		"name": "Bone Scythe", "max_rank": 5, "base_cost": 50, "prereqs": {"necro_leech": 1},
+		"per_rank": {"flat_heal_on_kill": 1.0, "spell_damage_mult": 0.03},
+		"text": "+1 life on kill & +3% spell damage per rank.",
+	},
+	"necro_husk": {
+		"branch": "necromancy", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(390, -230),
+		"name": "Hollow Husk", "max_rank": 5, "base_cost": 50, "prereqs": {"necro_sinew": 1},
+		"per_rank": {"max_hp_flat": 6.0, "minion_life_mult": 0.06},
+		"text": "+6 max life & +6% minion life per rank.",
 	},
 	"bone_prison": {
 		"branch": "necromancy", "tier": 2, "kind": "skill", "shape": "skill", "skill": "bone_prison", "pos": Vector2(319, -665),
@@ -351,14 +439,26 @@ const NODES := {
 	"necro_grave_tactician": {
 		"branch": "necromancy", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(520, -524),
 		"name": "Grave Tactician", "max_rank": 4, "base_cost": 115, "prereqs": {"necro_wither": 1},
-		"per_rank": {"skill_cd_mult": -0.06, "spell_damage_mult": 0.08},
-		"text": "-6% skill cooldown & +8% spell damage per rank.",
+		"per_rank": {"skill_cd_mult": -0.03, "spell_damage_mult": 0.04},
+		"text": "-3% skill cooldown & +4% spell damage per rank.",
+	},
+	"necro_dirge": {
+		"branch": "necromancy", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(615, -565),
+		"name": "Funeral Dirge", "max_rank": 5, "base_cost": 90, "prereqs": {"necro_chill": 1},
+		"per_rank": {"skill_cd_mult": -0.025, "dot_damage_mult": 0.04},
+		"text": "-2.5% skill cooldown & +4% DoT damage per rank.",
+	},
+	"necro_legion_stride": {
+		"branch": "necromancy", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(465, -735),
+		"name": "Ossuary March", "max_rank": 5, "base_cost": 90, "prereqs": {"necro_husk": 1},
+		"per_rank": {"move_mult": 0.025, "minion_damage_mult": 0.06},
+		"text": "+2.5% move speed & +6% minion damage per rank.",
 	},
 	"necro_corpse_proc": {
-		"branch": "necromancy", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(425, -603),
-		"name": "Plague Detonation", "max_rank": 4, "base_cost": 120, "prereqs": {"necro_marrow": 1},
-		"per_rank": {"trigger_corpse_explosion_on_kill": 0.12, "trigger_bone_spear_on_hit": 0.06},
-		"text": "+12% chance on kill to trigger Corpse Explosion & +6% on hit to fire Bone Spear (scales with skills).",
+		"branch": "necromancy", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(425, -603),
+		"name": "Plague Detonation", "max_rank": 4, "base_cost": 120, "prereqs": {"necro_marrow": 2},
+		"per_rank": {"trigger_corpse_explosion_on_kill": 0.05, "trigger_bone_spear_on_hit": 0.03},
+		"text": "+5% chance on kill to trigger Corpse Explosion & +3% on hit to fire Bone Spear (scales with skills).",
 	},
 	"raise_dead": {
 		"branch": "necromancy", "tier": 2, "kind": "skill", "shape": "skill", "skill": "raise_dead", "pos": Vector2(353, -772),
@@ -368,8 +468,8 @@ const NODES := {
 	"necro_spire": {
 		"branch": "necromancy", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(600, -429),
 		"name": "Rattle of Spines", "max_rank": 4, "base_cost": 105, "prereqs": {"bone_spear": 1},
-		"per_rank": {"spell_damage_mult": 0.12, "crit_chance": 0.04},
-		"text": "+12% spell damage & +4% crit chance per rank.",
+		"per_rank": {"spell_damage_mult": 0.05, "crit_chance": 0.02},
+		"text": "+5% spell damage & +2% crit chance per rank.",
 	},
 	"soul_harvest": {
 		"branch": "necromancy", "tier": 2, "kind": "skill", "shape": "skill", "skill": "soul_harvest", "pos": Vector2(698, -481),
@@ -377,90 +477,96 @@ const NODES := {
 		"text": "Shoot N = level siphon links over 4 s, draining foes and flowing life & stamina back to you.",
 	},
 	"screaming_meatball": {
-		"branch": "necromancy", "tier": 2, "kind": "passive", "shape": "keystone", "pos": Vector2(545, -650),
-		"name": "The Screaming Meatball", "max_rank": 1, "base_cost": 165, "prereqs": {"bone_shrapnel": 1, "mace_velocity": 1},
+		"branch": "necromancy", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(545, -650),
+		"name": "The Screaming Meatball", "max_rank": 1, "base_cost": 280, "prereqs": {"bone_shrapnel": 2, "mace_velocity": 2},
 		"per_rank": {"screaming_meatball": 1.0},
-		"text": "KEYSTONE (2H Mace + Gravity/Necro): Swings magnetically pull foes instead of knocking them back. Slain enemies large enough weld onto your mace for 20s (+5% size & +20% blunt dmg each), intercepting enemy projectiles like a writhing meat-shield. Scroll mid-swing to yeet the entire meatball forward like a bowling ball, flattening a line before detonating into bone shrapnel.",
+		"text": "KEYSTONE (2H Mace + Gravity/Necro): Swings magnetically pull foes instead of knocking them back. Slain enemies weld onto your mace for 20s (+5% size & +20% blunt dmg each), intercepting projectiles. Scroll mid-swing to yeet the meatball forward like a bowling ball!",
 	},
 	"corpse_explosion": {
 		"branch": "necromancy", "tier": 3, "kind": "skill", "shape": "skill", "skill": "corpse_explosion", "pos": Vector2(430, -872),
 		"name": "Corpse Explosion", "max_rank": 10, "base_cost": 215, "prereqs": {"soul_harvest": 1, "raise_dead": 1},
-		"text": "Detonate fallen corpses for 45% of their former max HP.",
+		"text": "Detonate fallen corpses for 25% of their former max HP.",
 	},
 	"combo_pyro_plague": {
 		"branch": "necromancy", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(355, -955),
-		"name": "Cremation Pact", "max_rank": 3, "base_cost": 160, "prereqs": {"corpse_explosion": 1, "pyro_burn": 1},
-		"per_rank": {"dot_damage_mult": 0.20, "trigger_corpse_explosion_on_kill": 0.15, "ability_radius": 0.10},
+		"name": "Cremation Pact", "max_rank": 3, "base_cost": 160, "prereqs": {"corpse_explosion": 1, "pyro_burn": 2},
+		"per_rank": {"dot_damage_mult": 0.08, "trigger_corpse_explosion_on_kill": 0.06, "ability_radius": 0.05},
 		"combo": true, "branches": ["pyromancy", "necromancy"],
-		"text": "COMBO (Pyromancy + Necromancy): +20% DoT damage, +15% Corpse Explosion on kill & +10% blast radius per rank.",
+		"text": "COMBO (Pyromancy + Necromancy): +8% DoT damage, +6% Corpse Explosion on kill & +5% blast radius per rank.",
 	},
 	"necro_grave_proc": {
 		"branch": "necromancy", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(461, -992),
 		"name": "Grave Tide", "max_rank": 4, "base_cost": 145, "prereqs": {"necro_leech": 2},
-		"per_rank": {"trigger_raise_dead_on_kill": 0.10, "minion_damage_mult": 0.12},
-		"text": "+10% chance on kill to Raise Dead (scales with skill) & +12% minion damage per rank.",
+		"per_rank": {"trigger_raise_dead_on_kill": 0.04, "minion_damage_mult": 0.06},
+		"text": "+4% chance on kill to Raise Dead (scales with skill) & +6% minion damage per rank.",
 	},
 	"immolated_creations": {
-		"branch": "necromancy", "tier": 3, "kind": "passive", "shape": "keystone", "pos": Vector2(628, -748),
-		"name": "Immolated Creations", "max_rank": 1, "base_cost": 225, "prereqs": {"necro_marrow_vessel": 1, "pyro_burn": 1},
-		"per_rank": {"minion_immolation": 0.20},
-		"text": "KEYSTONE: Your minions (Demon, The Bois, Skeletons, etc.) blaze with fire, burning nearby enemies for 20% of their max life per second. Scales with Fire Damage, Damage over Time, and AoE Radius.",
+		"branch": "necromancy", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(628, -748),
+		"name": "Immolated Creations", "max_rank": 1, "base_cost": 280, "prereqs": {"necro_marrow_vessel": 2, "pyro_burn": 2},
+		"per_rank": {"minion_immolation": 0.12},
+		"text": "KEYSTONE: Your minions (Demon, The Bois, Skeletons, etc.) blaze with fire, burning nearby enemies for 12% of their max life per second. Scales with Fire Damage, Damage over Time, and AoE Radius.",
 	},
 	"necro_rupture": {
 		"branch": "necromancy", "tier": 3, "kind": "passive", "shape": "minor", "pos": Vector2(897, -622),
 		"name": "Marrow Burst", "max_rank": 5, "base_cost": 140, "prereqs": {"bone_prison": 1, "necro_wither": 1},
-		"per_rank": {"ability_radius": 0.10, "dot_damage_mult": 0.12},
-		"text": "+10% spell area & +12% DoT damage per rank.",
+		"per_rank": {"ability_radius": 0.05, "dot_damage_mult": 0.05},
+		"text": "+5% spell area & +5% DoT damage per rank.",
+	},
+	"necro_catacomb": {
+		"branch": "necromancy", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(835, -735),
+		"name": "Catacomb Ward", "max_rank": 4, "base_cost": 155, "prereqs": {"necro_dirge": 1},
+		"per_rank": {"damage_taken_mult": -0.02, "spell_damage_mult": 0.05, "minion_life_mult": 0.08},
+		"text": "-2% damage taken, +5% spell damage & +8% minion life per rank.",
 	},
 	"necro_lord_banner": {
 		"branch": "necromancy", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(700, -834),
 		"name": "Pale Legion", "max_rank": 4, "base_cost": 175, "prereqs": {"raise_dead": 1, "necro_grave_tactician": 1},
-		"per_rank": {"damage_mult": 0.10, "max_hp_flat": 18.0, "minion_damage_mult": 0.20, "minion_duration_mult": 0.15, "minion_life_mult": 0.25},
-		"text": "+20% minion damage, +25% minion life, +15% minion duration, +10% all damage & +18 max life per rank.",
+		"per_rank": {"damage_mult": 0.04, "max_hp_flat": 10.0, "minion_damage_mult": 0.09, "minion_duration_mult": 0.07, "minion_life_mult": 0.10},
+		"text": "+9% minion damage, +10% minion life, +7% minion duration, +4% all damage & +10 max life per rank.",
 	},
 	"necro_blood_veil": {
 		"branch": "necromancy", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(790, -572),
-		"name": "Shroud of Ash", "max_rank": 4, "base_cost": 160, "prereqs": {"necro_leech": 1},
-		"per_rank": {"dodge_chance": 0.04, "damage_wounded": 0.14},
-		"text": "+4% dodge chance & +14% damage below half life per rank.",
+		"name": "Shroud of Ash", "max_rank": 4, "base_cost": 160, "prereqs": {"necro_leech": 2},
+		"per_rank": {"dodge_chance": 0.02, "damage_wounded": 0.06},
+		"text": "+2% dodge chance & +6% damage below half life per rank.",
 	},
 	"ks_bone_sovereign": {
 		"branch": "necromancy", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(528, -1155),
-		"name": "Bone Sovereign", "max_rank": 1, "base_cost": 370, "prereqs": {"necro_lord_banner": 1},
-		"per_rank": {"spell_damage_mult": 0.35, "minion_damage_mult": 0.40, "minion_life_mult": 0.45, "minion_duration_mult": 0.35, "damage_taken_mult": -0.10, "move_mult": -0.12},
-		"text": "KEYSTONE: +40% minion damage, +45% minion life, +35% minion duration, +35% spell damage, -10% damage taken, -12% move speed.",
+		"name": "Bone Sovereign", "max_rank": 1, "base_cost": 370, "prereqs": {"necro_lord_banner": 2},
+		"per_rank": {"spell_damage_mult": 0.18, "minion_damage_mult": 0.20, "minion_life_mult": 0.22, "minion_duration_mult": 0.18, "damage_taken_mult": -0.06, "move_mult": -0.12},
+		"text": "KEYSTONE: +20% minion damage, +22% minion life, +18% minion duration, +18% spell damage, -6% damage taken, -12% move speed.",
 	},
 	"necro_soul_crown": {
 		"branch": "necromancy", "tier": 4, "kind": "passive", "shape": "notable", "pos": Vector2(960, -873),
-		"name": "Deathspeaker", "max_rank": 3, "base_cost": 265, "prereqs": {"corpse_explosion": 1},
-		"per_rank": {"spell_damage_mult": 0.18, "all_skills": 1.0},
-		"text": "+18% spell damage & +1 to all skills per rank.",
+		"name": "Deathspeaker", "max_rank": 2, "base_cost": 265, "prereqs": {"corpse_explosion": 2},
+		"per_rank": {"spell_damage_mult": 0.08, "all_skills": 1.0},
+		"text": "+8% spell damage & +1 to all skills per rank.",
 	},
 	"ks_lich_bargain": {
 		"branch": "necromancy", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(693, -1097),
-		"name": "Lich's Bargain", "max_rank": 1, "base_cost": 360, "prereqs": {"necro_spire": 1},
-		"per_rank": {"spell_damage_mult": 0.60, "all_skills": 1.0, "max_hp_mult": -0.25},
-		"text": "KEYSTONE: +60% spell damage, +1 to all skills, -25% max life.",
+		"name": "Lich's Bargain", "max_rank": 1, "base_cost": 360, "prereqs": {"necro_spire": 2},
+		"per_rank": {"spell_damage_mult": 0.28, "all_skills": 1.0, "max_hp_mult": -0.25},
+		"text": "KEYSTONE: +28% spell damage, +1 to all skills, -25% max life.",
 	},
 	"ks_reapers_toll": {
 		"branch": "necromancy", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(816, -973),
-		"name": "Reaper's Toll", "max_rank": 1, "base_cost": 340, "prereqs": {"necro_blood_veil": 1},
-		"per_rank": {"flat_heal_on_kill": 6.0, "damage_wounded": 0.30, "max_hp_mult": -0.15},
-		"text": "KEYSTONE: +6 life on kill, +30% damage below half life, -15% max life.",
+		"name": "Reaper's Toll", "max_rank": 1, "base_cost": 340, "prereqs": {"necro_blood_veil": 2},
+		"per_rank": {"flat_heal_on_kill": 3.0, "damage_wounded": 0.16, "max_hp_mult": -0.15},
+		"text": "KEYSTONE: +3 life on kill, +16% damage below half life, -15% max life.",
 	},
 	"summon_demon": {
 		"branch": "necromancy", "tier": 4, "kind": "skill", "shape": "keystone", "skill": "summon_demon", "pos": Vector2(1046, -721),
-		"name": "Summon Demon", "max_rank": 10, "base_cost": 320, "prereqs": {"corpse_explosion": 1},
-		"text": "KEYSTONE SKILL: Summon a horned crimson Dreadlord wielding a blazing fire greatsword for 30 s (+4 s, +18% cleave dmg & +15% HP/level).",
+		"name": "Summon Demon", "max_rank": 10, "base_cost": 320, "prereqs": {"corpse_explosion": 2},
+		"text": "KEYSTONE SKILL: Summon a horned crimson Dreadlord wielding a blazing fire greatsword for 30 s (+4 s, +16% cleave dmg & +12% HP/level).",
 	},
 	# =========================================================================
-	# MARKSMAN — 25 nodes
+	# MARKSMAN & ASSASSIN — 40 nodes
 	# =========================================================================
 	"ranged_power": {
 		"branch": "marksman", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(285, 45),
 		"name": "Deadeye", "max_rank": 10, "base_cost": 32, "prereqs": {},
-		"per_rank": {"arrow_damage_mult": 0.10},
-		"text": "+10% bow & projectile damage per rank.",
+		"per_rank": {"arrow_damage_mult": 0.04},
+		"text": "+4% bow & projectile damage per rank.",
 	},
 	"extra_jump": {
 		"branch": "marksman", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(265, -113),
@@ -471,42 +577,114 @@ const NODES := {
 	"mark_quickdraw": {
 		"branch": "marksman", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(353, -44),
 		"name": "Quickdraw", "max_rank": 6, "base_cost": 35, "prereqs": {},
-		"per_rank": {"bow_draw_mult": 0.08, "attack_mult": 0.03},
-		"text": "+8% bow draw speed & +3% attack speed per rank.",
+		"per_rank": {"bow_draw_mult": 0.04, "attack_mult": 0.015},
+		"text": "+4% bow draw speed & +1.5% attack speed per rank.",
+	},
+	"mark_fletch": {
+		"branch": "marksman", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(390, 65),
+		"name": "Fletched Shafts", "max_rank": 6, "base_cost": 30, "prereqs": {},
+		"per_rank": {"projectile_speed_mult": 0.05, "arrow_damage_mult": 0.025},
+		"text": "+5% projectile speed & +2.5% arrow damage per rank.",
+	},
+	"mark_keen": {
+		"branch": "marksman", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(455, -110),
+		"name": "Hunter's Sight", "max_rank": 6, "base_cost": 30, "prereqs": {},
+		"per_rank": {"crit_chance": 0.015, "damage_far_mult": 0.04},
+		"text": "+1.5% crit chance & +4% far-range damage per rank.",
 	},
 	"assassin_poise": {
 		"branch": "assassin", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(400, -150),
 		"name": "Silent Fang", "max_rank": 6, "base_cost": 35, "prereqs": {},
-		"per_rank": {"damage_close_mult": 0.08, "crit_chance": 0.03},
-		"text": "+8% close-range damage & +3% crit chance per rank.",
+		"per_rank": {"damage_close_mult": 0.04, "crit_chance": 0.015},
+		"text": "+4% close-range damage & +1.5% crit chance per rank.",
+	},
+	"asn_step": {
+		"branch": "assassin", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(450, -35),
+		"name": "Soft Soles", "max_rank": 6, "base_cost": 30, "prereqs": {},
+		"per_rank": {"move_mult": 0.025, "dodge_chance": 0.015},
+		"text": "+2.5% move speed & +1.5% dodge chance per rank.",
+	},
+	"asn_nick": {
+		"branch": "assassin", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(525, -115),
+		"name": "Poisoned Nick", "max_rank": 6, "base_cost": 30, "prereqs": {},
+		"per_rank": {"dot_damage_mult": 0.04, "crit_chance": 0.015},
+		"text": "+4% bleed/DoT damage & +1.5% crit chance per rank.",
 	},
 	"fan_of_knives": {
 		"branch": "assassin", "tier": 1, "kind": "skill", "shape": "skill", "skill": "fan_of_knives", "pos": Vector2(490, -229),
 		"name": "Fan of Knives", "max_rank": 10, "base_cost": 60, "prereqs": {},
 		"text": "Launch a circle of high-crit thrown knives.",
 	},
+	"asn_feint": {
+		"branch": "assassin", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(610, -260),
+		"name": "Feint Footwork", "max_rank": 5, "base_cost": 50, "prereqs": {"asn_step": 1},
+		"per_rank": {"dodge_chance": 0.025, "damage_close_mult": 0.04},
+		"text": "+2.5% dodge chance & +4% close-range damage per rank.",
+	},
+	"asn_wrist": {
+		"branch": "assassin", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(620, -145),
+		"name": "Flick of the Wrist", "max_rank": 5, "base_cost": 50, "prereqs": {"asn_nick": 1},
+		"per_rank": {"attack_mult": 0.025, "crit_mult_flat": 0.04},
+		"text": "+2.5% attack speed & +4% crit damage per rank.",
+	},
 	"mark_pierce": {
 		"branch": "marksman", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(570, -151),
 		"name": "Piercing Velocity", "max_rank": 3, "base_cost": 80, "prereqs": {"mark_quickdraw": 1},
-		"per_rank": {"pierce": 1.0, "projectile_speed_mult": 0.10},
-		"text": "+1 projectile pierce & +10% projectile speed per rank.",
+		"per_rank": {"pierce": 1.0, "projectile_speed_mult": 0.05},
+		"text": "+1 projectile pierce & +5% projectile speed per rank.",
 	},
 	"mark_steady": {
 		"branch": "marksman", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(532, -46),
 		"name": "Steady Aim", "max_rank": 5, "base_cost": 55, "prereqs": {"mark_quickdraw": 1},
-		"per_rank": {"damage_planted_mult": 0.10, "crit_chance": 0.03},
-		"text": "+10% damage standing still & +3% crit chance per rank.",
+		"per_rank": {"damage_planted_mult": 0.05, "crit_chance": 0.015},
+		"text": "+5% damage standing still & +1.5% crit chance per rank.",
+	},
+	"mark_brace": {
+		"branch": "marksman", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(565, -260),
+		"name": "Bowstring Wax", "max_rank": 5, "base_cost": 50, "prereqs": {"mark_keen": 1},
+		"per_rank": {"bow_draw_mult": 0.04, "stamina_regen": 0.03},
+		"text": "+4% bow draw speed & +3% stamina recovery per rank.",
+	},
+	"mark_footwork": {
+		"branch": "marksman", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(490, 130),
+		"name": "Scout Footwork", "max_rank": 5, "base_cost": 50, "prereqs": {"mark_fletch": 1},
+		"per_rank": {"move_mult": 0.025, "damage_moving": 0.04},
+		"text": "+2.5% move speed & +4% damage while moving per rank.",
+	},
+	"mark_barbed": {
+		"branch": "marksman", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(655, 135),
+		"name": "Barbed Broadheads", "max_rank": 5, "base_cost": 52, "prereqs": {"ranged_power": 1},
+		"per_rank": {"dot_damage_mult": 0.05, "arrow_damage_mult": 0.03},
+		"text": "+5% bleed/DoT damage & +3% arrow damage per rank.",
 	},
 	"move_haste": {
 		"branch": "marksman", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(580, 55),
 		"name": "Windstep", "max_rank": 8, "base_cost": 45, "prereqs": {"extra_jump": 1},
-		"per_rank": {"move_mult": 0.06},
-		"text": "+6% movement speed per rank.",
+		"per_rank": {"move_mult": 0.03},
+		"text": "+3% movement speed per rank.",
 	},
 	"ambush": {
 		"branch": "assassin", "tier": 2, "kind": "skill", "shape": "skill", "skill": "ambush", "pos": Vector2(712, -189),
 		"name": "Ambush", "max_rank": 10, "base_cost": 110, "prereqs": {"fan_of_knives": 1},
 		"text": "Turn invisible and strike from behind for 200% damage.",
+	},
+	"asn_cloak": {
+		"branch": "assassin", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(880, -310),
+		"name": "Dusk Cloak", "max_rank": 5, "base_cost": 88, "prereqs": {"asn_feint": 1},
+		"per_rank": {"dodge_chance": 0.025, "damage_taken_mult": -0.02},
+		"text": "+2.5% dodge chance & -2% damage taken per rank.",
+	},
+	"asn_artery": {
+		"branch": "assassin", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(945, -185),
+		"name": "Arterial Cut", "max_rank": 5, "base_cost": 88, "prereqs": {"asn_wrist": 1},
+		"per_rank": {"dot_damage_mult": 0.05, "damage_close_mult": 0.05},
+		"text": "+5% bleed/DoT damage & +5% close-range damage per rank.",
+	},
+	"asn_viper": {
+		"branch": "assassin", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(1015, -310),
+		"name": "Viper Reflex", "max_rank": 4, "base_cost": 150, "prereqs": {"asn_artery": 1, "asn_cloak": 1},
+		"per_rank": {"crit_chance": 0.025, "crit_mult_flat": 0.06, "move_mult": 0.025},
+		"text": "+2.5% crit chance, +6% crit damage & +2.5% move speed per rank.",
 	},
 	"arrow_rain": {
 		"branch": "marksman", "tier": 1, "kind": "skill", "shape": "skill", "skill": "arrow_rain", "pos": Vector2(734, -67),
@@ -516,7 +694,7 @@ const NODES := {
 	"barrage": {
 		"branch": "marksman", "tier": 1, "kind": "skill", "shape": "skill", "skill": "barrage", "pos": Vector2(735, 57),
 		"name": "Barrage", "max_rank": 10, "base_cost": 115, "prereqs": {},
-		"text": "Fire a bow machine gun of 12+ rapid arrows with usable spread at 40% dmg (+2 arrows & -5% dmg penalty per level).",
+		"text": "Fire a bow machine gun of 10+ rapid arrows with tight spread at 26% dmg (+1 arrow & +3% weapon dmg per level).",
 	},
 	"grapple_hook": {
 		"branch": "assassin", "tier": 2, "kind": "skill", "shape": "skill", "skill": "grapple_hook", "pos": Vector2(766, -364),
@@ -526,26 +704,38 @@ const NODES := {
 	"mark_ricochet": {
 		"branch": "marksman", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(820, -221),
 		"name": "Ricochet Craft", "max_rank": 3, "base_cost": 110, "prereqs": {"mark_pierce": 1},
-		"per_rank": {"ricochet": 1.0, "arrow_damage_mult": 0.06},
-		"text": "+1 arrow ricochet bounce & +6% arrow damage per rank.",
+		"per_rank": {"ricochet": 1.0, "arrow_damage_mult": 0.03},
+		"text": "+1 arrow ricochet bounce & +3% arrow damage per rank.",
+	},
+	"mark_quiver": {
+		"branch": "marksman", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(815, 195),
+		"name": "Deep Quiver", "max_rank": 5, "base_cost": 88, "prereqs": {"mark_barbed": 1},
+		"per_rank": {"attack_mult": 0.025, "arrow_damage_mult": 0.04},
+		"text": "+2.5% attack speed & +4% arrow damage per rank.",
+	},
+	"mark_breeze": {
+		"branch": "marksman", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(775, -345),
+		"name": "Tailwind Aim", "max_rank": 5, "base_cost": 88, "prereqs": {"mark_brace": 1},
+		"per_rank": {"projectile_speed_mult": 0.06, "crit_mult_flat": 0.05},
+		"text": "+6% projectile speed & +5% crit damage per rank.",
 	},
 	"mark_shadow": {
 		"branch": "assassin", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(846, -72),
 		"name": "Shadow Stride", "max_rank": 5, "base_cost": 85, "prereqs": {"fan_of_knives": 1},
-		"per_rank": {"dodge_chance": 0.05, "move_mult": 0.04},
-		"text": "+5% dodge chance & +4% move speed per rank.",
+		"per_rank": {"dodge_chance": 0.025, "move_mult": 0.02},
+		"text": "+2.5% dodge chance & +2% move speed per rank.",
 	},
 	"mark_spellshot": {
-		"branch": "marksman", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(845, 80),
-		"name": "Spellshot Quiver", "max_rank": 4, "base_cost": 115, "prereqs": {"ranged_power": 1, "cast_haste": 1},
-		"per_rank": {"trigger_fireball_on_hit": 0.08, "trigger_bone_spear_on_hit": 0.06},
-		"text": "+8% chance on hit to cast Fireball & +6% to cast Bone Spear (scales with skill levels).",
+		"branch": "marksman", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(845, 80),
+		"name": "Spellshot Quiver", "max_rank": 4, "base_cost": 115, "prereqs": {"ranged_power": 2, "cast_haste": 2},
+		"per_rank": {"trigger_fireball_on_hit": 0.035, "trigger_bone_spear_on_hit": 0.03},
+		"text": "+3.5% chance on hit to cast Fireball & +3% to cast Bone Spear (scales with skill levels).",
 	},
 	"a10_warthog": {
-		"branch": "marksman", "tier": 2, "kind": "passive", "shape": "keystone", "pos": Vector2(672, -305),
-		"name": "The Medieval A-10 Warthog", "max_rank": 1, "base_cost": 165, "prereqs": {"mark_quickdraw": 1, "pyro_spark": 1},
-		"per_rank": {"a10_warthog": 1.0, "fire_damage_mult": 0.15},
-		"text": "KEYSTONE (Bow + Recoil/Fire): Every arrow blasts you backward with jet-engine recoil, infuses fiery afterburner damage, and scales damage directly with your movement speed (+12% dmg/m/s + railgun pierce at high speed). Scroll to Full-Auto Mag Dump: cuts gravity to near-zero for 2s and fires 20 arrows in 0.5s!",
+		"branch": "marksman", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(672, -305),
+		"name": "The Medieval A-10 Warthog", "max_rank": 1, "base_cost": 280, "prereqs": {"mark_quickdraw": 2, "pyro_spark": 2},
+		"per_rank": {"a10_warthog": 1.0, "fire_damage_mult": 0.08},
+		"text": "KEYSTONE (Bow + Recoil/Fire): Every arrow blasts you backward with jet-engine recoil, infuses fiery afterburner damage, and scales damage with movement speed. Scroll to Full-Auto Mag Dump!",
 	},
 	"big_arrow": {
 		"branch": "marksman", "tier": 3, "kind": "skill", "shape": "skill", "skill": "big_arrow", "pos": Vector2(890, -399),
@@ -555,8 +745,14 @@ const NODES := {
 	"mark_eagle": {
 		"branch": "marksman", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(987, -465),
 		"name": "Eagle Eye", "max_rank": 5, "base_cost": 145, "prereqs": {"barrage": 1},
-		"per_rank": {"damage_far_mult": 0.14, "crit_chance": 0.03},
-		"text": "+14% far-range damage & +3% crit chance per rank.",
+		"per_rank": {"damage_far_mult": 0.06, "crit_chance": 0.015},
+		"text": "+6% far-range damage & +1.5% crit chance per rank.",
+	},
+	"mark_hawk": {
+		"branch": "marksman", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(1070, -320),
+		"name": "Hawk's Perch", "max_rank": 4, "base_cost": 150, "prereqs": {"mark_breeze": 1},
+		"per_rank": {"damage_far_mult": 0.06, "crit_chance": 0.02, "bow_draw_mult": 0.04},
+		"text": "+6% far-range damage, +2% crit chance & +4% bow draw speed per rank.",
 	},
 	"fly": {
 		"branch": "marksman", "tier": 3, "kind": "skill", "shape": "skill", "skill": "fly", "pos": Vector2(962, -170),
@@ -565,167 +761,215 @@ const NODES := {
 	},
 	"combo_shadow_reaper": {
 		"branch": "assassin", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(884, -511),
-		"name": "Grave Ambush", "max_rank": 3, "base_cost": 165, "prereqs": {"ambush": 1, "necro_leech": 1},
-		"per_rank": {"crit_mult_flat": 0.20, "trigger_bone_spear_on_hit": 0.10, "flat_heal_on_kill": 3.0},
+		"name": "Grave Ambush", "max_rank": 3, "base_cost": 165, "prereqs": {"ambush": 1, "necro_leech": 2},
+		"per_rank": {"crit_mult_flat": 0.09, "trigger_bone_spear_on_hit": 0.04, "flat_heal_on_kill": 1.5},
 		"combo": true, "branches": ["assassin", "necromancy"],
-		"text": "COMBO (Assassin + Necromancy): +20% crit damage, +10% Bone Spear on hit & +3 life on kill per rank.",
+		"text": "COMBO (Assassin + Necromancy): +9% crit damage, +4% Bone Spear on hit & +1.5 life on kill per rank.",
 	},
 	"ks_nightblade": {
 		"branch": "assassin", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(1140, -390),
-		"name": "Nightblade's Vow", "max_rank": 1, "base_cost": 360, "prereqs": {"mark_shadow": 1},
-		"per_rank": {"damage_close_mult": 0.45, "crit_mult_flat": 0.35, "dodge_chance": 0.14, "max_hp_mult": -0.15},
-		"text": "KEYSTONE: +45% close-range dmg, +35% crit dmg, +14% dodge chance, -15% max life.",
+		"name": "Nightblade's Vow", "max_rank": 1, "base_cost": 360, "prereqs": {"mark_shadow": 2},
+		"per_rank": {"damage_close_mult": 0.22, "crit_mult_flat": 0.18, "dodge_chance": 0.08, "max_hp_mult": -0.15},
+		"text": "KEYSTONE: +22% close-range dmg, +18% crit dmg, +8% dodge chance, -15% max life.",
 	},
 	"mark_apex_feather": {
 		"branch": "marksman", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(971, 64),
-		"name": "Quicksilver Draw", "max_rank": 4, "base_cost": 140, "prereqs": {"mark_steady": 1},
-		"per_rank": {"bow_draw_mult": 0.10, "extra_attack_chance": 0.06},
-		"text": "+10% bow draw speed & +6% extra shot chance per rank.",
+		"name": "Quicksilver Draw", "max_rank": 4, "base_cost": 140, "prereqs": {"mark_steady": 2},
+		"per_rank": {"bow_draw_mult": 0.05, "extra_attack_chance": 0.03},
+		"text": "+5% bow draw speed & +3% extra shot chance per rank.",
 	},
 	"mark_rain_proc": {
 		"branch": "marksman", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(1072, -189),
 		"name": "Skyfall Quiver", "max_rank": 4, "base_cost": 160, "prereqs": {"mark_ricochet": 1},
-		"per_rank": {"trigger_arrow_rain_on_hit": 0.06, "trigger_fan_knives_on_hit": 0.06},
-		"text": "+6% chance on hit to call Arrow Rain & +6% to burst Fan of Knives (scales with skill levels).",
+		"per_rank": {"trigger_arrow_rain_on_hit": 0.03, "trigger_fan_knives_on_hit": 0.03},
+		"text": "+3% chance on hit to call Arrow Rain & +3% to burst Fan of Knives (scales with skill levels).",
 	},
 	"mark_volley": {
 		"branch": "marksman", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(1090, 97),
-		"name": "Volley Fletcher", "max_rank": 3, "base_cost": 185, "prereqs": {"arrow_rain": 1, "mark_ricochet": 1},
-		"per_rank": {"split_shots": 1.0, "arrow_damage_mult": 0.05},
-		"text": "+1 additional arrow & +5% arrow damage per rank.",
+		"name": "Volley Fletcher", "max_rank": 2, "base_cost": 185, "prereqs": {"arrow_rain": 1, "mark_ricochet": 1},
+		"per_rank": {"split_shots": 1.0, "arrow_damage_mult": 0.025},
+		"text": "+1 additional arrow & +2.5% arrow damage per rank.",
 	},
 	"ks_sniper": {
 		"branch": "marksman", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(1147, -545),
-		"name": "Sniper's Vow", "max_rank": 1, "base_cost": 360, "prereqs": {"big_arrow": 1},
-		"per_rank": {"damage_far_mult": 0.50, "crit_mult_flat": 0.35, "damage_close_mult": -0.15},
-		"text": "KEYSTONE: +50% far dmg, +35% crit dmg, -15% close-range dmg.",
+		"name": "Sniper's Vow", "max_rank": 1, "base_cost": 360, "prereqs": {"big_arrow": 2},
+		"per_rank": {"damage_far_mult": 0.24, "crit_mult_flat": 0.18, "damage_close_mult": -0.15},
+		"text": "KEYSTONE: +24% far dmg, +18% crit dmg, -15% close-range dmg.",
 	},
 	"ks_storm_shafts": {
 		"branch": "marksman", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(1251, -221),
 		"name": "Storm of Shafts", "max_rank": 1, "base_cost": 390, "prereqs": {"mark_volley": 1},
-		"per_rank": {"split_shots": 2.0, "attack_mult": 0.22, "damage_mult": -0.12},
-		"text": "KEYSTONE: +2 additional arrows, +22% attack speed, -12% global dmg.",
+		"per_rank": {"split_shots": 1.0, "attack_mult": 0.10, "damage_mult": -0.14},
+		"text": "KEYSTONE: +1 additional arrow, +10% attack speed, -14% global dmg.",
 	},
 	"ks_windrider": {
 		"branch": "marksman", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(1264, 120),
 		"name": "Windrider", "max_rank": 1, "base_cost": 350, "prereqs": {"fly": 1},
-		"per_rank": {"air_jumps": 2.0, "move_mult": 0.16, "dodge_chance": 0.12},
-		"text": "KEYSTONE: +2 air jumps, +16% move speed, +12% dodge chance.",
+		"per_rank": {"air_jumps": 1.0, "move_mult": 0.10, "dodge_chance": 0.07},
+		"text": "KEYSTONE: +1 air jump, +10% move speed, +7% dodge chance.",
 	},
 	# =========================================================================
-	# DUAL_WIELD — 14 nodes
+	# DUAL_WIELD — 20 nodes
 	# =========================================================================
 	"dual_wield": {
 		"branch": "dual_wield", "tier": 0, "kind": "passive", "shape": "notable", "pos": Vector2(267, 155),
 		"name": "Dual Wield", "max_rank": 1, "base_cost": 45, "prereqs": {},
-		"per_rank": {"dual_wield_unlock": 1.0, "attack_mult": 0.06},
-		"text": "UNLOCK: Wield ANY two one-handed weapons (swords, axes, daggers, clubs — no two-handers). +6% attack speed.",
+		"per_rank": {"dual_wield_unlock": 1.0, "attack_mult": 0.03},
+		"text": "UNLOCK: Wield ANY two one-handed weapons (swords, axes, daggers, clubs — no two-handers). +3% attack speed.",
+	},
+	"dw_grip": {
+		"branch": "dual_wield", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(365, 220),
+		"name": "Balanced Hilts", "max_rank": 6, "base_cost": 32, "prereqs": {},
+		"per_rank": {"attack_mult": 0.02, "offhand_damage_mult": 0.04},
+		"text": "+2% attack speed & +4% off-hand damage per rank.",
 	},
 	"dw_offhand_power": {
 		"branch": "dual_wield", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(472, 272),
 		"name": "Ambidextrous", "max_rank": 6, "base_cost": 55, "prereqs": {"dual_wield": 1},
-		"per_rank": {"offhand_damage_mult": 0.16, "crit_chance": 0.04},
-		"text": "+16% off-hand weapon damage & +4% crit chance per rank.",
+		"per_rank": {"offhand_damage_mult": 0.08, "crit_chance": 0.02},
+		"text": "+8% off-hand weapon damage & +2% crit chance per rank.",
 	},
 	"dw_splash": {
 		"branch": "dual_wield", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(416, 377),
 		"name": "Cross-Slash Splash", "max_rank": 5, "base_cost": 65, "prereqs": {"dual_wield": 1},
-		"per_rank": {"melee_splash_pct": 0.22, "melee_damage_mult": 0.06},
-		"text": "Melee hits erupt a cross-slash splashing +22% dmg to all nearby foes & +6% melee dmg per rank.",
+		"per_rank": {"melee_splash_pct": 0.10, "melee_damage_mult": 0.03},
+		"text": "Melee hits erupt a cross-slash splashing +10% dmg to nearby foes & +3% melee dmg per rank.",
 	},
 	"dw_flurry": {
 		"branch": "dual_wield", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(523, 151),
 		"name": "Relentless Twins", "max_rank": 6, "base_cost": 60, "prereqs": {"dual_wield": 1},
-		"per_rank": {"extra_attack_chance": 0.09, "attack_mult": 0.04},
-		"text": "+9% extra swing chance & +4% attack speed per rank.",
+		"per_rank": {"extra_attack_chance": 0.04, "attack_mult": 0.02},
+		"text": "+4% extra swing chance & +2% attack speed per rank.",
+	},
+	"dw_parry": {
+		"branch": "dual_wield", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(575, 290),
+		"name": "Crossed Guard", "max_rank": 5, "base_cost": 50, "prereqs": {"dw_grip": 1},
+		"per_rank": {"damage_taken_mult": -0.02, "attack_mult": 0.025},
+		"text": "-2% damage taken & +2.5% attack speed per rank.",
+	},
+	"dw_tempo": {
+		"branch": "dual_wield", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(510, 420),
+		"name": "Twin Cadence", "max_rank": 5, "base_cost": 50, "prereqs": {"dw_grip": 1},
+		"per_rank": {"move_mult": 0.025, "offhand_damage_mult": 0.04},
+		"text": "+2.5% move speed & +4% off-hand damage per rank.",
+	},
+	"dw_shears": {
+		"branch": "dual_wield", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(855, 360),
+		"name": "Scissor Cut", "max_rank": 5, "base_cost": 90, "prereqs": {"dw_parry": 1},
+		"per_rank": {"melee_damage_mult": 0.04, "crit_mult_flat": 0.05},
+		"text": "+4% melee damage & +5% crit damage per rank.",
+	},
+	"dw_momentum": {
+		"branch": "dual_wield", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(745, 535),
+		"name": "Whirl Momentum", "max_rank": 5, "base_cost": 90, "prereqs": {"dw_tempo": 1},
+		"per_rank": {"damage_moving": 0.05, "attack_mult": 0.025},
+		"text": "+5% damage while moving & +2.5% attack speed per rank.",
 	},
 	"dw_fire_proc": {
-		"branch": "dual_wield", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(742, 344),
-		"name": "Blazing Twins", "max_rank": 4, "base_cost": 120, "prereqs": {"dual_wield": 1, "pyro_spark": 1},
-		"per_rank": {"trigger_fire_nova_on_hit": 0.07, "flat_heal_on_kill": 2.0},
-		"text": "+7% chance on hit to erupt Flame Nova (scales with skill) & +2 life on kill per rank.",
+		"branch": "dual_wield", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(742, 344),
+		"name": "Blazing Twins", "max_rank": 4, "base_cost": 120, "prereqs": {"dual_wield": 1, "pyro_spark": 2},
+		"per_rank": {"trigger_fire_nova_on_hit": 0.03, "flat_heal_on_kill": 1.0},
+		"text": "+3% chance on hit to erupt Flame Nova (scales with skill) & +1 life on kill per rank.",
 	},
 	"dw_knives_proc": {
-		"branch": "dual_wield", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(646, 455),
-		"name": "Dagger Storm", "max_rank": 4, "base_cost": 115, "prereqs": {"dw_offhand_power": 1, "fan_of_knives": 1},
-		"per_rank": {"trigger_fan_knives_on_hit": 0.07, "crit_mult_flat": 0.12},
-		"text": "+7% chance on hit to burst Fan of Knives (scales with skill) & +12% crit dmg per rank.",
+		"branch": "dual_wield", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(646, 455),
+		"name": "Dagger Storm", "max_rank": 4, "base_cost": 115, "prereqs": {"dw_offhand_power": 2, "fan_of_knives": 1},
+		"per_rank": {"trigger_fan_knives_on_hit": 0.03, "crit_mult_flat": 0.05},
+		"text": "+3% chance on hit to burst Fan of Knives (scales with skill) & +5% crit dmg per rank.",
 	},
 	"dw_axe_proc": {
-		"branch": "dual_wield", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(765, 199),
-		"name": "Spinning Fang", "max_rank": 4, "base_cost": 120, "prereqs": {"dw_splash": 1},
-		"per_rank": {"trigger_whirling_axe_on_hit": 0.08, "melee_damage_mult": 0.08},
-		"text": "+8% chance on melee hit to hurl Whirling Axe (scales with skill) & +8% melee dmg per rank.",
+		"branch": "dual_wield", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(765, 199),
+		"name": "Spinning Fang", "max_rank": 4, "base_cost": 120, "prereqs": {"dw_splash": 2},
+		"per_rank": {"trigger_whirling_axe_on_hit": 0.035, "melee_damage_mult": 0.04},
+		"text": "+3.5% chance on melee hit to hurl Whirling Axe (scales with skill) & +4% melee dmg per rank.",
 	},
 	"dw_whirlwind_proc": {
-		"branch": "dual_wield", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(574, 583),
-		"name": "Twin Tempest", "max_rank": 4, "base_cost": 130, "prereqs": {"dw_flurry": 1},
-		"per_rank": {"trigger_whirlwind_on_hit": 0.06, "attack_mult": 0.05},
-		"text": "+6% chance on melee hit to cast Bladestorm (scales with skill) & +5% attack speed per rank.",
+		"branch": "dual_wield", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(574, 583),
+		"name": "Twin Tempest", "max_rank": 4, "base_cost": 130, "prereqs": {"dw_flurry": 2},
+		"per_rank": {"trigger_whirlwind_on_hit": 0.025, "attack_mult": 0.025},
+		"text": "+2.5% chance on melee hit to cast Bladestorm (scales with skill) & +2.5% attack speed per rank.",
+	},
+	"dw_frenzy": {
+		"branch": "dual_wield", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(915, 515),
+		"name": "Twin Edge Mastery", "max_rank": 4, "base_cost": 150, "prereqs": {"dw_shears": 1, "dw_momentum": 1},
+		"per_rank": {"offhand_damage_mult": 0.06, "crit_chance": 0.02, "extra_attack_chance": 0.03},
+		"text": "+6% off-hand damage, +2% crit chance & +3% extra swing chance per rank.",
 	},
 	"combo_tempest_volley": {
 		"branch": "dual_wield", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(1005, 171),
-		"name": "Cyclone Quiver", "max_rank": 2, "base_cost": 185, "prereqs": {"extra_swing": 1, "mark_ricochet": 1},
-		"per_rank": {"trigger_arrow_rain_on_hit": 0.08, "trigger_whirling_axe_on_hit": 0.10, "split_shots": 1.0},
+		"name": "Cyclone Quiver", "max_rank": 2, "base_cost": 185, "prereqs": {"extra_swing": 2, "mark_ricochet": 1},
+		"per_rank": {"trigger_arrow_rain_on_hit": 0.035, "trigger_whirling_axe_on_hit": 0.04, "split_shots": 1.0},
 		"combo": true, "branches": ["dual_wield", "marksman"],
-		"text": "COMBO (Dual Wield + Marksman): +8% Arrow Rain on hit, +10% Whirling Axe on hit & +1 arrow per rank.",
+		"text": "COMBO (Dual Wield + Marksman): +3.5% Arrow Rain on hit, +4% Whirling Axe on hit & +1 arrow per rank.",
 	},
 	"dw_blood_dance": {
 		"branch": "dual_wield", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(995, 282),
 		"name": "Dance of Blades", "max_rank": 4, "base_cost": 160, "prereqs": {"dw_fire_proc": 1},
-		"per_rank": {"crit_chance": 0.06, "damage_on_kill": 0.14},
-		"text": "+6% crit chance & +14% damage after a kill per rank.",
+		"per_rank": {"crit_chance": 0.03, "damage_on_kill": 0.06},
+		"text": "+3% crit chance & +6% damage after a kill per rank.",
 	},
 	"dw_rending_cross": {
 		"branch": "dual_wield", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(723, 734),
 		"name": "Rending Cross", "max_rank": 4, "base_cost": 170, "prereqs": {"dw_whirlwind_proc": 1, "dw_axe_proc": 1},
-		"per_rank": {"melee_splash_pct": 0.30, "melee_reach": 0.15},
-		"text": "+30% melee cleave splash & +0.15 m melee reach per rank.",
+		"per_rank": {"melee_splash_pct": 0.14, "melee_reach": 0.07},
+		"text": "+14% melee cleave splash & +0.07 m melee reach per rank.",
 	},
 	"ks_ambidexterity": {
 		"branch": "dual_wield", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(1229, 320),
-		"name": "Master of Two Blades", "max_rank": 1, "base_cost": 370, "prereqs": {"dw_rending_cross": 1},
-		"per_rank": {"offhand_damage_mult": 0.45, "extra_attack_chance": 0.20, "crit_chance": 0.12, "damage_taken_mult": 0.15},
-		"text": "KEYSTONE: +45% off-hand dmg, +20% extra swing chance, +12% crit, +15% damage taken.",
+		"name": "Master of Two Blades", "max_rank": 1, "base_cost": 370, "prereqs": {"dw_rending_cross": 2},
+		"per_rank": {"offhand_damage_mult": 0.22, "extra_attack_chance": 0.08, "crit_chance": 0.06, "damage_taken_mult": 0.15},
+		"text": "KEYSTONE: +22% off-hand dmg, +8% extra swing chance, +6% crit, +15% damage taken.",
 	},
 	"ks_shadow_twins": {
 		"branch": "dual_wield", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(1100, 635),
-		"name": "Phantom Twins", "max_rank": 1, "base_cost": 350, "prereqs": {"dw_blood_dance": 1},
-		"per_rank": {"dodge_chance": 0.15, "move_mult": 0.14, "trigger_fan_knives_on_hit": 0.10, "trigger_ember_edge_on_crit": 0.18, "max_hp_mult": -0.12},
-		"text": "KEYSTONE: +15% dodge, +14% move speed, +10% Fan of Knives on hit, +18% Ember Edge on crit, -12% max life.",
+		"name": "Phantom Twins", "max_rank": 1, "base_cost": 350, "prereqs": {"dw_blood_dance": 2},
+		"per_rank": {"dodge_chance": 0.08, "move_mult": 0.08, "trigger_fan_knives_on_hit": 0.05, "trigger_ember_edge_on_crit": 0.08, "max_hp_mult": -0.12},
+		"text": "KEYSTONE: +8% dodge, +8% move speed, +5% Fan of Knives on hit, +8% Ember Edge on crit, -12% max life.",
 	},
 	"ks_twin_cyclone": {
 		"branch": "dual_wield", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(891, 905),
-		"name": "Twin Cyclone", "max_rank": 1, "base_cost": 360, "prereqs": {"dw_whirlwind_proc": 1},
-		"per_rank": {"attack_mult": 0.25, "trigger_whirlwind_on_hit": 0.12, "melee_splash_pct": 0.35, "max_hp_mult": -0.15},
-		"text": "KEYSTONE: +25% attack speed, +12% Bladestorm on hit, +35% cleave splash, -15% max life.",
+		"name": "Twin Cyclone", "max_rank": 1, "base_cost": 360, "prereqs": {"dw_whirlwind_proc": 2},
+		"per_rank": {"attack_mult": 0.12, "trigger_whirlwind_on_hit": 0.05, "melee_splash_pct": 0.18, "max_hp_mult": -0.15},
+		"text": "KEYSTONE: +12% attack speed, +5% Bladestorm on hit, +18% cleave splash, -15% max life.",
 	},
 	# =========================================================================
-	# MARTIAL — 31 nodes
+	# MARTIAL — 39 nodes
 	# =========================================================================
 	"shield_wall": {
 		"branch": "martial", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(42, 366),
 		"name": "Bulwark Stance", "max_rank": 6, "base_cost": 35, "prereqs": {},
-		"per_rank": {"passive_block_chance": 0.05, "shield_damage_mult": 0.08},
-		"text": "Requires a shield: +5% passive block chance & +8% damage per rank.",
+		"per_rank": {"passive_block_chance": 0.025, "shield_damage_mult": 0.04},
+		"text": "Requires a shield: +2.5% passive block chance & +4% damage per rank.",
 	},
 	"melee_power": {
 		"branch": "martial", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(73, 223),
 		"name": "Iron Grip", "max_rank": 10, "base_cost": 32, "prereqs": {},
-		"per_rank": {"melee_damage_mult": 0.10},
-		"text": "+10% melee damage per rank.",
+		"per_rank": {"melee_damage_mult": 0.04},
+		"text": "+4% melee damage per rank.",
 	},
 	"attack_haste": {
 		"branch": "martial", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(185, 232),
 		"name": "Swift Steel", "max_rank": 10, "base_cost": 35, "prereqs": {},
-		"per_rank": {"attack_mult": 0.06},
-		"text": "+6% attack speed per rank.",
+		"per_rank": {"attack_mult": 0.03},
+		"text": "+3% attack speed per rank.",
 	},
 	"martial_tough": {
 		"branch": "martial", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(150, 338),
 		"name": "Tempered Back", "max_rank": 6, "base_cost": 32, "prereqs": {},
-		"per_rank": {"damage_taken_mult": -0.03, "max_hp_flat": 8.0},
-		"text": "-3% damage taken & +8 max life per rank.",
+		"per_rank": {"damage_taken_mult": -0.015, "max_hp_flat": 5.0},
+		"text": "-1.5% damage taken & +5 max life per rank.",
+	},
+	"mar_grit": {
+		"branch": "martial", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-50, 355),
+		"name": "Soldier's Grit", "max_rank": 6, "base_cost": 30, "prereqs": {},
+		"per_rank": {"max_hp_flat": 6.0, "melee_damage_mult": 0.025},
+		"text": "+6 max life & +2.5% melee damage per rank.",
+	},
+	"mar_heft": {
+		"branch": "martial", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(260, 295),
+		"name": "Weapon Heft", "max_rank": 6, "base_cost": 30, "prereqs": {},
+		"per_rank": {"knockback_mult": 0.06, "melee_damage_mult": 0.025},
+		"text": "+6% knockback & +2.5% melee damage per rank.",
 	},
 	"blade_dance": {
 		"branch": "martial", "tier": 1, "kind": "skill", "shape": "skill", "skill": "blade_dance", "pos": Vector2(304, 370),
@@ -735,26 +979,44 @@ const NODES := {
 	"extra_swing": {
 		"branch": "martial", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(120, 489),
 		"name": "Flurry Trigger", "max_rank": 8, "base_cost": 65, "prereqs": {"attack_haste": 1},
-		"per_rank": {"extra_attack_chance": 0.08},
-		"text": "Chance on hit or shot for a layered fast extra strike/arrow (never replaces).",
+		"per_rank": {"extra_attack_chance": 0.03},
+		"text": "+3% chance on hit or shot for a layered fast extra strike/arrow per rank.",
 	},
 	"crit_mastery": {
 		"branch": "martial", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(225, 450),
 		"name": "Keen Edge", "max_rank": 8, "base_cost": 60, "prereqs": {"melee_power": 1},
-		"per_rank": {"crit_chance": 0.04, "crit_mult_flat": 0.12},
-		"text": "+4% crit chance & +12% crit damage per rank.",
+		"per_rank": {"crit_chance": 0.02, "crit_mult_flat": 0.06},
+		"text": "+2% crit chance & +6% crit damage per rank.",
 	},
 	"mace_velocity": {
 		"branch": "martial", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(9, 473),
 		"name": "Kinetic Swing", "max_rank": 5, "base_cost": 68, "prereqs": {"attack_haste": 1},
-		"per_rank": {"attack_mult": 0.08, "knockback_mult": 0.18, "mace_launch_chance": 0.06},
-		"text": "2H Mace/Hammer: +8% attack speed, +18% knockback & +6% chance on kill to launch slain foes as frictionless glowing ragdoll corpses (scales knockback with attack speed; collisions deal weapon dmg).",
+		"per_rank": {"attack_mult": 0.03, "knockback_mult": 0.10, "mace_launch_chance": 0.04},
+		"text": "2H Mace/Hammer: +3% attack speed, +10% knockback & +4% chance on kill to launch slain foes as frictionless glowing ragdoll corpses.",
 	},
 	"martial_reach": {
 		"branch": "martial", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(263, 555),
 		"name": "Long Reach", "max_rank": 5, "base_cost": 55, "prereqs": {"martial_tough": 1},
-		"per_rank": {"melee_reach": 0.14},
-		"text": "+0.14 m melee reach per rank.",
+		"per_rank": {"melee_reach": 0.07},
+		"text": "+0.07 m melee reach per rank.",
+	},
+	"mar_footing": {
+		"branch": "martial", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(-80, 505),
+		"name": "Iron Footing", "max_rank": 5, "base_cost": 48, "prereqs": {"mar_grit": 1},
+		"per_rank": {"stagger_resist": 0.10, "max_hp_flat": 6.0},
+		"text": "+10% stagger resistance & +6 max life per rank.",
+	},
+	"mar_pommel": {
+		"branch": "martial", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(435, 455),
+		"name": "Pommel Strike", "max_rank": 5, "base_cost": 48, "prereqs": {"mar_heft": 1},
+		"per_rank": {"crit_mult_flat": 0.04, "knockback_mult": 0.05},
+		"text": "+4% crit damage & +5% knockback per rank.",
+	},
+	"mar_shield_rim": {
+		"branch": "martial", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(-50, 620),
+		"name": "Banded Rim", "max_rank": 5, "base_cost": 50, "prereqs": {"shield_wall": 1},
+		"per_rank": {"passive_block_chance": 0.025, "shield_thorns": 5.0},
+		"text": "Requires a shield: +2.5% passive block chance & +5 block thorns per rank.",
 	},
 	"shield_ricochet": {
 		"branch": "martial", "tier": 1, "kind": "skill", "shape": "skill", "skill": "shield_ricochet", "pos": Vector2(158, 594),
@@ -769,14 +1031,26 @@ const NODES := {
 	"martial_momentum": {
 		"branch": "martial", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(354, 490),
 		"name": "War Momentum", "max_rank": 5, "base_cost": 55, "prereqs": {"attack_haste": 1},
-		"per_rank": {"damage_moving": 0.10, "move_mult": 0.03},
-		"text": "+10% damage while moving & +3% move speed per rank.",
+		"per_rank": {"damage_moving": 0.05, "move_mult": 0.02},
+		"text": "+5% damage while moving & +2% move speed per rank.",
 	},
 	"martial_blood": {
 		"branch": "martial", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(492, 692),
 		"name": "Bloodletting", "max_rank": 5, "base_cost": 80, "prereqs": {"extra_swing": 1},
-		"per_rank": {"flat_heal_on_kill": 2.0, "dot_damage_mult": 0.08},
-		"text": "+2 life on kill & +8% bleed/DoT damage per rank.",
+		"per_rank": {"flat_heal_on_kill": 1.0, "dot_damage_mult": 0.04},
+		"text": "+1 life on kill & +4% bleed/DoT damage per rank.",
+	},
+	"mar_vanguard": {
+		"branch": "martial", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(-45, 765),
+		"name": "Vanguard Stride", "max_rank": 5, "base_cost": 88, "prereqs": {"mar_footing": 1},
+		"per_rank": {"move_mult": 0.025, "damage_taken_mult": -0.02},
+		"text": "+2.5% move speed & -2% damage taken per rank.",
+	},
+	"mar_cleave_arc": {
+		"branch": "martial", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(540, 575),
+		"name": "Wide Sweep", "max_rank": 5, "base_cost": 88, "prereqs": {"mar_pommel": 1},
+		"per_rank": {"melee_reach": 0.06, "melee_damage_mult": 0.04},
+		"text": "+0.06 m melee reach & +4% melee damage per rank.",
 	},
 	"earthsplitter": {
 		"branch": "martial", "tier": 2, "kind": "skill", "shape": "skill", "skill": "earthsplitter", "pos": Vector2(416, 608),
@@ -784,16 +1058,16 @@ const NODES := {
 		"text": "Tear a moving seismic fissure along the ground.",
 	},
 	"mace_grand_slam": {
-		"branch": "martial", "tier": 2, "kind": "passive", "shape": "keystone", "pos": Vector2(193, 711),
-		"name": "Grand Slam", "max_rank": 1, "base_cost": 165, "prereqs": {"mace_velocity": 1},
-		"per_rank": {"mace_launch_chance": 0.25, "mace_knockback_build": 1.0, "attack_mult": 0.10},
-		"text": "KEYSTONE (2H Mace/Hammer): +25% chance on kill to launch slain enemies as frictionless, slightly glowing ragdoll corpses blown across the arena. More attack speed = massively more knockback & launch speed; flying corpses deal full weapon damage to every enemy they slam into and can chain-launch kills!",
+		"branch": "martial", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(193, 711),
+		"name": "Grand Slam", "max_rank": 1, "base_cost": 280, "prereqs": {"mace_velocity": 2},
+		"per_rank": {"mace_launch_chance": 0.16, "mace_knockback_build": 1.0, "attack_mult": 0.05},
+		"text": "KEYSTONE (2H Mace/Hammer): +16% chance on kill to launch slain enemies as frictionless glowing ragdoll corpses across the arena. More attack speed = more knockback & launch speed; flying corpses deal full weapon damage!",
 	},
 	"martial_sunder": {
 		"branch": "martial", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(360, 769),
 		"name": "Heavy Cleave", "max_rank": 4, "base_cost": 110, "prereqs": {"melee_power": 2},
-		"per_rank": {"melee_splash_pct": 0.25, "melee_damage_mult": 0.12, "knockback_mult": 0.14},
-		"text": "Melee hits erupt a cleave shockwave splashing +25% dmg to all nearby foes, +12% melee dmg & +14% knockback per rank.",
+		"per_rank": {"melee_splash_pct": 0.12, "melee_damage_mult": 0.05, "knockback_mult": 0.07},
+		"text": "Melee hits erupt a cleave shockwave splashing +12% dmg to nearby foes, +5% melee dmg & +7% knockback per rank.",
 	},
 	"impale": {
 		"branch": "martial", "tier": 2, "kind": "skill", "shape": "skill", "skill": "impale", "pos": Vector2(310, 669),
@@ -803,14 +1077,14 @@ const NODES := {
 	"shield_thorns_notable": {
 		"branch": "martial", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(217, 821),
 		"name": "Spiked Boss", "max_rank": 4, "base_cost": 110, "prereqs": {"shield_ricochet": 1},
-		"per_rank": {"shield_thorns": 22.0, "block_heal_flat": 3.0, "trigger_shield_ricochet_on_block": 0.14},
-		"text": "Blocking with a shield erupts +22 thorns dmg, restores +3 life, and grants +14% chance on block to hurl Shield Ricochet per rank.",
+		"per_rank": {"shield_thorns": 10.0, "block_heal_flat": 1.5, "trigger_shield_ricochet_on_block": 0.06},
+		"text": "Blocking with a shield erupts +10 thorns dmg, restores +1.5 life, and grants +6% chance on block to hurl Shield Ricochet per rank.",
 	},
 	"martial_2h_whirlwind": {
-		"branch": "martial", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(71, 730),
-		"name": "Tempest Cleaver", "max_rank": 4, "base_cost": 125, "prereqs": {"martial_sunder": 1},
-		"per_rank": {"two_hand_ww_chance": 0.08, "melee_splash_pct": 0.12},
-		"text": "2H melee hits have +8% chance/rank to cast Bladestorm (scales with skill) & +12% melee cleave splash.",
+		"branch": "martial", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(71, 730),
+		"name": "Tempest Cleaver", "max_rank": 4, "base_cost": 125, "prereqs": {"martial_sunder": 2},
+		"per_rank": {"two_hand_ww_chance": 0.035, "melee_splash_pct": 0.06},
+		"text": "2H melee hits have +3.5% chance/rank to cast Bladestorm (scales with skill) & +6% melee cleave splash.",
 	},
 	"whirling_axe": {
 		"branch": "martial", "tier": 1, "kind": "skill", "shape": "skill", "skill": "whirling_axe", "pos": Vector2(95, 839),
@@ -819,14 +1093,20 @@ const NODES := {
 	},
 	"bladestorm": {
 		"branch": "martial", "tier": 3, "kind": "skill", "shape": "skill", "skill": "bladestorm", "pos": Vector2(597, 839),
-		"name": "Bladestorm", "max_rank": 10, "base_cost": 215, "prereqs": {"blade_dance": 1, "extra_swing": 1},
+		"name": "Bladestorm", "max_rank": 10, "base_cost": 215, "prereqs": {"blade_dance": 1, "extra_swing": 2},
 		"text": "Whirl freely while sweeping steel hits everything around you.",
 	},
 	"martial_brutal": {
 		"branch": "martial", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(352, 968),
 		"name": "Brutal Force", "max_rank": 4, "base_cost": 155, "prereqs": {"whirling_axe": 1, "martial_momentum": 1},
-		"per_rank": {"crit_mult_flat": 0.22, "attack_mult": 0.05},
-		"text": "+22% crit damage & +5% attack speed per rank.",
+		"per_rank": {"crit_mult_flat": 0.10, "attack_mult": 0.025},
+		"text": "+10% crit damage & +2.5% attack speed per rank.",
+	},
+	"mar_warlord": {
+		"branch": "martial", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(655, 960),
+		"name": "Warlord's Poise", "max_rank": 4, "base_cost": 155, "prereqs": {"mar_cleave_arc": 1, "mar_vanguard": 1},
+		"per_rank": {"melee_damage_mult": 0.05, "max_hp_flat": 10.0, "stagger_resist": 0.10},
+		"text": "+5% melee damage, +10 max life & +10% stagger resistance per rank.",
 	},
 	"earthquake": {
 		"branch": "martial", "tier": 3, "kind": "skill", "shape": "skill", "skill": "earthquake", "pos": Vector2(492, 937),
@@ -836,113 +1116,149 @@ const NODES := {
 	"martial_duelist": {
 		"branch": "martial", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(225, 1034),
 		"name": "Master-at-Arms", "max_rank": 4, "base_cost": 160, "prereqs": {"impale": 1, "martial_sunder": 1},
-		"per_rank": {"melee_damage_mult": 0.14, "crit_chance": 0.04, "extra_attack_chance": 0.05},
-		"text": "+14% melee damage, +4% crit & +5% extra swing chance per rank.",
+		"per_rank": {"melee_damage_mult": 0.06, "crit_chance": 0.02, "extra_attack_chance": 0.025},
+		"text": "+6% melee damage, +2% crit & +2.5% extra swing chance per rank.",
 	},
 	"combo_battle_mage": {
 		"branch": "martial", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(-1, 897),
 		"name": "Spellblade's Oath", "max_rank": 3, "base_cost": 175, "prereqs": {"blade_dance": 1, "cast_haste": 2},
-		"per_rank": {"melee_damage_mult": 0.12, "spell_damage_mult": 0.12, "trigger_fireball_on_crit": 0.14},
+		"per_rank": {"melee_damage_mult": 0.05, "spell_damage_mult": 0.05, "trigger_fireball_on_crit": 0.06},
 		"combo": true, "branches": ["martial", "vitality"],
-		"text": "COMBO (Martial + Vitality): +12% melee & spell dmg & +14% Fireball on crit per rank.",
+		"text": "COMBO (Martial + Vitality): +5% melee & spell dmg & +6% Fireball on crit per rank.",
 	},
 	"martial_quake_proc": {
 		"branch": "martial", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(83, 1026),
-		"name": "Tremor Strikes", "max_rank": 4, "base_cost": 165, "prereqs": {"martial_sunder": 1},
-		"per_rank": {"trigger_earthquake_on_hit": 0.06, "melee_damage_mult": 0.10},
-		"text": "+6% chance on melee hit to unleash Earthquake (scales with skill) & +10% melee dmg per rank.",
+		"name": "Tremor Strikes", "max_rank": 4, "base_cost": 165, "prereqs": {"martial_sunder": 2},
+		"per_rank": {"trigger_earthquake_on_hit": 0.025, "melee_damage_mult": 0.04},
+		"text": "+2.5% chance on melee hit to unleash Earthquake (scales with skill) & +4% melee dmg per rank.",
 	},
 	"avatar": {
 		"branch": "martial", "tier": 4, "kind": "skill", "shape": "skill", "skill": "avatar", "pos": Vector2(736, 1035),
 		"name": "Avatar", "max_rank": 10, "base_cost": 310, "prereqs": {"melee_power": 3, "crit_mastery": 2},
-		"text": "Turn silver for 8s and LOSE CONTROL as an unstoppable autonomous berserker: +300% damage, +25% attack speed, +35% move speed, stagger immunity, and -50% damage taken.",
+		"text": "Turn silver for 8s and LOSE CONTROL as an unstoppable autonomous berserker: +90% damage, +15% attack speed, +20% move speed, stagger immunity, and -25% damage taken.",
 	},
 	"ks_berserker": {
 		"branch": "martial", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(434, 1193),
-		"name": "Berserker's Oath", "max_rank": 1, "base_cost": 350, "prereqs": {"martial_brutal": 1},
-		"per_rank": {"melee_damage_mult": 0.48, "attack_mult": 0.22, "damage_taken_mult": 0.22},
-		"text": "KEYSTONE: +48% melee dmg, +22% attack speed, +22% damage taken.",
+		"name": "Berserker's Oath", "max_rank": 1, "base_cost": 350, "prereqs": {"martial_brutal": 2},
+		"per_rank": {"melee_damage_mult": 0.24, "attack_mult": 0.10, "damage_taken_mult": 0.20},
+		"text": "KEYSTONE: +24% melee dmg, +10% attack speed, +20% damage taken.",
 	},
 	"ks_executioner": {
 		"branch": "martial", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(276, 1268),
-		"name": "Executioner", "max_rank": 1, "base_cost": 360, "prereqs": {"martial_duelist": 1},
-		"per_rank": {"crit_mult_flat": 0.55, "damage_wounded": 0.35, "crit_chance": -0.05},
-		"text": "KEYSTONE: +55% crit dmg, +35% dmg below half HP, -5% crit chance.",
+		"name": "Executioner", "max_rank": 1, "base_cost": 360, "prereqs": {"martial_duelist": 2},
+		"per_rank": {"crit_mult_flat": 0.28, "damage_wounded": 0.18, "crit_chance": -0.05},
+		"text": "KEYSTONE: +28% crit dmg, +18% dmg below half HP, -5% crit chance.",
 	},
 	"ks_iron_fortress": {
 		"branch": "martial", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(101, 1266),
 		"name": "Iron Fortress", "max_rank": 1, "base_cost": 380, "prereqs": {"avatar": 1},
-		"per_rank": {"damage_taken_mult": -0.18, "max_hp_flat": 55.0, "attack_mult": -0.10},
-		"text": "KEYSTONE: -18% damage taken, +55 max life, -10% attack speed.",
+		"per_rank": {"damage_taken_mult": -0.10, "max_hp_flat": 32.0, "attack_mult": -0.10},
+		"text": "KEYSTONE: -10% damage taken, +32 max life, -10% attack speed.",
 	},
 	"ks_aegis_juggernaut": {
 		"branch": "martial", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(604, 1149),
-		"name": "Living Fortress", "max_rank": 1, "base_cost": 340, "prereqs": {"shield_thorns_notable": 1},
-		"per_rank": {"passive_block_chance": 0.25, "shield_thorns": 45.0, "shield_damage_mult": 0.35, "damage_taken_flat": -4.0, "move_mult": -0.08},
-		"text": "KEYSTONE (requires a shield for block/thorns/damage): +25% passive block chance, +45 block thorns, +35% damage, -4 incoming dmg/hit, -8% move speed.",
+		"name": "Living Fortress", "max_rank": 1, "base_cost": 340, "prereqs": {"shield_thorns_notable": 2},
+		"per_rank": {"passive_block_chance": 0.14, "shield_thorns": 20.0, "shield_damage_mult": 0.18, "damage_taken_flat": -2.0, "move_mult": -0.08},
+		"text": "KEYSTONE (requires a shield for block/thorns/damage): +14% passive block chance, +20 block thorns, +18% damage, -2 incoming dmg/hit, -8% move speed.",
 	},
 	# =========================================================================
-	# VITALITY — 20 nodes
+	# VITALITY — 27 nodes
 	# =========================================================================
 	"cast_haste": {
 		"branch": "vitality", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-25, 277),
 		"name": "Arcane Cadence", "max_rank": 10, "base_cost": 38, "prereqs": {},
-		"per_rank": {"skill_cd_mult": -0.06},
-		"text": "-6% skill & spell cooldown per rank.",
+		"per_rank": {"skill_cd_mult": -0.03},
+		"text": "-3% skill & spell cooldown per rank.",
 	},
 	"vitality": {
 		"branch": "vitality", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-147, 224),
 		"name": "Heartblood", "max_rank": 10, "base_cost": 30, "prereqs": {},
-		"per_rank": {"max_hp_flat": 15.0},
-		"text": "+15 max life per rank.",
+		"per_rank": {"max_hp_flat": 8.0},
+		"text": "+8 max life per rank.",
 	},
 	"endurance": {
 		"branch": "vitality", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-121, 335),
 		"name": "Iron Lungs", "max_rank": 10, "base_cost": 30, "prereqs": {},
-		"per_rank": {"stamina": 120.0, "stamina_regen": 0.08},
-		"text": "+120 max stamina & +8% recovery per rank.",
+		"per_rank": {"stamina": 60.0, "stamina_regen": 0.04},
+		"text": "+60 max stamina & +4% recovery per rank.",
+	},
+	"vit_marrow": {
+		"branch": "vitality", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-235, 315),
+		"name": "Stout Frame", "max_rank": 6, "base_cost": 30, "prereqs": {},
+		"per_rank": {"max_hp_flat": 7.0, "stagger_resist": 0.05},
+		"text": "+7 max life & +5% stagger resistance per rank.",
+	},
+	"vit_breath": {
+		"branch": "vitality", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-10, 405),
+		"name": "Steady Breath", "max_rank": 6, "base_cost": 30, "prereqs": {},
+		"per_rank": {"stamina": 35.0, "stamina_regen": 0.03},
+		"text": "+35 max stamina & +3% stamina recovery per rank.",
 	},
 	"vit_bloodrush": {
 		"branch": "vitality", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(-169, 575),
 		"name": "Bloodrush", "max_rank": 5, "base_cost": 60, "prereqs": {"vitality": 1},
-		"per_rank": {"damage_on_kill": 0.14, "move_mult": 0.03},
-		"text": "+14% damage for 4s after a kill & +3% move speed per rank.",
+		"per_rank": {"damage_on_kill": 0.06, "move_mult": 0.015},
+		"text": "+6% damage for 4s after a kill & +1.5% move speed per rank.",
 	},
 	"vit_luck": {
 		"branch": "vitality", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(-226, 479),
 		"name": "Fortune's Favor", "max_rank": 5, "base_cost": 75, "prereqs": {"cast_haste": 1},
-		"per_rank": {"luck": 1.0, "chest_chance": 0.04},
-		"text": "+1 luck & +4% extra chest chance per rank.",
+		"per_rank": {"luck": 1.0, "chest_chance": 0.025},
+		"text": "+1 luck & +2.5% bonus gear-slide chance per rank.",
 	},
 	"vit_second_wind": {
 		"branch": "vitality", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(-338, 474),
 		"name": "Second Wind", "max_rank": 6, "base_cost": 50, "prereqs": {"endurance": 1},
-		"per_rank": {"stamina_on_kill": 35.0, "max_stamina_mult": 0.06},
-		"text": "+35 stamina on kill & +6% base max stamina per rank.",
+		"per_rank": {"stamina_on_kill": 18.0, "max_stamina_mult": 0.03},
+		"text": "+18 stamina on kill & +3% base max stamina per rank.",
+	},
+	"vit_briar": {
+		"branch": "vitality", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(-390, 380),
+		"name": "Briar Hide", "max_rank": 5, "base_cost": 48, "prereqs": {"vit_marrow": 1},
+		"per_rank": {"thorns_flat": 4.0, "max_hp_flat": 5.0},
+		"text": "Reflect +4 thorns damage to attackers & +5 max life per rank.",
+	},
+	"vit_vigil": {
+		"branch": "vitality", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(-115, 465),
+		"name": "Watchman's Vigil", "max_rank": 5, "base_cost": 48, "prereqs": {"vit_breath": 1},
+		"per_rank": {"standing_regen": 1.0, "max_hp_flat": 6.0},
+		"text": "+1.0 life/s while standing still & +6 max life per rank.",
 	},
 	"armor_skin": {
 		"branch": "vitality", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(-57, 564),
 		"name": "Stone Guard", "max_rank": 8, "base_cost": 48, "prereqs": {"vitality": 1},
-		"per_rank": {"damage_taken_mult": -0.04},
-		"text": "-4% all damage taken per rank.",
+		"per_rank": {"damage_taken_mult": -0.02},
+		"text": "-2% all damage taken per rank.",
 	},
 	"vit_first_light": {
 		"branch": "vitality", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(-416, 608),
 		"name": "First Light", "max_rank": 5, "base_cost": 95, "prereqs": {"vit_second_wind": 1},
-		"per_rank": {"damage_fresh": 0.14, "stamina_regen": 0.06},
-		"text": "+14% damage at 75%+ stamina & +6% recovery per rank.",
+		"per_rank": {"damage_fresh": 0.06, "stamina_regen": 0.03},
+		"text": "+6% damage at 75%+ stamina & +3% recovery per rank.",
 	},
 	"vit_thick_blood": {
 		"branch": "vitality", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(-492, 692),
 		"name": "Giant's Blood", "max_rank": 5, "base_cost": 95, "prereqs": {"armor_skin": 1},
-		"per_rank": {"max_hp_mult": 0.08, "damage_taken_flat": -1.0},
-		"text": "+8% max life & -1 incoming damage per hit per rank.",
+		"per_rank": {"max_hp_mult": 0.04, "damage_taken_flat": -0.5},
+		"text": "+4% max life & -0.5 incoming damage per hit per rank.",
+	},
+	"vit_resilience": {
+		"branch": "vitality", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(-565, 580),
+		"name": "Hardened Sinew", "max_rank": 5, "base_cost": 88, "prereqs": {"vit_briar": 1},
+		"per_rank": {"damage_taken_mult": -0.02, "stagger_resist": 0.10},
+		"text": "-2% damage taken & +10% stagger resistance per rank.",
+	},
+	"vit_vigor": {
+		"branch": "vitality", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(-395, 865),
+		"name": "Combat Vigor", "max_rank": 5, "base_cost": 88, "prereqs": {"vit_vigil": 1},
+		"per_rank": {"max_hp_mult": 0.04, "stamina_regen": 0.03},
+		"text": "+4% max life & +3% stamina recovery per rank.",
 	},
 	"vit_prospector": {
 		"branch": "vitality", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(-95, 837),
 		"name": "Prospector", "max_rank": 5, "base_cost": 110, "prereqs": {"vit_luck": 1},
-		"per_rank": {"chest_chance": 0.08, "currency_mult": 0.08},
-		"text": "+8% extra chest chance & +8% gold earned per rank.",
+		"per_rank": {"chest_chance": 0.04, "currency_mult": 0.04},
+		"text": "+4% bonus gear-slide chance & +4% gold earned per rank.",
 	},
 	"spectral_orbit": {
 		"branch": "vitality", "tier": 2, "kind": "skill", "shape": "skill", "skill": "spectral_orbit", "pos": Vector2(-71, 727),
@@ -960,201 +1276,285 @@ const NODES := {
 		"text": "Summon exact copies of yourself with all active spells, gear, and bonuses. Requires Heartblood & Iron Lungs Lv 2.",
 	},
 	"vit_sky_leap": {
-		"branch": "vitality", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(-290, 797),
+		"branch": "vitality", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(-290, 797),
 		"name": "Windwalker Leap", "max_rank": 4, "base_cost": 115, "prereqs": {"vit_luck": 1, "extra_jump": 2},
-		"per_rank": {"trigger_fly_on_jump": 0.05, "move_mult": 0.04},
-		"text": "+5% chance on jump to trigger Fly & +4% move speed per rank.",
+		"per_rank": {"trigger_fly_on_jump": 0.03, "move_mult": 0.02},
+		"text": "+3% chance on jump to trigger Fly & +2% move speed per rank.",
 	},
 	"combo_bulwark_titan": {
 		"branch": "vitality", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(0, 1102),
 		"name": "Bastion of Blood", "max_rank": 3, "base_cost": 170, "prereqs": {"shield_wall": 2, "vit_thick_blood": 1},
-		"per_rank": {"passive_block_chance": 0.08, "shield_thorns": 20.0, "max_hp_mult": 0.10},
+		"per_rank": {"passive_block_chance": 0.04, "shield_thorns": 10.0, "max_hp_mult": 0.05},
 		"combo": true, "branches": ["martial", "vitality"],
-		"text": "COMBO (Martial + Vitality): +10% max life per rank. Requires a shield: +8% passive block chance & +20 block thorns per rank.",
+		"text": "COMBO (Martial + Vitality): +5% max life per rank. Requires a shield: +4% passive block chance & +10 block thorns per rank.",
 	},
 	"vit_last_stand": {
 		"branch": "vitality", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(-83, 1026),
 		"name": "Last Stand", "max_rank": 4, "base_cost": 145, "prereqs": {"vit_thick_blood": 1},
-		"per_rank": {"damage_wounded": 0.18, "flat_heal_on_kill": 2.0},
-		"text": "+18% damage below half life & +2 life on kill per rank.",
+		"per_rank": {"damage_wounded": 0.08, "flat_heal_on_kill": 1.0},
+		"text": "+8% damage below half life & +1 life on kill per rank.",
+	},
+	"vit_bastion": {
+		"branch": "vitality", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(-270, 995),
+		"name": "Unyielding Pulse", "max_rank": 4, "base_cost": 150, "prereqs": {"vit_resilience": 1, "vit_vigor": 1},
+		"per_rank": {"max_hp_flat": 14.0, "standing_regen": 1.5, "damage_taken_mult": -0.02},
+		"text": "+14 max life, +1.5 life/s standing still & -2% damage taken per rank.",
 	},
 	"vit_omni_power": {
 		"branch": "vitality", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(-597, 839),
-		"name": "Polymath", "max_rank": 4, "base_cost": 185, "prereqs": {"the_boys": 1},
-		"per_rank": {"damage_mult": 0.12, "all_skills": 1.0},
-		"text": "+12% all damage & +1 to all skills per rank.",
+		"name": "Polymath", "max_rank": 2, "base_cost": 185, "prereqs": {"the_boys": 1},
+		"per_rank": {"damage_mult": 0.05, "all_skills": 1.0},
+		"text": "+5% all damage & +1 to all skills per rank.",
 	},
 	"ks_juggernaut": {
 		"branch": "vitality", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(-101, 1266),
-		"name": "Juggernaut", "max_rank": 1, "base_cost": 360, "prereqs": {"vit_last_stand": 1},
-		"per_rank": {"max_hp_flat": 90.0, "damage_taken_mult": -0.14, "move_mult": -0.10},
-		"text": "KEYSTONE: +90 max life, -14% damage taken, -10% move speed.",
+		"name": "Juggernaut", "max_rank": 1, "base_cost": 360, "prereqs": {"vit_last_stand": 2},
+		"per_rank": {"max_hp_flat": 50.0, "damage_taken_mult": -0.08, "move_mult": -0.10},
+		"text": "KEYSTONE: +50 max life, -8% damage taken, -10% move speed.",
 	},
 	"ks_midas": {
 		"branch": "vitality", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(-434, 1193),
-		"name": "Midas Touch", "max_rank": 1, "base_cost": 340, "prereqs": {"vit_prospector": 1},
-		"per_rank": {"currency_mult": 0.40, "luck": 3.0, "chest_chance": 0.15, "max_hp_mult": -0.15},
-		"text": "KEYSTONE: +40% gold, +3 luck, +15% chest chance, -15% max life.",
+		"name": "Midas Touch", "max_rank": 1, "base_cost": 340, "prereqs": {"vit_prospector": 2},
+		"per_rank": {"currency_mult": 0.22, "luck": 2.0, "chest_chance": 0.08, "max_hp_mult": -0.15},
+		"text": "KEYSTONE: +22% gold, +2 luck, +8% bonus gear-slide chance, -15% max life.",
 	},
 	"ks_relentless": {
 		"branch": "vitality", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(-736, 1035),
-		"name": "Relentless", "max_rank": 1, "base_cost": 350, "prereqs": {"vit_first_light": 1},
-		"per_rank": {"stamina": 320.0, "stamina_regen": 0.25, "damage_fresh": 0.18, "max_hp_mult": -0.10},
-		"text": "KEYSTONE: +320 stamina, +25% regen, +18% dmg fresh, -10% max HP.",
+		"name": "Relentless", "max_rank": 1, "base_cost": 350, "prereqs": {"vit_first_light": 2},
+		"per_rank": {"stamina": 160.0, "stamina_regen": 0.14, "damage_fresh": 0.10, "max_hp_mult": -0.10},
+		"text": "KEYSTONE: +160 stamina, +14% regen, +10% dmg fresh, -10% max HP.",
 	},
 	# =========================================================================
-	# PEDDLER — 11 nodes
+	# PEDDLER — 16 nodes
 	# =========================================================================
 	"peddler_appraise": {
 		"branch": "peddler", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-263, 234),
 		"name": "Appraiser's Eye", "max_rank": 6, "base_cost": 35, "prereqs": {},
-		"per_rank": {"peddler_rarity_bonus": 0.18, "sell_value_mult": 0.15},
-		"text": "+18% rarer Peddler weapons & armor and +15% gear sell gold per rank.",
+		"per_rank": {"peddler_rarity_bonus": 0.10, "sell_value_mult": 0.08},
+		"text": "+10% rarer Peddler weapons & armor and +8% gear sell gold per rank.",
 	},
 	"peddler_reroll_cut": {
 		"branch": "peddler", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-339, 85),
 		"name": "Marked Dice", "max_rank": 6, "base_cost": 35, "prereqs": {},
-		"per_rank": {"reroll_discount": 0.08},
-		"text": "-8% Peddler reroll cost per rank (stacks up to -70%).",
+		"per_rank": {"reroll_discount": 0.05},
+		"text": "-5% Peddler reroll cost per rank (stacks up to -65%).",
 	},
 	"peddler_haggle": {
 		"branch": "peddler", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-231, 127),
 		"name": "Silver Tongue", "max_rank": 8, "base_cost": 30, "prereqs": {},
-		"per_rank": {"shop_discount": 0.04},
-		"text": "4% cheaper Peddler weapons, armor, jewelry, and supplies per rank.",
+		"per_rank": {"shop_discount": 0.025},
+		"text": "2.5% cheaper Peddler weapons, armor, jewelry, and supplies per rank.",
+	},
+	"ped_coin": {
+		"branch": "peddler", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-370, 200),
+		"name": "Coin Pouch", "max_rank": 6, "base_cost": 30, "prereqs": {},
+		"per_rank": {"currency_mult": 0.04, "gold_on_kill_flat": 2.0},
+		"text": "+4% gold earned & +2 gold per elite/boss kill per rank.",
 	},
 	"peddler_more_weapons": {
 		"branch": "peddler", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(-522, 158),
-		"name": "Armory Cart", "max_rank": 4, "base_cost": 75, "prereqs": {"peddler_haggle": 1},
+		"name": "Armory Cart", "max_rank": 3, "base_cost": 75, "prereqs": {"peddler_haggle": 1},
 		"per_rank": {"peddler_extra_weapons": 1.0},
 		"text": "+1 extra weapon stocked at every Peddler per rank.",
 	},
 	"peddler_forge_deal": {
 		"branch": "peddler", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(-393, 376),
 		"name": "Smith's Patron", "max_rank": 5, "base_cost": 65, "prereqs": {"peddler_appraise": 1},
-		"per_rank": {"forge_discount": 0.10},
-		"text": "-10% Forge weapon upgrade & reforge gold costs per rank.",
+		"per_rank": {"forge_discount": 0.06},
+		"text": "-6% Forge tier-upgrade & reforge gold costs per rank.",
 	},
 	"peddler_more_gear": {
 		"branch": "peddler", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(-472, 273),
-		"name": "Wide Pack", "max_rank": 4, "base_cost": 75, "prereqs": {"peddler_reroll_cut": 1},
+		"name": "Wide Pack", "max_rank": 3, "base_cost": 75, "prereqs": {"peddler_reroll_cut": 1},
 		"per_rank": {"peddler_extra_gear": 1.0},
 		"text": "+1 extra armor or jewelry item stocked at every Peddler per rank.",
+	},
+	"ped_scale": {
+		"branch": "peddler", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(-590, 260),
+		"name": "Merchant Scales", "max_rank": 5, "base_cost": 48, "prereqs": {"ped_coin": 1},
+		"per_rank": {"sell_value_mult": 0.06, "shop_discount": 0.02},
+		"text": "+6% sell value & 2% Peddler discount per rank.",
+	},
+	"ped_tongs": {
+		"branch": "peddler", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(-505, 425),
+		"name": "Forge Tongs", "max_rank": 5, "base_cost": 48, "prereqs": {"peddler_forge_deal": 1},
+		"per_rank": {"forge_discount": 0.04, "currency_mult": 0.04},
+		"text": "-4% Forge costs & +4% gold earned per rank.",
+	},
+	"ped_ledger": {
+		"branch": "peddler", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(-690, 415),
+		"name": "Guild Ledger", "max_rank": 5, "base_cost": 88, "prereqs": {"ped_scale": 1},
+		"per_rank": {"reroll_discount": 0.04, "sell_value_mult": 0.05},
+		"text": "-4% Peddler reroll cost & +5% sell value per rank.",
 	},
 	"peddler_smuggler": {
 		"branch": "peddler", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(-760, 224),
 		"name": "Black Market", "max_rank": 4, "base_cost": 130, "prereqs": {"peddler_more_weapons": 1, "vit_luck": 1},
-		"per_rank": {"peddler_unique_chance": 0.16},
-		"text": "+16% Chase Unique chance in Peddler stock per rank.",
+		"per_rank": {"peddler_ilvl_bonus": 1.0, "peddler_rarity_bonus": 0.12},
+		"text": "+1 item level & +12% Rare stock weight at every Peddler per rank (Uniques remain chest-only).",
 	},
 	"peddler_free_roll": {
 		"branch": "peddler", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(-555, 563),
-		"name": "House Comp", "max_rank": 3, "base_cost": 125, "prereqs": {"peddler_more_gear": 1},
+		"name": "House Comp", "max_rank": 2, "base_cost": 125, "prereqs": {"peddler_more_gear": 1},
 		"per_rank": {"free_rerolls": 1.0},
 		"text": "+1 FREE Peddler reroll on every floor per rank.",
 	},
+	"ped_broker": {
+		"branch": "peddler", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(-870, 505),
+		"name": "Master Broker", "max_rank": 3, "base_cost": 155, "prereqs": {"ped_ledger": 1, "ped_tongs": 1},
+		"per_rank": {"peddler_ilvl_bonus": 1.0, "peddler_rarity_bonus": 0.08, "shop_discount": 0.03},
+		"text": "+1 Peddler item level, +8% Rare stock weight & 3% Peddler discount per rank.",
+	},
 	"ks_golden_anvil": {
 		"branch": "peddler", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(-891, 905),
-		"name": "Golden Anvil", "max_rank": 1, "base_cost": 350, "prereqs": {"peddler_forge_deal": 1},
-		"per_rank": {"forge_discount": 0.35, "sell_value_mult": 0.45, "currency_mult": 0.25},
-		"text": "KEYSTONE: -35% Forge upgrade & reforge costs, +45% gear/chest sell gold, +25% gold earned.",
+		"name": "Golden Anvil", "max_rank": 1, "base_cost": 350, "prereqs": {"peddler_forge_deal": 2, "ped_tongs": 1},
+		"per_rank": {"forge_discount": 0.18, "sell_value_mult": 0.22, "currency_mult": 0.14},
+		"text": "KEYSTONE: -18% Forge tier-upgrade & reforge costs, +22% sell gold, +14% gold earned.",
 	},
 	"ks_guild_charter": {
 		"branch": "peddler", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(-1100, 635),
-		"name": "Guild Charter", "max_rank": 1, "base_cost": 340, "prereqs": {"peddler_free_roll": 1},
-		"per_rank": {"free_rerolls": 2.0, "reroll_discount": 0.25, "peddler_extra_weapons": 2.0, "peddler_extra_gear": 2.0},
-		"text": "KEYSTONE: +2 FREE rerolls per floor, -25% reroll cost, +2 extra weapons & +2 extra armor/jewelry at every Peddler.",
+		"name": "Guild Charter", "max_rank": 1, "base_cost": 340, "prereqs": {"peddler_free_roll": 1, "ped_broker": 1},
+		"per_rank": {"free_rerolls": 1.0, "reroll_discount": 0.15, "peddler_extra_weapons": 1.0, "peddler_extra_gear": 1.0},
+		"text": "KEYSTONE: +1 FREE reroll per floor, -15% reroll cost, +1 extra weapon & +1 extra gear at every Peddler.",
 	},
 	"ks_royal_vault": {
 		"branch": "peddler", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(-1229, 320),
-		"name": "Royal Vault", "max_rank": 1, "base_cost": 380, "prereqs": {"peddler_smuggler": 1},
-		"per_rank": {"peddler_unique_chance": 1.0, "peddler_rarity_bonus": 0.60, "shop_discount": 0.25},
-		"text": "KEYSTONE: Peddler ALWAYS stocks a Chase Unique showcase, +60% rarer armor & weapons, +25% shop discount.",
+		"name": "Royal Vault", "max_rank": 1, "base_cost": 380, "prereqs": {"peddler_smuggler": 2},
+		"per_rank": {"peddler_ilvl_bonus": 2.0, "peddler_rarity_bonus": 0.35, "shop_discount": 0.12},
+		"text": "KEYSTONE: +2 Peddler item level, +35% Rare stock weight & +12% shop discount (Uniques remain chest-only).",
 	},
 	# =========================================================================
-	# PORTALS — 12 nodes
+	# PORTALS — 17 nodes
 	# =========================================================================
 	"portal_arena_call": {
 		"branch": "portals", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-252, 14),
 		"name": "Blood Gate", "max_rank": 6, "base_cost": 32, "prereqs": {},
-		"per_rank": {"portal_arena_chance": 0.12},
-		"text": "+12% chance for optional Blood Arena bonus portals to spawn beside exit gates per rank (base 25%).",
+		"per_rank": {"portal_arena_chance": 0.06},
+		"text": "+6% chance for optional Blood Arena bonus portals to spawn beside exit gates per rank.",
 	},
 	"portal_totem_call": {
 		"branch": "portals", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-248, -137),
 		"name": "Totem Beacon", "max_rank": 6, "base_cost": 32, "prereqs": {},
-		"per_rank": {"portal_shrine_chance": 0.12},
-		"text": "+12% chance for a 2x/3x/4x/5x Risk Shrine totem to spawn beside exit portals per rank (base 10%).",
+		"per_rank": {"portal_shrine_chance": 0.06},
+		"text": "+6% chance for a Risk Shrine totem to spawn beside exit portals per rank.",
 	},
 	"portal_bounty": {
 		"branch": "portals", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-333, -64),
 		"name": "Wayfarer's Tithe", "max_rank": 6, "base_cost": 35, "prereqs": {},
-		"per_rank": {"portal_clear_gold_mult": 0.16},
-		"text": "+16% floor clear gold per rank.",
+		"per_rank": {"portal_clear_gold_mult": 0.08},
+		"text": "+8% floor clear gold per rank.",
+	},
+	"por_compass": {
+		"branch": "portals", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-365, -165),
+		"name": "Rift Dust", "max_rank": 6, "base_cost": 30, "prereqs": {},
+		"per_rank": {"portal_clear_gold_mult": 0.05, "portal_shrine_chance": 0.04},
+		"text": "+5% floor clear gold & +4% Risk Shrine chance per rank.",
 	},
 	"portal_chest_grade": {
 		"branch": "portals", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(-591, -52),
 		"name": "Gilded Totems", "max_rank": 5, "base_cost": 70, "prereqs": {"portal_totem_call": 1},
-		"per_rank": {"portal_chest_rarity": 0.15, "portal_risk_gold_mult": 0.10},
-		"text": "+15% chance to upgrade Risk Shrine Chests +1 rarity tier & +10% kill/clear gold on Risk floors per rank.",
+		"per_rank": {"portal_chest_rarity": 0.08, "portal_risk_gold_mult": 0.06},
+		"text": "+8% Rare gear-slide weight & +6% Risk floor gold per rank.",
 	},
 	"portal_arena_spoils": {
 		"branch": "portals", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(-539, 47),
 		"name": "Gladiator's Purse", "max_rank": 5, "base_cost": 70, "prereqs": {"portal_arena_call": 1},
-		"per_rank": {"portal_arena_gold_mult": 0.25},
-		"text": "+25% Blood Arena bonus gold (kills, clear & hoard) per rank.",
+		"per_rank": {"portal_arena_gold_mult": 0.12},
+		"text": "+12% Blood Arena bonus gold per rank.",
 	},
 	"portal_escalate": {
 		"branch": "portals", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(-512, -131),
 		"name": "Rift Escalation", "max_rank": 5, "base_cost": 70, "prereqs": {"portal_totem_call": 1},
-		"per_rank": {"portal_high_risk_weight": 0.35, "portal_shrine_chance": 0.04},
-		"text": "+35% weight for 3x/4x/5x Risk Shrines & +4% Risk Shrine spawn chance per rank.",
+		"per_rank": {"portal_high_risk_weight": 0.18, "portal_shrine_chance": 0.025},
+		"text": "+18% weight for higher Risk Shrines & +2.5% Risk Shrine spawn chance per rank.",
 	},
 	"portal_wayfarer": {
 		"branch": "portals", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(-537, -240),
 		"name": "Rift Tempered", "max_rank": 5, "base_cost": 65, "prereqs": {"portal_bounty": 1, "armor_skin": 1},
-		"per_rank": {"portal_risk_dr": 0.05, "portal_risk_move_mult": 0.05},
-		"text": "-5% damage taken & +5% move speed while fighting on Risk Shrine or Blood Arena floors per rank.",
+		"per_rank": {"portal_risk_dr": 0.025, "portal_risk_move_mult": 0.025},
+		"text": "-2.5% damage taken & +2.5% move speed on Risk Shrine or Blood Arena floors per rank.",
+	},
+	"por_stride": {
+		"branch": "portals", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(-645, 55),
+		"name": "Portal Stride", "max_rank": 5, "base_cost": 48, "prereqs": {"portal_arena_call": 1},
+		"per_rank": {"portal_risk_move_mult": 0.03, "portal_arena_gold_mult": 0.05},
+		"text": "+3% Risk/Arena move speed & +5% Blood Arena gold per rank.",
+	},
+	"por_ward": {
+		"branch": "portals", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(-650, -255),
+		"name": "Threshold Ward", "max_rank": 5, "base_cost": 48, "prereqs": {"por_compass": 1},
+		"per_rank": {"portal_risk_dr": 0.02, "portal_clear_gold_mult": 0.06},
+		"text": "-2% Risk/Arena damage taken & +6% floor clear gold per rank.",
 	},
 	"combo_gilded_warlord": {
 		"branch": "portals", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(-783, 112),
 		"name": "Plunderer's Tithe", "max_rank": 3, "base_cost": 145, "prereqs": {"peddler_appraise": 1, "portal_bounty": 1},
-		"per_rank": {"currency_mult": 0.16, "sell_value_mult": 0.12, "luck": 1.0},
+		"per_rank": {"currency_mult": 0.08, "sell_value_mult": 0.06, "luck": 1.0},
 		"combo": true, "branches": ["peddler", "portals"],
-		"text": "COMBO (Peddler + Portals): +16% gold earned, +12% sell value & +1 luck per rank.",
+		"text": "COMBO (Peddler + Portals): +8% gold earned, +6% sell value & +1 luck per rank.",
 	},
 	"portal_extra_chest": {
 		"branch": "portals", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(-778, -137),
 		"name": "Rift Plunder", "max_rank": 4, "base_cost": 125, "prereqs": {"portal_chest_grade": 1},
-		"per_rank": {"portal_extra_chest_chance": 0.14, "chest_chance": 0.06},
-		"text": "+14% chance for a bonus gear chest on EVERY cleared floor & +6% milestone bonus chest chance per rank.",
+		"per_rank": {"portal_extra_chest_chance": 0.08, "portal_chest_rarity": 0.08},
+		"text": "+8% chance for a bonus Gear Drop slide inside your floor chest & +8% Rare gear weight per rank.",
+	},
+	"por_spoils": {
+		"branch": "portals", "tier": 2, "kind": "passive", "shape": "minor", "pos": Vector2(-815, -280),
+		"name": "Rift Salvage", "max_rank": 5, "base_cost": 88, "prereqs": {"por_ward": 1},
+		"per_rank": {"portal_risk_gold_mult": 0.06, "portal_chest_rarity": 0.05},
+		"text": "+6% Risk floor gold & +5% Rare gear-slide weight per rank.",
+	},
+	"por_mastery": {
+		"branch": "portals", "tier": 3, "kind": "passive", "shape": "notable", "pos": Vector2(-975, -180),
+		"name": "Rift Warden", "max_rank": 4, "base_cost": 155, "prereqs": {"por_spoils": 1, "por_stride": 1},
+		"per_rank": {"portal_risk_dr": 0.03, "portal_clear_gold_mult": 0.08, "portal_extra_chest_chance": 0.06},
+		"text": "-3% Risk/Arena damage taken, +8% clear gold & +6% bonus Gear Drop slide chance per rank.",
 	},
 	"ks_blood_sovereign": {
 		"branch": "portals", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(-1264, 120),
-		"name": "Blood Sovereign", "max_rank": 1, "base_cost": 350, "prereqs": {"portal_arena_spoils": 1},
-		"per_rank": {"portal_arena_chance": 1.0, "portal_arena_gold_mult": 0.50, "portal_risk_dr": 0.10, "portal_risk_move_mult": 0.10},
-		"text": "KEYSTONE: Blood Arena portals ALWAYS spawn on eligible floors (100%), +50% Blood Arena gold, -10% dmg taken & +10% move speed on juiced floors.",
+		"name": "Blood Sovereign", "max_rank": 1, "base_cost": 350, "prereqs": {"portal_arena_spoils": 2},
+		"per_rank": {"portal_arena_chance": 0.40, "portal_arena_gold_mult": 0.25, "portal_risk_dr": 0.06, "portal_risk_move_mult": 0.06},
+		"text": "KEYSTONE: +40% Blood Arena portal chance, +25% Blood Arena gold, -6% dmg taken & +6% move speed on juiced floors.",
 	},
 	"ks_rift_overlord": {
 		"branch": "portals", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(-1251, -221),
-		"name": "Rift Overlord", "max_rank": 1, "base_cost": 380, "prereqs": {"portal_extra_chest": 1},
-		"per_rank": {"portal_high_risk_weight": 1.50, "portal_extra_chest_chance": 0.35, "portal_clear_gold_mult": 0.35, "portal_risk_enemy_hp": 0.15},
-		"text": "KEYSTONE: +150% weight for 3x/4x/5x Risk Shrines, +35% bonus clear chest chance, +35% clear gold, +15% juiced monster HP.",
+		"name": "Rift Overlord", "max_rank": 1, "base_cost": 380, "prereqs": {"portal_extra_chest": 2, "por_mastery": 1},
+		"per_rank": {"portal_high_risk_weight": 0.75, "portal_extra_chest_chance": 0.20, "portal_clear_gold_mult": 0.18, "portal_risk_enemy_hp": 0.15},
+		"text": "KEYSTONE: +75% weight for 3x-5x Risk Shrines, +20% bonus Gear Drop slide chance, +18% clear gold, +15% juiced monster HP.",
 	},
 	"ks_shrine_keeper": {
 		"branch": "portals", "tier": 4, "kind": "passive", "shape": "keystone", "pos": Vector2(-1147, -545),
-		"name": "Shrine Keeper", "max_rank": 1, "base_cost": 340, "prereqs": {"portal_escalate": 1},
-		"per_rank": {"portal_shrine_chance": 1.0, "portal_chest_rarity": 0.45, "portal_risk_gold_mult": 0.25},
-		"text": "KEYSTONE: Risk Shrines ALWAYS spawn beside exit portals (100%), +45% Risk Chest rarity upgrade chance, +25% Risk floor gold.",
+		"name": "Shrine Keeper", "max_rank": 1, "base_cost": 340, "prereqs": {"portal_escalate": 2},
+		"per_rank": {"portal_shrine_chance": 0.45, "portal_chest_rarity": 0.22, "portal_risk_gold_mult": 0.15},
+		"text": "KEYSTONE: +45% Risk Shrine spawn chance, +22% Risk gear-slide rarity weight, +15% Risk floor gold.",
 	},
 	# =========================================================================
-	# ATTUNEMENT — 10 nodes
+	# ATTUNEMENT — 14 nodes
 	# =========================================================================
 	"fate_compass": {
 		"branch": "attunement", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-187, -231),
 		"name": "Attunement Compass", "max_rank": 5, "base_cost": 40, "prereqs": {},
-		"per_rank": {"attune_flex": 0.18},
-		"text": "Unlocks Practice Attunements. +18% higher odds of Fork & Combo choices per rank in Skill Chests.",
+		"per_rank": {"attune_flex": 0.10},
+		"text": "Unlocks Practice Attunements. +10% higher odds of Fork & Combo choices per rank in Skill Chests.",
+	},
+	"att_clarity": {
+		"branch": "attunement", "tier": 0, "kind": "passive", "shape": "minor", "pos": Vector2(-280, -255),
+		"name": "Fatespun Thread", "max_rank": 5, "base_cost": 32, "prereqs": {},
+		"per_rank": {"attune_flex": 0.06, "luck": 1.0},
+		"text": "+6% Fork/Combo roll odds & +1 luck per rank.",
+	},
+	"att_focus": {
+		"branch": "attunement", "tier": 1, "kind": "passive", "shape": "minor", "pos": Vector2(-600, -405),
+		"name": "Astral Focus", "max_rank": 5, "base_cost": 50, "prereqs": {"att_clarity": 1},
+		"per_rank": {"attune_flex": 0.08, "currency_mult": 0.03},
+		"text": "+8% Fork/Combo roll odds & +3% gold earned per rank.",
+	},
+	"att_nexus": {
+		"branch": "attunement", "tier": 2, "kind": "passive", "shape": "notable", "pos": Vector2(-425, -605),
+		"name": "Starlight Nexus", "max_rank": 4, "base_cost": 95, "prereqs": {"att_focus": 1, "fate_compass": 1},
+		"per_rank": {"attune_flex": 0.10, "luck": 1.0},
+		"text": "+10% Fork/Combo roll odds & +1 luck per rank.",
 	},
 	"attune_dual_wield": {
 		"branch": "attunement", "tier": 1, "kind": "passive", "shape": "notable", "pos": Vector2(-425, -246),
@@ -1220,8 +1620,8 @@ const NODES := {
 		"text": "Toggle FAVOR (+55% weight/rank) or SUPPRESS (less likely/rank) for VITALITY in Skill Chests.",
 	},
 	"ks_fate_weaver": {
-		"branch": "attunement", "tier": 2, "kind": "passive", "shape": "keystone", "pos": Vector2(-508, -605),
-		"name": "Fate Weaver", "max_rank": 1, "base_cost": 260, "prereqs": {"fate_compass": 2},
+		"branch": "attunement", "tier": 3, "kind": "passive", "shape": "keystone", "pos": Vector2(-535, -660),
+		"name": "Fate Weaver", "max_rank": 1, "base_cost": 260, "prereqs": {"fate_compass": 2, "att_nexus": 1},
 		"per_rank": {"attune_amp": 1.0},
 		"text": "KEYSTONE: Doubles the strength of every FAVOR and SUPPRESS Practice Attunement in Skill Chests.",
 	},
@@ -1340,11 +1740,28 @@ static func can_refund(_id: String, _ranks: Dictionary, _granted: Dictionary = {
 	return false
 
 
+static func branch_points(branch: String, ranks: Dictionary, granted: Dictionary = {}, gear_bonus: Dictionary = {}) -> int:
+	var total := 0
+	for nid: String in NODES:
+		var n: Dictionary = NODES[nid]
+		if str(n.get("branch", "")) != branch:
+			continue
+		var r := int(ranks.get(nid, 0))
+		if r > 0:
+			total += r
+		elif str(n.get("kind", "")) == "skill":
+			var sk := str(n.get("skill", nid))
+			if int(granted.get(sk, 0)) > 0 or int(gear_bonus.get(sk, 0)) > 0:
+				total += 1
+	return total
+
+
 static func missing_prereqs(id: String, ranks: Dictionary, granted: Dictionary = {}, gear_bonus: Dictionary = {}) -> Array[String]:
 	var out: Array[String] = []
 	if not NODES.has(id):
 		return out
-	var reqs: Dictionary = NODES[id].prereqs
+	var node: Dictionary = NODES[id]
+	var reqs: Dictionary = node.prereqs
 	for req_id: String in reqs:
 		var need := int(reqs[req_id])
 		var req_node: Dictionary = NODES[req_id]
@@ -1352,6 +1769,24 @@ static func missing_prereqs(id: String, ranks: Dictionary, granted: Dictionary =
 		var have := int(ranks.get(req_id, 0)) + int(granted.get(req_sk, 0)) + int(gear_bonus.get(req_sk, 0))
 		if have < need:
 			out.append("%s Lv%d" % [str(req_node.name), need])
+	var tier := int(node.get("tier", 0))
+	var need_pts := int(TIER_BRANCH_MIN.get(tier, 0))
+	if need_pts > 0:
+		var have_pts := 0
+		if is_combo_node(id):
+			var brs := node_branches(id)
+			for b: String in brs:
+				have_pts += branch_points(b, ranks, granted, gear_bonus)
+			if have_pts < need_pts:
+				var labels: PackedStringArray = []
+				for b: String in brs:
+					labels.append(str(BRANCH_LABELS.get(b, b.to_upper())))
+				out.append("%d/%d pts in %s" % [have_pts, need_pts, " + ".join(labels)])
+		else:
+			var own_br := str(node.get("branch", ""))
+			have_pts = branch_points(own_br, ranks, granted, gear_bonus)
+			if have_pts < need_pts:
+				out.append("%d/%d pts in %s" % [have_pts, need_pts, str(BRANCH_LABELS.get(own_br, own_br.to_upper()))])
 	return out
 
 
@@ -1701,8 +2136,13 @@ const BONUS_STAT_META := {
 	"peddler_extra_gear": {"label": "Peddler gear slot", "flat": true},
 	"peddler_extra_weapons": {"label": "Peddler weapon slot", "flat": true},
 	"peddler_rarity_bonus": {"label": "Peddler rarity bonus"},
+	"peddler_ilvl_bonus": {"label": "Peddler item level", "flat": true},
 	"peddler_unique_chance": {"label": "Peddler Unique chance"},
 	"peddler_free_rerolls": {"label": "free reroll/floor", "flat": true},
+	"thorns_flat": {"label": "thorns reflected", "flat": true},
+	"stagger_resist": {"label": "stagger resistance"},
+	"standing_regen": {"label": "life/s standing still", "scale": true},
+	"gold_on_kill_flat": {"label": "gold on elite kill", "flat": true},
 	"portal_shrine_chance": {"label": "Risk Shrine spawn chance"},
 	"portal_arena_chance": {"label": "Blood Arena portal chance"},
 	"portal_clear_gold_mult": {"label": "floor clear gold"},
@@ -2194,15 +2634,15 @@ static func roll_skill_chest_offers(rng: RandomNumberGenerator, ranks: Dictionar
 		if not missing_prereqs(id, ranks, granted, gear_bonus).is_empty():
 			continue
 		var t := int(node.tier)
-		var compass_mult := 1.0 + 0.18 * float(int(ranks.get("fate_compass", 0)))
+		var compass_mult := 1.0 + 0.10 * float(int(ranks.get("fate_compass", 0)))
 		var prereq_f := 5.0 if prereq_targets.has(id) else 1.0
-		var w := (1.0 + 0.35 * float(t)) * practice_weight_mult(id, ranks, practice_bias) * weapon_bias_mult(id, weapon_id) * compass_mult * prereq_f
+		var w := (1.0 + 0.08 * float(t)) * practice_weight_mult(id, ranks, practice_bias) * weapon_bias_mult(id, weapon_id) * compass_mult * prereq_f
 		if str(node.shape) == "keystone":
-			w *= 1.65
+			w *= 2.4
 		elif str(node.kind) == "skill":
-			w *= 1.35
+			w *= 1.15
 		if is_combo_node(id):
-			f_combo.append({"id": id, "weight": w * 2.4})
+			f_combo.append({"id": id, "weight": w * 1.15})
 		elif not (node.prereqs as Dictionary).is_empty() or prereq_targets.has(id):
 			f_deep.append({"id": id, "weight": w})
 		else:

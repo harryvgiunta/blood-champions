@@ -153,10 +153,14 @@ func _run() -> void:
 		d._clear_level()
 		var mb_hoard_found := false
 		for prop in d._props:
-			if Props.prop_kind(prop) == "chest" and str(Props.payload_of(prop).get("label", "")) == "MINI-BOSS HOARD":
-				mb_hoard_found = true
-				break
-		_check(mb_hoard_found, "clearing a Wandering Mini-Boss floor awards a personal MINI-BOSS HOARD chest")
+			if Props.prop_kind(prop) == "chest":
+				var pp := Props.payload_of(prop)
+				if str(pp.get("label", "")) == "MINI-BOSS HOARD":
+					mb_hoard_found = true
+				for sl in (pp.get("slides", []) as Array):
+					if str((sl as Dictionary).get("label", "")) == "MINI-BOSS HOARD":
+						mb_hoard_found = true
+		_check(mb_hoard_found, "clearing a Wandering Mini-Boss floor includes a MINI-BOSS HOARD slide in the unified chest")
 
 	# Verify Blood Arena detour never chains directly into another detour
 	d.biome_id = "arena"
@@ -392,16 +396,13 @@ func _run() -> void:
 			d.tick(0.05)
 			await physics_frame
 	_check(d.gold() > g_before_dc_ambush + 100, "defeating Opt-In Rotten Sea Captain pays boss gold bounty")
-	var dc_ascension := false
 	var dc_hoard := false
 	for prop in d._props:
 		if Props.prop_kind(prop) == "chest":
 			var lbl := str(Props.payload_of(prop).get("label", ""))
-			if lbl == "BOSS ASCENSION CHEST":
-				dc_ascension = true
-			elif lbl == "GILDED AMBUSH HOARD":
+			if lbl == "GILDED AMBUSH HOARD":
 				dc_hoard = true
-	_check(dc_ascension and dc_hoard, "defeating Opt-In Boss stands bonus BOSS ASCENSION CHEST & GILDED AMBUSH HOARD")
+	_check(dc_hoard, "defeating Opt-In Boss stands bonus GILDED AMBUSH HOARD (no extra skill chest; strictly 1 SP/floor)")
 	var dc_exit_portals: Array = d._props.filter(func(p): return Props.prop_kind(p) == "portal" and not bool(Props.payload_of(p).get("optional", false)))
 	_check(dc_exit_portals.size() == 1 and int(Props.payload_of(dc_exit_portals[0]).get("next_level", 0)) == 7
 		and str(Props.payload_of(dc_exit_portals[0]).get("biome", "")) == "drowned_causeway",
@@ -673,8 +674,9 @@ func _run() -> void:
 	for prop in d._props:
 		if Props.prop_kind(prop) == "chest":
 			pg_chests.append(prop)
-	_check(pg_chests.size() == 3,
-		"Pale Gorge Act Boss clear stands 3 chests per player (Skill + Boss Ascension + Warden's Hoard, got %d)" % pg_chests.size())
+	var pg_slides: Array = Props.payload_of(pg_chests[0]).get("slides", []) if not pg_chests.is_empty() else []
+	_check(pg_chests.size() == 1 and pg_slides.size() >= 2,
+		"Pale Gorge Act Boss clear stands 1 unified slide-by-slide chest per player with Skill + Warden's Hoard slides (chests=%d slides=%d)" % [pg_chests.size(), pg_slides.size()])
 	mirror.clear()
 	mirror_root.queue_free()
 

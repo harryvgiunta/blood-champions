@@ -291,10 +291,10 @@ func start() -> void:
 
 func _bow_profiles() -> void:
 	for row in [["bow_short", 1.0, 0.28, 0.475, 3.0, 1.0, 35.0, 1.0],
-		["bow_recurve", 2.0, 0.28, 0.95, 2.25, 1.0, 38.0, 1.18],
-		["bow_long", 3.0, 0.28, 0.95, 1.5, 1.0, 60.0, 1.36],
-		["xbow_heavy", 0.0, 0.14, 0.96, 1.0, 1.0, 90.0, 1.15],
-		["xbow_auto", 0.0, 0.12, 0.22, 1.0, 1.0, 16.0, 0.55]]:
+		["bow_recurve", 2.0, 0.28, 0.95, 2.25, 1.0, 38.0, 1.0],
+		["bow_long", 3.0, 0.28, 0.95, 1.5, 1.0, 60.0, 1.0],
+		["xbow_heavy", 0.0, 0.14, 0.96, 1.0, 1.0, 90.0, 1.0],
+		["xbow_auto", 0.0, 0.12, 0.22, 1.0, 1.0, 16.0, 1.0]]:
 		case_name = "base_cadence/" + row[0]
 		reset(row[0], "snap_shot", true)
 		near(body.rig.charge_seconds(), row[1] / (row[4] * row[5]), "base draw and unchanged run modifier")
@@ -327,13 +327,13 @@ func _bow_profiles() -> void:
 	body.combat.release_draw()
 	check(world.projectiles.size() == 1 and world.projectiles[0].crit, "one real critical arrow")
 	if world.projectiles.size() == 1:
-		var expected := (38.0 + 4.0 + 3.0) * 0.5 * 1.25 * 1.16 * 1.5 * 1.18 * 2.0
+		var expected := (38.0 + 4.0 + 3.0) * 0.5 * 1.25 * 1.16 * 1.5 * 1.0 * 1.75
 		near(world.projectiles[0].damage, expected, "both flats scale with draw, gear, Heavy Caliber, Slow Hammer, profile and crit exactly once")
 	finish()
 	case_name = "starter_twig_bow"
 	check(Weapons.has("bow_twig") and Weapons.is_default("bow_twig"), "Twig Bow is the starter ranged weapon")
 	reset("bow_twig", "snap_shot", true)
-	near(Combat.damage_for(body.rig.bow_index, 1.0), 20.0, "Twig Bow deals 20 base damage at full draw")
+	near(Combat.damage_for(body.rig.bow_index, 1.0), 11.0, "Twig Bow deals 11 base damage at full draw")
 	start()
 	check(world.projectiles.size() == 1, "Twig Bow launches one real arrow")
 	finish()
@@ -635,12 +635,12 @@ func _status() -> void:
 	advance(0.5)
 	check(not mortal.alive and mortal.last_hitter == body.slot and mortal.paid.size() == 2,
 		"queued real arrow owns the lethal second collision")
-	check(run.kills == 1 and director.credits == 1 and director.total_kills == 1 and director.income == 2,
+	check(run.kills == 1 and director.credits == 1 and director.total_kills == 1 and director.income == 1,
 		"one real queued kill pays one director receipt and the blood spawn's gold")
 	before = run.engine.events
 	run.proc_hit(mortal, true, 10.5)
 	director._on_enemy_defeated(mortal, 1)
-	check(run.kills == 1 and director.credits == 1 and director.total_kills == 1 and director.income == 2
+	check(run.kills == 1 and director.credits == 1 and director.total_kills == 1 and director.income == 1
 		and run.engine.events == before, "late collision/death receipts cannot pay or roll twice")
 
 func _pose() -> Array:

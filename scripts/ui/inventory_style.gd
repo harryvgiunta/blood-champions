@@ -12,13 +12,15 @@ const RULE := Color("81775f")
 const EMPTY := Color("161c1c99")
 const EMPTY_SELECTED := Color("45473e")
 const FACES := {
-	"common": Color("333a39"), "uncommon": Color("2c493b"), "rare": Color("2e4250"),
+	"normal": Color("333a39"), "magic": Color("243852"),
+	"common": Color("333a39"), "uncommon": Color("2c493b"), "rare": Color("4c4226"),
 	"epic": Color("46394d"), "legendary": Color("514534"), "unique": Color("5b3522"),
 	"greed": Color("583732"), "ability": Color("33484b"), "gear": Color("3c403e"),
 }
 const ACCENTS := {
-	"common": Color("c3c9bf"), "uncommon": Color("b1d3af"), "rare": Color("aeceda"),
-	"epic": Color("d5bdd9"), "legendary": Color("e6cb91"), "unique": Color("ff9e58"),
+	"normal": Color("e6e2d8"), "magic": Color("74a8ff"),
+	"common": Color("c3c9bf"), "uncommon": Color("b1d3af"), "rare": Color("f4d468"),
+	"epic": Color("d5bdd9"), "legendary": Color("e6cb91"), "unique": Color("ff7a2e"),
 	"greed": Color("e6ac96"), "ability": Color("bad7d3"), "gear": Color("d7c9a9"),
 }
 static var _theme: Theme

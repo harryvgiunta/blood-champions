@@ -214,17 +214,13 @@ func _check_first_chest() -> void:
 	var chest: Node3D = null
 	for prop in run._props:
 		var p := Props.payload_of(prop)
-		if Props.prop_kind(prop) == "chest" and int(p.get("owner", 0)) == 1 and p.get("offer_kind") == "gear":
+		if Props.prop_kind(prop) == "chest" and int(p.get("owner", 0)) == 1 and bool(p.get("unified", false)):
 			chest = prop
 			break
-	check(chest != null, "the milestone floor 5 clear stands one personal PoE gear chest")
+	check(chest != null, "the milestone floor 5 clear stands one unified personal reward chest")
 	if chest == null:
 		return
-	var payload: Dictionary = Props.payload_of(chest)
 	var serial := int(chest.get_meta("serial"))
-	var offers: Array = run._offers_for(serial, 1)
-	check(offers.size() == 3 and payload.get("gear", {}).size() == 3,
-		"three rolled PoE gear offers stand in the chest (%d)" % offers.size())
 	var hud = game.roguelite_hud
 	var locator: Control = hud.find_child("ChestLocator", true, false)
 	check(is_instance_valid(locator), "the running HUD has a chest locator")
@@ -232,24 +228,23 @@ func _check_first_chest() -> void:
 	var gold_before := int(run.gold())
 	run._open_chest(serial, body)
 	check(int(run.gold()) > gold_before and hud.draft_open(),
-		"opening pays gold and opens GearChoiceOverlay")
-	var player = run.players.get(1)
+		"opening unified chest pays gold and opens Slide 1 (Skill Path)")
+	var sk_offers: Array = run._offers_for(serial, 1)
+	check(not sk_offers.is_empty(), "Slide 1 deals Skill Path offers")
+	var sk_res: Dictionary = run.choose_draft(1, serial, 0, str(sk_offers[0]))
+	check(sk_res.get("ok", false) and sk_res.has("next_slide"),
+		"claiming Slide 1 advances smoothly to Slide 2 (PoE Gear Drop)")
+	var payload: Dictionary = Props.payload_of(chest)
+	var offers: Array = run._offers_for(serial, 1)
+	check(offers.size() == 3 and payload.get("gear", {}).size() == 3,
+		"three rolled PoE gear offers stand in Slide 2 (%d)" % offers.size())
 	var pick_idx := 1 if offers.size() > 1 else 0
 	var pick := str(offers[pick_idx])
 	var award: Dictionary = run.choose_draft(1, serial, pick_idx, pick)
 	hud.close_all()
 	check(award.get("ok", false) and run.prop_for_serial(serial) == null,
-		"claiming the PoE gear spends the gear chest")
-	for sc_prop in run._props.duplicate():
-		if Props.prop_kind(sc_prop) == "chest" and Props.payload_of(sc_prop).get("offer_kind") == "skill":
-			var scs := int(sc_prop.get_meta("serial"))
-			body.teleport_to(sc_prop.global_position + Vector3.BACK * 2.0, 0.0)
-			run._open_chest(scs, body)
-			var sc_off: Array = run._offers_for(scs, 1)
-			if not sc_off.is_empty():
-				run.choose_draft(1, scs, 0, str(sc_off[0]))
-			hud.close_all()
-	check(run._opened.has("chest"), "claiming gear + skill chests unseals the forward gate")
+		"claiming the final PoE gear slide spends the unified chest")
+	check(run._opened.has("chest"), "claiming the unified chest unseals the forward gate")
 	check(not run.admin_give_ability(1, "bone_spear").ok,
 		"a crossbow cannot be awarded a staff-only spell, even by the host console")
 	check(int(run.keys_earned) == 0, "ordinary floors pay no boss keys")
@@ -436,7 +431,7 @@ func _check_limited_skill_deals(guest: RunPlayer) -> void:
 	var guest_chest: Node3D = null
 	for serial: int in run._owed_chests:
 		var box_p := Props.payload_of(run.prop_for_serial(serial))
-		if str(box_p.get("offer_kind", "")) != "gear":
+		if not bool(box_p.get("unified", false)):
 			continue
 		if int(run._owed_chests[serial]) == 1:
 			host_boxes += 1
@@ -444,15 +439,15 @@ func _check_limited_skill_deals(guest: RunPlayer) -> void:
 			guest_boxes += 1
 			guest_chest = run.prop_for_serial(serial)
 	check(host_boxes == 1 and guest_boxes == 1 and guest_chest != null,
-		"each player receives one personal PoE gear chest on re-deal")
+		"each player receives one unified personal chest on re-deal")
 	if guest_chest != null:
 		var serial := int(guest_chest.get_meta("serial"))
 		guest.body.global_position = guest_chest.global_position
 		run._open_chest(serial, guest.body)
 		var g_offers: Array = run._offers_for(serial, 2)
-		check(g_offers.size() == 3, "late guest gets three personal PoE gear offers")
+		check(g_offers.size() == 3, "late guest gets three personal offers on Slide 1")
 		check(not run.choose_draft(1, serial, 0, str(g_offers[0])).ok,
-			"host cannot steal the guest's open gear chest")
+			"host cannot steal the guest's open unified chest")
 
 
 ## Act transition offers 2 branching unvisited biome portals with PoE gear chests.
@@ -482,11 +477,15 @@ func _check_rank_up() -> void:
 	check(buy_fb.get("ok", false) and player.effective_skill_level("fireball") >= 1,
 		"discovering Fireball via Skill Chest / SP unlocks rank 1")
 	check(not player.discover_and_grant_node("meteor").get("ok", false),
-		"Meteor stays locked until both Flame Nova and Fire Ray are unlocked")
+		"Meteor stays locked until Flame Nova, Fire Ray, and 6 Pyromancy points are unlocked")
+	for _s in 2:
+		player.discover_and_grant_node("pyro_spark")
 	check(player.discover_and_grant_node("fire_nova").get("ok", false)
-		and player.discover_and_grant_node("fire_ray").get("ok", false)
-		and player.discover_and_grant_node("meteor").get("ok", false),
-		"learning Flame Nova + Fire Ray unlocks Meteor with Skill Points")
+		and player.discover_and_grant_node("fire_ray").get("ok", false),
+		"learning Flame Nova and Fire Ray with 3 Pyromancy points succeeds")
+	player.discover_and_grant_node("pyro_spark")
+	check(player.discover_and_grant_node("meteor").get("ok", false),
+		"learning Flame Nova + Fire Ray + 6 Pyromancy points unlocks Meteor with Skill Points")
 	check(not run.lectern_refund(1, "meteor").get("ok", false),
 		"skill tree choices are permanent (no gold refunds)")
 

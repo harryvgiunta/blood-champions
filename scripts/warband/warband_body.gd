@@ -1485,8 +1485,19 @@ func roguelite_melee_swing(damage: float, hand: String = "right",
 		forward = forward.normalized()
 	var answer: Dictionary = run.melee_swing(forward, hand, false, is_boy)
 	var dealt_mult := float(get_meta(&"copy_damage_dealt_mult", 1.0))
+	var base_dmg := damage
+	var wep_base: float = float(run.weapon_base_damage(hand)) if run.has_method("weapon_base_damage") else 0.0
+	if wep_base > 0.0 and is_instance_valid(rig):
+		var variant_ratio: float = damage / maxf(0.01, float(rig.melee_damage(hand)))
+		var flat: float = rig.flat_bonus("flat_melee")
+		var eff_base := wep_base
+		if hand != "left" and rig._staff_shown():
+			flat *= Archer.STAFF_MELEE_WEIGHT
+			if rig.staff_index != 2:
+				eff_base = float(rig.melee_base_damage(hand)) * clampf(wep_base / 50.0, 0.28, 1.35)
+		base_dmg = (eff_base + flat) * rig.melee_scale() * variant_ratio
 	return {
-		"damage": (damage + float(answer.get("damage_add", 0.0))) * float(answer.get("damage_scale", 1.0)) * dealt_mult,
+		"damage": (base_dmg + float(answer.get("damage_add", 0.0))) * float(answer.get("damage_scale", 1.0)) * dealt_mult,
 		"crit": bool(answer.get("crit", false)),
 		"knockback": float(answer.get("knockback", 1.0)),
 		"magnetic_weld": bool(answer.get("magnetic_weld", false)),
@@ -1594,7 +1605,8 @@ func _sync_trinket_limits() -> void:
 		else TrinketStats.max_health(MAX_HEALTH, trinket_stats)
 	health = minf(health, max_health)
 	refresh_stamina_limit()
-	combat.stagger_scale = TrinketStats.stagger_scale(trinket_stats)
+	var stagger_mult: float = float(roguelite.stagger_scale_multiplier()) if (roguelite != null and roguelite.has_method("stagger_scale_multiplier")) else 1.0
+	combat.stagger_scale = TrinketStats.stagger_scale(trinket_stats) * stagger_mult
 
 
 ## As with health, gear and perk percentages add on the base, then flat points
@@ -1714,7 +1726,7 @@ func take_damage(amount: float, source_id: int, headshot: bool = false, react: b
 		_die(source_id, flight, amount)
 		return
 	_cancel_consumable()
-	if skill_effects.avatar_left > 0.0: amount *= 0.5
+	if skill_effects.avatar_left > 0.0: amount *= 0.75
 	if has_meta(&"copy_damage_taken_mult"):
 		amount *= float(get_meta(&"copy_damage_taken_mult"))
 	# The arena's dodge and incoming-damage layer: rolled before the armour, so a

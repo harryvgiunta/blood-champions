@@ -509,10 +509,16 @@ func launch_skill_spell(actor, id: String, rank: int, aim_point: Vector3, strike
 	var effect: Dictionary = definition.get("effect", {})
 	var kind := str(effect.get("kind", ""))
 	var bonus := maxi(0, rank - 1)
-	var per_level_dmg := 0.18 if id == "bone_spear" else (0.10 if id == "fire_ray" else 0.14)
+	var per_level_dmg := 0.09 if id == "bone_spear" else (0.05 if id == "fire_ray" else 0.07)
 	var base_damage: float = AbilityRules.damage_for(definition, rig) * (1.0 + per_level_dmg * float(bonus))
 	var element := str(definition.get("element", Elements.FIRE))
 	var run = _bonus_run(actor)
+	if run != null and run.has_method("weapon_base_damage"):
+		var spell_wep_base := float(run.weapon_base_damage("right"))
+		if spell_wep_base > 0.0:
+			var is_staff: bool = str(run.active_profile().get("item_kind", "")) == "staff"
+			var eff_spell_base := spell_wep_base if is_staff else minf(spell_wep_base, 34.0)
+			base_damage *= clampf(eff_spell_base / 50.0, 0.28, 1.35)
 	if kind == "projectile":
 		var excluded: Array[RID] = [actor.get_rid()]
 		var launch_at: Vector3

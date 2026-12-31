@@ -213,7 +213,7 @@ func contact_lifetime() -> void:
 	near(body.combat.throw_cooldown, Skills.cooldown("ember_edge"), "F commits the skill cooldown")
 	near(body.ember_edge.left, 7.0, "ignition always lasts seven seconds")
 	die = 1.0
-	near(strike("overhead"), base + 18.0, "the first paid contact gains fire")
+	near(strike("overhead"), base + 10.0, "the first paid contact gains fire")
 	check(bursts.size() == 1 and bursts[0].at.distance_to(body.global_position) > 0.5,
 		"training contact bursts once, on the impact rather than the caster")
 	var before: float = body.ember_edge.left
@@ -320,9 +320,9 @@ func splash_contacts() -> void:
 	var health := body.health
 	splash_contact(primary, at)
 	check(primary.hits.size() == 2, "splash excludes the primary instead of paying it twice")
-	near(primary.hits[1], 27.0, "primary receives physical plus eighteen fire exactly once")
+	near(primary.hits[1], 19.0, "primary receives physical plus ten fire exactly once")
 	check(close.hits.size() == 1, "nearby hostile with two shapes receives one fire splash")
-	if not close.hits.is_empty(): near(close.hits[0], 18.0, "nearby hostile receives rank-one fire only")
+	if not close.hits.is_empty(): near(close.hits[0], 10.0, "nearby hostile receives rank-one fire only")
 	check(outside.hits.is_empty() and friendly.hits.is_empty() and covered.hits.is_empty(),
 		"splash excludes outside, friendly and wall-obstructed bodies")
 	check(body.health == health and rolls == 0 and bursts.size() == 1,
@@ -405,7 +405,7 @@ func weapons() -> void:
 		check(body.combat.begin_throw(), id + " accepts Ember Edge on F")
 		var ranged: bool = body.rig.weapon == "bow"
 		var event := Traits.Hit.PROJECTILE if ranged else Traits.Hit.MELEE
-		near(body.melee_contact_bonus("right", event), 18.0, id + " ignites without a proc rank")
+		near(body.melee_contact_bonus("right", event), 10.0, id + " ignites without a proc rank")
 		replica.apply_snapshot(body.snapshot(), tick_id)
 		tick_id += 1
 		for rig in [body.rig, replica.rig]:
@@ -427,7 +427,7 @@ func weapons() -> void:
 		check(flame.is_visible_in_tree(), off + " offhand is lit too")
 		var unit := splash_target(Vector3(4, 1, -4))
 		body.combat._resolve_melee_contact("left", {"damage": 8.0, "victims": {}, "variant": "ability"}, unit, unit.position, false)
-		check(unit.hits.size() == 1 and unit.hits[0] == 26.0, off + " contact gains fire through one damage receipt")
+		check(unit.hits.size() == 1 and unit.hits[0] == 18.0, off + " contact gains fire through one damage receipt")
 		unit.free()
 		await capture(off + "-offhand")
 		body.ember_edge.advance(body, 7.0)
@@ -460,8 +460,8 @@ func projectile_hits() -> void:
 			arrow.velocity = Vector3.FORWARD * 30.0
 			arrow._apply_body_hit(unit, at, false)
 			arrow.free()
-		check(unit.hits.size() == 1 and unit.hits[0] == 30.0 and adjacent.hits.size() == 1
-			and adjacent.hits[0] == 18.0 and bursts.size() == 1,
+		check(unit.hits.size() == 1 and unit.hits[0] == 22.0 and adjacent.hits.size() == 1
+			and adjacent.hits[0] == 10.0 and bursts.size() == 1,
 			id + " projectile pays a single mixed hit and one fire splash")
 		var marks := int(unit.get_meta(Elements.MARKS, 0))
 		check(Elements.count(marks, Elements.FIRE) == 1 and Elements.count(marks, Elements.PHYSICAL) == 0,
@@ -474,7 +474,7 @@ func projectile_hits() -> void:
 	await physics_frame
 	body.ember_edge.activate(body, 1, 1)
 	body.combat.ability_blast(victim.global_position, 0.45, 10.0)
-	check(victim.hits.size() == 1 and victim.hits[0] == 28.0 and bursts.size() == 1,
+	check(victim.hits.size() == 1 and victim.hits[0] == 20.0 and bursts.size() == 1,
 		"an area spell also gets fire on its solved contact")
 	victim.free()
 
@@ -498,12 +498,12 @@ func damage_scaling() -> void:
 		player.apply_stats()
 		body.ember_edge.activate(body, 1, 1)
 		var compact := 0.5 if fixture.compact else 1.0
-		var spell_power := 0.1 / 1.1 if fixture.spell else 0.0
+		var spell_power := float(player.engine.stat_for("staff", "spell_damage_mult")) if fixture.spell else 0.0
 		var profile := float(player.active_profile().damage_mult)
-		var hand_power := float(Player.Mods.get_mod("sharp_claws").stats.melee_damage_mult) * int(fixture.melee)
+		var hand_power := float(player.engine.stat("melee_damage_mult")) if fixture.melee else 0.0
 		var physical: float = body.rig.melee_base_damage("right") * (1.0 + float(fixture.worn_melee)) \
 			* (1.0 + hand_power) * compact * profile
-		var fire := 18.0 * (1.0 + float(fixture.worn_melee) + float(fixture.worn_spell)) \
+		var fire := 10.0 * (1.0 + float(fixture.worn_melee) + float(fixture.worn_spell)) \
 			* (1.0 + hand_power + spell_power) * compact * profile
 		near(strike(), physical + fire, "paid melee contact uses either damage channel, additive fire bonuses and compact once")
 		near(body.combat._swing_state("right").damage, physical, "spell bonus leaves the physical portion unchanged")
@@ -515,7 +515,7 @@ func damage_scaling() -> void:
 			body.ember_edge.activate(body, level, copies)
 			near(body.ember_edge.left, 7.0, "power does not change duration")
 			var bonus := mini(level, 11) - 1
-			var expected := (18.0 + 3.0 * bonus) * int(copies) * profile_scale
+			var expected := (10.0 + 1.8 * bonus) * int(copies) * profile_scale
 			near(body.melee_contact_bonus("right", Traits.Hit.MELEE), expected, "level and repetitions price the same contact")
 			splash_contact(target, target.position)
 			near(bursts.back().radius, 0.7 + 0.08 * bonus, "only level grows the radius")
@@ -560,7 +560,7 @@ func coatings() -> void:
 	world.add_child(arrow)
 	arrow._apply_body_hit(primary, at, false)
 	arrow.free()
-	var fire := 42.0 * float(player.active_profile().damage_mult)
+	var fire := 23.6 * float(player.active_profile().damage_mult)
 	check(primary.hits.size() == 1 and adjacent.hits.size() == 1, "upgraded shot hits each target once")
 	if not primary.hits.is_empty(): near(primary.hits[0], 10.0 + fire, "level and skill damage apply once, only to fire")
 	if not adjacent.hits.is_empty(): near(adjacent.hits[0], fire, "upgraded reach and damage apply to splash")

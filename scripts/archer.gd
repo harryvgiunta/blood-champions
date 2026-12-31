@@ -106,7 +106,7 @@ const SWORD_DATA = [
 	# The arena's iron javelin: a long hafted shaft with a spear head, swung as a
 	# two-hander and thrown as a heavy spear.
 	{"name":"Iron javelin", "seconds":1.5, "length":1.30, "reach":2.4, "damage":24.0, "throw_speed":34.0, "two_handed":true},
-	{"name":"Makeshift sword", "seconds":1.0, "length":0.76, "reach":1.72, "damage":16.0, "throw_speed":25.0, "two_handed":false},
+	{"name":"Makeshift sword", "seconds":1.0, "length":0.76, "reach":1.72, "damage":10.0, "throw_speed":25.0, "two_handed":false},
 	# Heavy spiked two-handed maces: crushing blunt swings with big spiked heads.
 	{"name":"Spiked morningstar", "seconds":2.2, "length":1.28, "reach":2.35, "damage":46.0, "throw_speed":22.0, "two_handed":true},
 	{"name":"Spiked war maul", "seconds":2.65, "length":1.42, "reach":2.55, "damage":58.0, "throw_speed":20.0, "two_handed":true},

@@ -40,40 +40,37 @@ static func _skill_bonus_price(piece: Dictionary, base_bonus: int, per_level: in
 
 
 static func _weapon_list_price(piece: Dictionary, level: int) -> int:
-	var rar := str(piece.get("rarity", "common"))
-	var base := 92
+	var rar := GearStats.normalize_rarity(str(piece.get("rarity", GearStats.RARITY_NORMAL)))
+	var base := 64
 	match rar:
-		"uncommon": base = 132
-		"rare": base = 182
-		"epic": base = 248
-		"legendary": base = 345
-		GearStats.RARITY_UNIQUE: base = 465
-	var count := int((piece.get("stats", {}) as Dictionary).size())
-	var bonus := _skill_bonus_price(piece, 16, 12)
-	return maxi(70, base + count * 10 + maxi(0, level - 1) * 7 + bonus)
+		GearStats.RARITY_MAGIC: base = 112
+		GearStats.RARITY_RARE: base = 186
+		GearStats.RARITY_UNIQUE: base = 360
+	var ilvl := maxi(1, int(piece.get("ilvl", level)))
+	var bonus := _skill_bonus_price(piece, 18, 12)
+	return maxi(45, base + maxi(0, ilvl - 1) * 4 + bonus)
 
 
 static func _gear_list_price(piece: Dictionary, level: int) -> int:
-	var rar := str(piece.get("rarity", "common"))
-	var base := 58
+	var rar := GearStats.normalize_rarity(str(piece.get("rarity", GearStats.RARITY_NORMAL)))
+	var base := 44
 	match rar:
-		"uncommon": base = 88
-		"rare": base = 128
-		"epic": base = 180
-		"legendary": base = 255
-		GearStats.RARITY_UNIQUE: base = 390
-	var count := int((piece.get("stats", {}) as Dictionary).size())
-	var bonus := _skill_bonus_price(piece, 12, 10)
-	return maxi(45, base + count * 8 + maxi(0, level - 1) * 6 + bonus)
+		GearStats.RARITY_MAGIC: base = 78
+		GearStats.RARITY_RARE: base = 136
+		GearStats.RARITY_UNIQUE: base = 310
+	var ilvl := maxi(1, int(piece.get("ilvl", level)))
+	var bonus := _skill_bonus_price(piece, 14, 10)
+	return maxi(32, base + maxi(0, ilvl - 1) * 3 + bonus)
 
 
 ## Rolled PoE-style weapons spanning staves, bows/xbows, blades, axes, javelins & daggers.
-## Occasionally stocks a gleaming Chase Unique as a deliberate carrot-on-a-stick goal!
+## Peddler NEVER stocks Uniques (chest-only!) — instead sells ilvl-appropriate
+## Normal, Magic, and rare high-tier bases players can upgrade/reforge with gold.
 static func _floor_boost(rng: RandomNumberGenerator, island: int, base_chance: float, luck: int, rarity_bonus: float) -> int:
-	var boost := 1 if (island >= 2 or rng.randf() < clampf(base_chance + 0.04 * float(luck) + rarity_bonus, 0.0, 1.0)) else 0
-	if rarity_bonus > 0.0 and rng.randf() < clampf(rarity_bonus * 0.75, 0.0, 0.90):
+	var boost := 1 if (island >= 3 and rng.randf() < clampf(base_chance + 0.03 * float(luck) + rarity_bonus, 0.0, 0.85)) else 0
+	if rarity_bonus > 0.0 and rng.randf() < clampf(rarity_bonus * 0.60, 0.0, 0.75):
 		boost += 1
-	return mini(3, boost)
+	return mini(2, boost)
 
 
 static func weapons(run, level: int, island: int, field: int, roll: int) -> Array[Dictionary]:
@@ -82,69 +79,66 @@ static func weapons(run, level: int, island: int, field: int, roll: int) -> Arra
 	var discount := float(run.engine.stat("shop_discount"))
 	var luck := int(run.luck())
 	var rarity_bonus := maxf(0.0, float(run.engine.stat("peddler_rarity_bonus")))
-	var unique_bonus := maxf(0.0, float(run.engine.stat("peddler_unique_chance")))
-	var extra_weapons := clampi(int(round(float(run.engine.stat("peddler_extra_weapons")))), 0, 3)
-	var eff_luck := luck + int(round(rarity_bonus * 6.0))
+	var ilvl_bonus := clampi(int(round(float(run.engine.stat("peddler_ilvl_bonus")))), 0, 4)
+	var stock_ilvl := maxi(1, level + ilvl_bonus)
+	var extra_weapons := clampi(int(round(float(run.engine.stat("peddler_extra_weapons")))), 0, 2)
+	var eff_luck := luck + int(round(rarity_bonus * 4.0))
 	var cur_weapon := str(run.weapon_id)
 	var class_pool := ArmorLoot.class_weapons(cur_weapon)
-	# Focused, class-relevant selection (2 core rolls + 1 showcase/unique slot).
+	# Focused, class-relevant selection (2 core bases + 1 higher-grade base; ZERO Uniques).
 	for i in 2:
 		var w_id := str(class_pool[rng.randi_range(0, class_pool.size() - 1)])
-		var floor_add := _floor_boost(rng, island, 0.28, luck, rarity_bonus)
-		var piece := ArmorLoot.roll_weapon(rng, level, island, w_id, floor_add, false, eff_luck)
+		var floor_add := _floor_boost(rng, island, 0.18, luck, rarity_bonus)
+		var piece := ArmorLoot.roll_weapon(rng, stock_ilvl, island, w_id, floor_add, false, eff_luck, "", true)
 		piece["uid"] = "wep:%d:%d:%d:%d:%d" % [run.engine.run_seed, field, run.player_id, roll, i]
 		var rarity := ArmorLoot.rarity_of(piece)
 		piece["rarity"] = rarity
 		var ware := {
 			"id": piece.uid, "name": piece.name, "kind": "weapon", "tab": "weapons",
-			"piece": piece, "rarity": rarity, "list_price": _weapon_list_price(piece, level),
+			"piece": piece, "rarity": rarity, "list_price": _weapon_list_price(piece, stock_ilvl),
 		}
 		ware["price"] = _price(ware, discount)
 		stock.append(ware)
-	# Showcase slot: escalating chance for a class-relevant Unique.
-	var unique_chance := clampf(0.10 + 0.06 * float(island - 1) + 0.02 * float(luck) + unique_bonus, 0.10, 1.0)
-	var unique_roll := rng.randf() < unique_chance
-	var showcase_floor := _floor_boost(rng, island, 0.45, luck, rarity_bonus)
-	var extra_piece: Dictionary = ArmorLoot.roll_class_unique(rng, level, cur_weapon, true) if unique_roll \
-		else ArmorLoot.roll_class_weapon(rng, level, island, cur_weapon, showcase_floor, false, eff_luck)
+	# Showcase slot: higher-grade Normal/Magic/Rare weapon base (NEVER Unique).
+	var showcase_floor := _floor_boost(rng, island, 0.35, luck, rarity_bonus + 0.15)
+	var extra_piece: Dictionary = ArmorLoot.roll_class_weapon(rng, stock_ilvl + 1, island, cur_weapon, showcase_floor, false, eff_luck, true)
 	extra_piece["uid"] = "wep:%d:%d:%d:%d:extra" % [run.engine.run_seed, field, run.player_id, roll]
 	var extra_rarity := ArmorLoot.rarity_of(extra_piece)
 	extra_piece["rarity"] = extra_rarity
 	var extra_ware := {
 		"id": extra_piece.uid, "name": extra_piece.name, "kind": "weapon", "tab": "weapons",
-		"piece": extra_piece, "rarity": extra_rarity, "list_price": _weapon_list_price(extra_piece, level),
+		"piece": extra_piece, "rarity": extra_rarity, "list_price": _weapon_list_price(extra_piece, stock_ilvl + 1),
 	}
 	extra_ware["price"] = _price(extra_ware, discount)
 	stock.append(extra_ware)
-	# Extra class-relevant weapons unlocked by the Peddler tree (capped to keep choices focused).
+	# Extra class-relevant weapons unlocked by the Peddler tree (NEVER Unique).
 	for e_idx in extra_weapons:
 		var w_id := str(class_pool[rng.randi_range(0, class_pool.size() - 1)])
-		var b_unique := unique_bonus > 0.0 and rng.randf() < clampf(unique_bonus * 0.35, 0.0, 0.55)
-		var b_floor := _floor_boost(rng, island, 0.35, luck, rarity_bonus)
-		var b_piece: Dictionary = ArmorLoot.roll_class_unique(rng, level, cur_weapon, true) if b_unique \
-			else ArmorLoot.roll_weapon(rng, level, island, w_id, b_floor, false, eff_luck)
+		var b_floor := _floor_boost(rng, island, 0.25, luck, rarity_bonus)
+		var b_piece: Dictionary = ArmorLoot.roll_weapon(rng, stock_ilvl, island, w_id, b_floor, false, eff_luck, "", true)
 		b_piece["uid"] = "wep:%d:%d:%d:%d:bonus_%d" % [run.engine.run_seed, field, run.player_id, roll, e_idx]
 		var b_rar := ArmorLoot.rarity_of(b_piece)
 		b_piece["rarity"] = b_rar
 		var b_ware := {
 			"id": b_piece.uid, "name": b_piece.name, "kind": "weapon", "tab": "weapons",
-			"piece": b_piece, "rarity": b_rar, "list_price": _weapon_list_price(b_piece, level),
+			"piece": b_piece, "rarity": b_rar, "list_price": _weapon_list_price(b_piece, stock_ilvl),
 		}
 		b_ware["price"] = _price(b_ware, discount)
 		stock.append(b_ware)
 	return stock
 
 
-## Rolled PoE-style armor & jewelry (focused 4-piece class-relevant selection + capped Peddler extras).
-static func gear(run, level: int, field: int, roll: int, island: int = 1, biome_id: String = "") -> Array[Dictionary]:
+## Rolled PoE-style armor & jewelry (focused 3-piece class-relevant selection + Peddler extras; ZERO Uniques).
+static func gear(run, level: int, field: int, roll: int, island: int = 1, _biome_id: String = "") -> Array[Dictionary]:
 	var stock: Array[Dictionary] = []
 	var rng := _dice(run, level, -1, roll)
 	var discount := float(run.engine.stat("shop_discount"))
 	var luck := int(run.luck())
 	var rarity_bonus := maxf(0.0, float(run.engine.stat("peddler_rarity_bonus")))
-	var unique_bonus := maxf(0.0, float(run.engine.stat("peddler_unique_chance")))
-	var extra_gear := clampi(int(round(float(run.engine.stat("peddler_extra_gear")))), 0, 3)
-	var eff_luck := luck + int(round(rarity_bonus * 6.0))
+	var ilvl_bonus := clampi(int(round(float(run.engine.stat("peddler_ilvl_bonus")))), 0, 4)
+	var stock_ilvl := maxi(1, level + ilvl_bonus)
+	var extra_gear := clampi(int(round(float(run.engine.stat("peddler_extra_gear")))), 0, 2)
+	var eff_luck := luck + int(round(rarity_bonus * 4.0))
 	var cur_weapon := str(run.weapon_id)
 	var class_grp := GearStats.class_group(cur_weapon)
 	var armor_slots: Array = Armor.SLOTS.duplicate()
@@ -165,69 +159,56 @@ static func gear(run, level: int, field: int, roll: int, island: int = 1, biome_
 	if GearStats.slot_allowed_for_class("off", cur_weapon):
 		all_slots.append("off")
 	for slot in picked_slots:
-		var floor_add := _floor_boost(rng, island, 0.30, luck, rarity_bonus)
-		var piece := ArmorLoot.roll(rng, level, island, {}, eff_luck, floor_add, slot, class_grp)
+		var floor_add := _floor_boost(rng, island, 0.22, luck, rarity_bonus)
+		var piece := ArmorLoot.roll(rng, stock_ilvl, island, {}, eff_luck, floor_add, slot, class_grp, true)
 		piece["uid"] = "shop:%d:%d:%d:%d:%s" % [run.engine.run_seed, field, run.player_id, roll, slot]
 		var rarity := ArmorLoot.rarity_of(piece)
 		piece["rarity"] = rarity
 		var ware := {
 			"id": piece.uid, "name": piece.name, "kind": "gear", "tab": "gear",
-			"piece": piece, "rarity": rarity, "list_price": _gear_list_price(piece, level),
+			"piece": piece, "rarity": rarity, "list_price": _gear_list_price(piece, stock_ilvl),
 		}
 		ware["price"] = _price(ware, discount)
 		stock.append(ware)
-	# Extra class-relevant armor/jewelry slots from Peddler tree (capped to keep choices focused).
+	# Extra class-relevant armor/jewelry slots from Peddler tree (NEVER Unique).
 	for e_idx in extra_gear:
 		var slot := str(all_slots[rng.randi_range(0, all_slots.size() - 1)])
-		var floor_add := _floor_boost(rng, island, 0.40, luck, rarity_bonus)
-		var u_roll := unique_bonus > 0.0 and e_idx == 0 and rng.randf() < clampf(unique_bonus * 0.65, 0.0, 0.90)
-		var piece: Dictionary = ArmorLoot.roll_unique_armor(rng, level, cur_weapon, biome_id) if u_roll else {}
-		if piece.is_empty():
-			piece = ArmorLoot.roll(rng, level, island, {}, eff_luck, floor_add, slot, class_grp)
+		var floor_add := _floor_boost(rng, island, 0.30, luck, rarity_bonus)
+		var piece := ArmorLoot.roll(rng, stock_ilvl, island, {}, eff_luck, floor_add, slot, class_grp, true)
 		piece["uid"] = "shop:%d:%d:%d:%d:extra_%d" % [run.engine.run_seed, field, run.player_id, roll, e_idx]
 		var rarity := ArmorLoot.rarity_of(piece)
 		piece["rarity"] = rarity
 		var ware := {
 			"id": piece.uid, "name": piece.name, "kind": "gear", "tab": "gear",
-			"piece": piece, "rarity": rarity, "list_price": _gear_list_price(piece, level),
+			"piece": piece, "rarity": rarity, "list_price": _gear_list_price(piece, stock_ilvl),
 		}
 		ware["price"] = _price(ware, discount)
 		stock.append(ware)
 	return stock
 
 
-## Consumables, paid field healing, and doubling-price Skill Points (100g → 200g → 400g…).
+## Consumables and paid field healing (Skill Points are strictly earned 1/floor from chests).
 static func supplies(run, level: int) -> Array[Dictionary]:
 	var discount := float(run.engine.stat("shop_discount"))
-	var sp_price: int = run.peddler_sp_price() if (run != null and run.has_method("peddler_sp_price")) else 100
-	var sp_bought: int = int(run.get("skill_points_bought")) if run != null else 0
-	var skill_point := {
-		"id": "supply:skill_point", "name": "Skill Point", "kind": "supply", "tab": "supplies",
-		"supply": "skill_point", "rarity": Mods.RARITY_LEGENDARY, "fixed_price": true,
-		"bought_count": sp_bought,
-		"description": "Gain +1 Skill Point for your Skill Tree [T]. Price doubles every purchase (100 -> 200 -> 400 -> 800g...).",
-		"list_price": sp_price, "price": sp_price,
-	}
 	var bandage := {
 		"id": "supply:bandage", "name": "Bandage", "kind": "supply", "tab": "supplies",
-		"supply": "bandage", "rarity": Mods.RARITY_COMMON,
+		"supply": "bandage", "rarity": GearStats.RARITY_NORMAL,
 		"description": "Quick field wrap. Restores health over time (key Z).",
-		"list_price": 20 + maxi(0, level - 1) * 2,
+		"list_price": 16 + maxi(0, level - 1) * 1,
 	}
 	var potion := {
 		"id": "supply:potion", "name": "Healing Potion", "kind": "supply", "tab": "supplies",
-		"supply": "potion", "rarity": Mods.RARITY_UNCOMMON,
+		"supply": "potion", "rarity": GearStats.RARITY_MAGIC,
 		"description": "Instant restorative draught (key V).",
-		"list_price": 36 + maxi(0, level - 1) * 3,
+		"list_price": 30 + maxi(0, level - 1) * 2,
 	}
 	var triage := {
 		"id": "supply:heal_full", "name": "Field Triage", "kind": "supply", "tab": "supplies",
-		"supply": "heal_full", "rarity": Mods.RARITY_EPIC,
+		"supply": "heal_full", "rarity": GearStats.RARITY_RARE,
 		"description": "Restore 60% of maximum health right now.",
-		"list_price": 42 + maxi(0, level - 1) * 5,
+		"list_price": 38 + maxi(0, level - 1) * 3,
 	}
-	var out: Array[Dictionary] = [skill_point, bandage, potion, triage]
+	var out: Array[Dictionary] = [bandage, potion, triage]
 	for ware in out:
-		if not bool(ware.get("fixed_price", false)):
-			ware["price"] = _price(ware, discount)
+		ware["price"] = _price(ware, discount)
 	return out

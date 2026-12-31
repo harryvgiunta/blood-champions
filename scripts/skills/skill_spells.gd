@@ -41,9 +41,15 @@ func begin(c) -> void:
 	# Standalone fallback (e.g. unit test without WarbandAbilities node).
 	var effect: Dictionary = def.get("effect", {})
 	var bonus := maxi(0, c.level - 1)
-	var per_level_dmg := 0.18 if c.id == "bone_spear" else (0.10 if c.id == "fire_ray" else 0.14)
-	var rank_bonus := ProcEngine.diminish(per_level_dmg * float(bonus), 0.75, 0.80)
+	var per_level_dmg := 0.09 if c.id == "bone_spear" else (0.05 if c.id == "fire_ray" else 0.07)
+	var rank_bonus := ProcEngine.diminish(per_level_dmg * float(bonus), 0.50, 0.55)
 	var base_damage: float = AbilityRules.damage_for(def, c.actor.rig) * (1.0 + rank_bonus)
+	if is_instance_valid(c.run) and c.run.has_method("weapon_base_damage"):
+		var spell_wep_base := float(c.run.weapon_base_damage("right"))
+		if spell_wep_base > 0.0:
+			var is_staff: bool = str(c.run.active_profile().get("item_kind", "")) == "staff"
+			var eff_spell_base := spell_wep_base if is_staff else minf(spell_wep_base, 34.0)
+			base_damage *= clampf(eff_spell_base / 50.0, 0.28, 1.35)
 	var element := str(def.get("element", "fire"))
 	var plan: Dictionary = c.run.spell_plan(base_damage, "staff", element) if is_instance_valid(c.run) else {}
 	var damage: float = float(plan.get("damage", base_damage * c._power))

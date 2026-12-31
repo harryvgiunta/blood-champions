@@ -52,21 +52,21 @@ func begin(c) -> void:
 			_radius = 0.38
 			_speed = 17.0
 			_reach = 90.0
-			_damage = c.weapon_damage * (2.5 + 0.2 * rank)
+			_damage = c.weapon_damage * (1.60 + 0.12 * rank)
 		"grapple_hook":
 			_hook = c.actor.skill_effects.grapple
 			_hook.claim(c)
 			_radius = 0.18
 			_speed = 46.0
 			_reach = 36.0
-			_damage = c.weapon_damage * (3.0 + 0.25 * rank)
+			_damage = c.weapon_damage * (1.80 + 0.14 * rank)
 		"fan_of_knives":
 			_radius = 0.45
 			_ground_sweep = true
 			_scenery_radius = 0.14
 			_speed = 1.15 * c.actor.rig.throw_speed()
 			_reach = 18.0
-			_damage = 6.0
+			_damage = 4.0
 			_interval = 0.16
 			# Double/Triple add individual fans, not recursive storms.
 			if c.copy_index == 0:
@@ -75,27 +75,27 @@ func begin(c) -> void:
 			_radius = 0.14 + 0.01 * rank
 			_speed = 96.0
 			_reach = 30.0 + 2.0 * rank
-			_damage = c.weapon_damage * (1.8 + 0.18 * rank)
+			_damage = c.weapon_damage * (1.15 + 0.10 * rank)
 			_piercing = true
 		"whirling_axe":
 			_radius = 0.55 + 0.04 * rank
 			_speed = 26.0
 			_reach = 13.0 + 0.6 * rank
-			_damage = c.weapon_damage * (0.95 + 0.09 * rank)
+			_damage = c.weapon_damage * (0.60 + 0.05 * rank)
 			_piercing = true
 		"shield_ricochet":
 			_radius = 0.36
 			_speed = 38.0
 			_reach = 20.0
-			_damage = c.weapon_damage * (0.9 + 0.05 * rank)
+			_damage = c.weapon_damage * (0.60 + 0.03 * rank)
 		"barrage":
-			# Bow machine-gun stream: 12 arrows at Lv 1, +2 arrows per level (+ split_shots),
-			# starting at 40% weapon damage (-60% penalty) and reducing the penalty by 5% per level.
+			# Bow machine-gun stream: 10 arrows at Lv 1, +1 arrow per level (+ split_shots),
+			# starting at 26% weapon damage and scaling +3% per level.
 			var extra_split := 0
 			if is_instance_valid(c.run) and c.run.engine != null:
 				extra_split = maxi(0, int(round(float(c.run.engine.stat("split_shots")))))
-			var total_arrows := 12 + 2 * rank + extra_split
-			var dmg_scale := (0.40 + 0.05 * float(rank)) if rank <= 12 else (1.0 + 0.03 * float(rank - 12))
+			var total_arrows := 10 + rank + extra_split
+			var dmg_scale := (0.26 + 0.03 * float(rank)) if rank <= 12 else (0.62 + 0.02 * float(rank - 12))
 			_radius = 0.13
 			_speed = 92.0
 			_reach = 46.0
@@ -107,7 +107,7 @@ func begin(c) -> void:
 			_radius = 0.09
 			_speed = 46.0
 			_reach = 11.0 + 0.5 * rank
-			_damage = c.weapon_damage * (0.28 + 0.012 * rank)
+			_damage = c.weapon_damage * (0.18 + 0.008 * rank)
 	_capsule.radius = _scenery_radius if _ground_sweep else _radius
 	_sweep.shape = _capsule
 	_sweep.collision_mask = SCENERY if _ground_sweep else (SCENERY | BODIES)
@@ -343,7 +343,7 @@ func _strike(c, bolt: Bolt, unit: Node3D, rid: RID) -> bool:
 	if c.id == "big_arrow":
 		# Scale from actual travel to first contact, not aim distance or
 		# where the shooter happens to be standing when the shot lands.
-		var paid: float = c.hit(unit, _damage * (1.0 + (_reach - bolt.left) / 20.0))
+		var paid: float = c.hit(unit, _damage * (1.0 + (_reach - bolt.left) / 35.0))
 		if paid > 0.0 and c.can_hit(unit) and unit.has_method("stagger"):
 			unit.stagger(2.0)
 		return false
@@ -353,7 +353,7 @@ func _strike(c, bolt: Bolt, unit: Node3D, rid: RID) -> bool:
 		return false
 	if c.id == "fan_of_knives":
 		var key := unit.get_instance_id()
-		var paid: float = c.hit(unit, _damage, "physical", 0.40, 0.25 * c.bonus)
+		var paid: float = c.hit(unit, _damage, "physical", 0.20, 0.14 * c.bonus)
 		if paid > 0.0 and c.level >= 5 and c.copy_index == 0 \
 				and _refunds.size() < MAX_REFUNDS and not _refunds.has(key):
 			_refunds[key] = true

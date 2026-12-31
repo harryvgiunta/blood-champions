@@ -113,6 +113,7 @@ WARBAND_TESTS = [
     "boss_outcome_regression",
     "the_lich_regression",
     "lectern_tree_regression",
+    "poe_gearing_regression",
     "loop_overhaul_regression",
     "biome_progression_regression",
     "new_biomes_regression",

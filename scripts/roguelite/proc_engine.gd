@@ -80,12 +80,12 @@ const HYPERBOLIC := {
 ## point buys less of the remaining headroom: cap * points / (cap + points).
 ## Opposing contributions are costs and are subtracted at face value, last.
 const TAGGED_CAP := {
-	"skill_power": 1.0, "ability_damage_mult": 1.0, "spell_damage_mult": 1.0,
-	"arrow_damage_mult": 1.0,
-	"bow_draw_mult": 0.60,
-	"ability_speed_mult": 0.65, "ability_radius": 0.85, "arrow_homing": 3.0,
-	"passive_block_chance": 0.75, "bleed_chance": 0.50,
-	"whirlwind_chance": 0.35, "extra_arrow_chance": 0.55,
+	"skill_power": 0.65, "ability_damage_mult": 0.65, "spell_damage_mult": 0.65,
+	"arrow_damage_mult": 0.65,
+	"bow_draw_mult": 0.40,
+	"ability_speed_mult": 0.45, "ability_radius": 0.65, "arrow_homing": 2.4,
+	"passive_block_chance": 0.65, "bleed_chance": 0.40,
+	"whirlwind_chance": 0.28, "extra_arrow_chance": 0.40,
 }
 ## Whole projectiles and victims, capped separately from the authored base pattern.
 const TAGGED_COUNTS := {"ability_cleave": 3, "projectile_bounce": 3,
@@ -115,7 +115,7 @@ const MIN_HEALTH_FACTOR := 0.15
 const CRIT_CAP := 0.85
 ## Base crit multiplier. Power Punch and Ring Of Precision move it; the engine is
 ## the one place it is applied to damage.
-const CRIT_MULTIPLIER := 2.0
+const CRIT_MULTIPLIER := 1.75
 ## The floor on attack-rate multipliers: a body always gets to swing.
 const MIN_ATTACK_SCALE := 0.25
 ## The floor on the incoming-damage multiplier: no stack of Hard Target or Ring
@@ -319,6 +319,10 @@ func stats() -> Dictionary:
 		"mace_launch_chance": 0.0,
 		"mace_knockback_build": 0.0,
 		"liar_growth": 0.0,
+		"thorns_flat": 0.0,
+		"stagger_resist": 0.0,
+		"standing_regen": 0.0,
+		"gold_on_kill_flat": 0.0,
 	}
 	# Chance stacks are counted first, then curved once. Ten copies of two
 	# different chance mods still land on the same cap for their own key.
@@ -502,7 +506,7 @@ func element_power(element: String, marks: int) -> float:
 	if per_kind > 0.0 and marks != 0:
 		for kind: String in Elements.ORDER:
 			if Elements.count(marks, kind) > 0: bonus += per_kind
-	return 1.0 + diminish(bonus, 0.45, 0.45)
+	return 1.0 + diminish(bonus, 0.35, 0.35)
 
 
 # --- the numbers the controllers read -------------------------------------
@@ -511,23 +515,23 @@ func element_power(element: String, marks: int) -> float:
 ## Glass Cannon, Cursed Arsenal and any future `damage_mult` stack additively
 ## and bend smoothly above the knee so late-run damage stays tightly scaled.
 func damage_multiplier() -> float:
-	return maxf(0.0, 1.0 + diminish(stat("damage_mult"), 0.65, 1.25)) * stat("compact_damage_factor")
+	return maxf(0.0, 1.0 + diminish(stat("damage_mult"), 0.45, 0.85)) * stat("compact_damage_factor")
 
 
 ## The hand's own multiplier, which the bow never reads: Sharp Claws and Iron
 ## Claws buy the hatchet, not the shot.
 func melee_damage_multiplier() -> float:
-	return maxf(0.0, 1.0 + diminish(stat("damage_mult") + stat("melee_damage_mult"), 0.65, 1.35)) * stat("compact_damage_factor")
+	return maxf(0.0, 1.0 + diminish(stat("damage_mult") + stat("melee_damage_mult"), 0.45, 0.90)) * stat("compact_damage_factor")
 
 
 func attack_scale() -> float:
-	return maxf(MIN_ATTACK_SCALE, (1.0 + diminish(stat("attack_mult"), 0.45, 0.65)) * stat("compact_rate_factor"))
+	return maxf(MIN_ATTACK_SCALE, (1.0 + diminish(stat("attack_mult"), 0.30, 0.45)) * stat("compact_rate_factor"))
 
 
 ## The rate a body's *hand* swings at: the global rate plus the hand's own, so
 ## Blender never speeds the bow up.
 func melee_attack_scale() -> float:
-	return maxf(MIN_ATTACK_SCALE, (1.0 + diminish(stat("attack_mult") + stat("melee_attack_mult"), 0.45, 0.65))
+	return maxf(MIN_ATTACK_SCALE, (1.0 + diminish(stat("attack_mult") + stat("melee_attack_mult"), 0.30, 0.45))
 		* stat("compact_rate_factor"))
 
 
@@ -557,7 +561,7 @@ func damage_taken_multiplier() -> float:
 
 
 func crit_multiplier() -> float:
-	return maxf(1.0, CRIT_MULTIPLIER + diminish(stat("crit_mult_flat"), 1.10, 0.30))
+	return maxf(1.0, CRIT_MULTIPLIER + diminish(stat("crit_mult_flat"), 0.65, 0.25))
 
 
 func crit_roll(bonus: float = 0.0) -> bool:
@@ -668,7 +672,7 @@ func on_weapon_fire(profile: Dictionary, origin: Vector3, direction: Vector3,
 	var raw_scale := stat("damage_mult") + arrow_power \
 		+ (windup_multiplier() - 1.0) + (streak_multiplier() - 1.0)
 	var plan := {
-		"damage_scale": maxf(0.0, 1.0 + diminish(raw_scale, 0.65, 1.25))
+		"damage_scale": maxf(0.0, 1.0 + diminish(raw_scale, 0.45, 0.85))
 			* stat("compact_damage_factor"),
 		"damage_add": stat("flat_damage"),
 		"crit": crit,

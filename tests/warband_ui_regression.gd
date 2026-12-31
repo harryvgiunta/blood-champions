@@ -384,7 +384,7 @@ func _check_sales(player, starter: String) -> void:
 	var actor = player.body
 	var purse := int(director.gold())
 	var old: WarbandPickup = game.pickups.back()
-	if not check(old.pickup_kind == "run_armor" and old.rarity == Mods.RARITY_LEGENDARY, "replaced four-stat armor retains its grade"): return
+	if not check(old.pickup_kind == "run_armor" and old.rarity == "magic", "replaced four-stat armor retains its Magic PoE grade"): return
 	var at: Vector3 = actor.global_position + 40.0 * Vector3.UP
 	actor.global_position = at
 	check(not game.loot_for_peer(1, "sell", old.drop_id) and director.gold() == purse, "a distant copy cannot be sold")
@@ -419,7 +419,7 @@ func _check_sales(player, starter: String) -> void:
 		and not game.loot_for_peer(1, "sell", blade.drop_id), "only the aimed copy sells once, never its nearer neighbour")
 	check(game.loot_for_peer(1, "sell", material.drop_id) and director.gold() == purse + 40, "plain gear and materials pay equally")
 	old.global_position = at
-	check(game.loot_for_peer(1, "sell", old.drop_id) and director.gold() == purse + 40 + Mods.sell_price(Mods.RARITY_LEGENDARY, 1),
+	check(game.loot_for_peer(1, "sell", old.drop_id) and director.gold() == purse + 40 + Mods.sell_price(old.rarity, 1),
 		"displaced armor pays for its roll without being re-equipped")
 	if not check(player.gain_ability(starter, Mods.RARITY_EPIC) and player.gain_ability(starter), "a lesson follows an epic starter reward"): return
 	var saved: Dictionary = player.inventory_snapshot()

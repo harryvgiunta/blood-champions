@@ -748,7 +748,7 @@ func _check_guest_chests(peer: int) -> void:
 	report.probe.rpc_id(peer, "cache_spent")
 	await _wait_until(func(): return reports.has("cache_spent"), 4.0)
 	var spent: Dictionary = reports.get("cache_spent", {})
-	check(int(spent.get("gold", -1)) == run.gold() and run.gold() == coins + 48
+	check(int(spent.get("gold", -1)) == run.gold() and run.gold() == coins + 18
 		and spent.get("relics", {}) == _relic_signatures(), "the real guest keeps the coffer spent and shares one payout")
 	# A new elite stands on a real constructor in both processes. Sync during
 	# its tell; the guest must not display it twice or miss the locked release.
@@ -769,11 +769,11 @@ func _check_guest_chests(peer: int) -> void:
 		check(false, "the live elite can begin its tell")
 	run.admin_kill_all()
 	run.tick(0.2)
-	check(run._owed_chests.is_empty() and _gate_count() == 1,
-		"non-milestone floor 1 clear stands 0 reward chests and unseals the forward gate immediately")
-	check(bool(run.admin_stand_chests(false).get("ok", false)),
-		"host can stand personal PoE gear chests on demand for co-op chest proof")
-	check(run._owed_chests.size() == 2, "the two-player deal stands two personal PoE gear chests (one per player)")
+	check(run._owed_chests.size() == 2 and _gate_count() == 0,
+		"floor 1 clear stands one unified personal chest per player before gates open")
+	check(bool(run.admin_stand_chests(true).get("ok", false)),
+		"host can re-deal unified personal chests with Gear slides on demand for co-op chest proof")
+	check(run._owed_chests.size() == 2, "the two-player deal stands two unified personal chests (one per player)")
 	var guest_chest: Node3D = null
 	var host_chest: Node3D = null
 	for serial: int in run._owed_chests:
@@ -818,27 +818,32 @@ func _check_guest_chests(peer: int) -> void:
 		return
 	var reply: Dictionary = reports.get("gear_chest", {})
 	var picked := str(reply.get("id", ""))
+	var picked_gear: Dictionary = reply.get("gear", {})
 	check(int(reply.get("blood_live", -1)) == 0, "no living replica survives the clear")
-	check(g_offers.has(picked) and bool(reply.get("applied", false)),
-		"The guest opens and claims its own PoE gear chest over ENet (%s)" % str(reply))
+	check(not picked.is_empty() and bool(reply.get("applied", false)),
+		"The guest opens and claims its unified slide-by-slide chest over ENet (%s)" % str(reply))
 	check(host_body.roguelite.armor == host_armor_before and host_body.roguelite.weapon_id == host_wep_before,
 		"A guest's gear pick never mutates the host's character")
 	var runner = run.player_of_peer(peer)
-	var chosen_piece: Dictionary = g_payload.gear.get(picked, {})
-	var booked: bool = (not chosen_piece.is_empty()) and (
-		(str(chosen_piece.get("slot", "")) == "main" and runner.weapon_piece == chosen_piece)
-		or (str(chosen_piece.get("slot", "")) != "main" and runner.armor_piece(str(chosen_piece.slot)) == chosen_piece))
+	var booked: bool = (not picked_gear.is_empty()) and (
+		(str(picked_gear.get("slot", "")) == "main" and runner.weapon_piece == picked_gear)
+		or (str(picked_gear.get("slot", "")) != "main" and runner.armor_piece(str(picked_gear.slot)) == picked_gear))
 	check(booked and not run._props_by_serial.has(g_serial) and run.prop_for_serial(int(host_chest.get_meta("serial"))) != null,
-		"The host grants the guest's gear pick and leaves the host's own chest waiting")
-	check(_gate_count() == 0 and int(reply.get("gates", -1)) == 0,
-		"neither view shows the forward gate while the host still owes its own chest")
+		"The host grants the guest's unified gear slide pick and leaves the host's own chest waiting")
 	var soul = world.controller.active_body()
 	var h_serial := int(host_chest.get_meta("serial"))
 	soul.global_position = host_chest.global_position + Vector3.BACK
 	run._open_chest(h_serial, soul)
-	var h_offers: Array = run._offers_for(h_serial, 1)
-	check(h_offers.size() == 3 and bool(run.choose_draft(1, h_serial, 1, str(h_offers[1])).ok),
-		"the host claims its own PoE gear chest")
+	var h_guard := 0
+	var h_ok := true
+	while run._owed_chests.has(h_serial) and h_guard < 6:
+		h_guard += 1
+		var h_offers: Array = run._offers_for(h_serial, 1)
+		if h_offers.is_empty():
+			break
+		var pick_i := 1 if h_offers.size() > 1 else 0
+		h_ok = h_ok and bool(run.choose_draft(1, h_serial, pick_i, str(h_offers[pick_i])).ok)
+	check(h_ok and not run._owed_chests.has(h_serial), "the host claims all slides of its own unified chest")
 	world.roguelite_hud.close_all()
 	report.probe.rpc_id(peer, "gates_open")
 	await _wait_until(func(): return reports.has("gates_open"), 4.0)
@@ -1075,36 +1080,58 @@ func _aim_chest_reward(tag: String, serial: int, turn: int) -> void:
 		var error: Vector3 = body.global_position - _chest_stand(chest, yaw)
 		return Vector2(error.x, error.z).length() < 0.6 and run._local_prop(body, false) == chest, 3.0)
 	var picked := ""
+	var picked_gear: Dictionary = {}
 	var applied := false
 	if in_reach:
 		var chest: Node3D = run.prop_for_serial(serial)
-		var actor = world.controller.active_body()
 		var locator: Control = world.roguelite_hud.find_child("ChestLocator", true, false)
 		RewardAim.PointerGate.preview_aim = true # the ENet child never takes the host desktop's pointer
 		RewardAim.key(world, KEY_R)
 		var hud = world.roguelite_hud
 		var offers: Array = run.offers_of(Props.payload_of(chest), peer)
-		var index := 1 if offers.size() > 1 else 0
 		var opened := await _wait_until(func(): return is_instance_valid(hud._gear_choice) and offers.size() == 3, 3.0)
-		check(opened, "%s: guest could not open gear overlay for serial %d (offers=%s)" % [tag, serial, offers])
+		check(opened, "%s: guest could not open unified overlay for serial %d (offers=%s)" % [tag, serial, offers])
 		if opened:
 			_submit({"tag": tag + "_open"})
 			await _wait_until(func(): return reports.has(tag + "_ready"), 3.0)
-			picked = str(offers[index])
-			var gear: Dictionary = Props.payload_of(chest).gear.get(picked, {})
-			hud._on_chest_equip(peer, serial, index, picked)
-			check(hud._gear_choice_pending, "sending a guest pick locks buttons until host acks")
+			var slide_guard := 0
+			while slide_guard < 6 and run.prop_for_serial(serial) != null:
+				slide_guard += 1
+				var cur_chest: Node3D = run.prop_for_serial(serial)
+				if cur_chest == null:
+					break
+				var cur_payload := Props.payload_of(cur_chest)
+				var cur_offers: Array = run.offers_of(cur_payload, peer)
+				if cur_offers.is_empty():
+					break
+				var index := 1 if cur_offers.size() > 1 else 0
+				var cur_pick := str(cur_offers[index])
+				var cur_kind := str(cur_payload.get("offer_kind", ""))
+				if cur_kind == "gear":
+					picked = cur_pick
+					picked_gear = (cur_payload.get("gear", {}) as Dictionary).get(cur_pick, {}).duplicate(true)
+				var prev_slide := int(cur_payload.get("slide_index", 0))
+				hud._on_chest_equip(peer, serial, index, cur_pick)
+				if slide_guard == 1:
+					check(hud._gear_choice_pending, "sending a guest pick locks buttons until host acks")
+				await _wait_until(func():
+					var p2: Node3D = run.prop_for_serial(serial)
+					if p2 == null:
+						return true
+					return int(Props.payload_of(p2).get("slide_index", 0)) != prev_slide and not hud._gear_choice_pending, 4.0)
 			if await _wait_until(func(): return run.prop_for_serial(serial) == null and not is_instance_valid(hud._gear_choice), 4.0):
 				check(is_instance_valid(locator) and await _wait_until(func(): return not locator.is_visible_in_tree(), 2.0),
 					"the guest has no unpaid locator while the host still has its own chest")
 				var runner = run.player_of_peer(peer)
 				applied = await _wait_until(func():
-					if str(gear.get("slot", "")) == "main":
-						return runner.weapon_piece == gear
-					return runner.armor_piece(str(gear.get("slot", ""))) == gear, 2.0)
+					if picked_gear.is_empty():
+						return false
+					if str(picked_gear.get("slot", "")) == "main":
+						return runner.weapon_piece == picked_gear
+					return runner.armor_piece(str(picked_gear.get("slot", ""))) == picked_gear, 2.0)
 	else:
 		check(false, "%s: guest seat never reached and resolved chest %d" % [tag, serial])
-	_submit({"tag": tag, "id": picked, "applied": applied, "blood_live": run._blood_live(), "gates": _gate_count()})
+	_submit({"tag": tag, "id": picked, "gear": picked_gear, "applied": applied, "blood_live": run._blood_live(), "gates": _gate_count()})
 
 func _capture_chest(tag: String) -> void:
 	var folder := OS.get_environment("IRONWOOD_DRAFT_PROOF")

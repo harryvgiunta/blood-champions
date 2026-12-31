@@ -121,25 +121,28 @@ static func build(cand_id: String, cand_piece: Dictionary, worn_id: String, worn
 		"worn_meta": str(worn_info.meta),
 		"worn_lines": worn_info.lines,
 		"deltas": deltas,
-		"key": "%s|%s|%s|%s|%d|%d" % [
+		"key": "%s|%s|%s|%s|%s|%d|%s|%d" % [
 			cand_id, str(cand_piece.get("uid", "")),
 			worn_clean_id, str(worn_piece.get("uid", "")),
-			GearStats.upgrade_level(cand_piece), GearStats.upgrade_level(worn_piece)],
+			str(cand_piece.get("rarity", "")), GearStats.explicit_mod_count(cand_piece),
+			str(worn_piece.get("rarity", "")), GearStats.explicit_mod_count(worn_piece)],
 	}
 
 
 static func _describe_piece(item_id: String, piece: Dictionary, slot: String) -> Dictionary:
 	var item: Dictionary = State.ITEMS.get(item_id, {})
 	var is_wep := slot == GearStats.WEAPON_SLOT
-	var rarity := str(piece.get("rarity", "common")) if not piece.is_empty() else "common"
+	var rarity := GearStats.normalize_rarity(str(piece.get("rarity", GearStats.RARITY_NORMAL))) if not piece.is_empty() else GearStats.RARITY_NORMAL
 	var display := GearStats.display_name(piece) if not piece.is_empty() else str(item.get("name", item_id))
 	var meta_parts := PackedStringArray()
 	if not piece.is_empty():
-		meta_parts.append("UNIQUE" if rarity == GearStats.RARITY_UNIQUE else rarity.capitalize())
+		meta_parts.append(GearStats.rarity_label(rarity).to_upper())
 	meta_parts.append(GearStats.archetype_label(item_id) if is_wep else Rules.slot_label(slot).to_upper())
-	var lv := int(piece.get("level", 0))
-	if lv > 0:
-		meta_parts.append("LV %d" % lv)
+	var ilvl := int(piece.get("ilvl", piece.get("level", 0)))
+	if ilvl > 0:
+		meta_parts.append("iLvl %d" % ilvl)
+	if not piece.is_empty() and rarity != GearStats.RARITY_UNIQUE:
+		meta_parts.append("%d mods" % GearStats.explicit_mod_count(piece))
 	var lines := PackedStringArray()
 	if is_wep:
 		var phys_line := GearStats.weapon_phys_line(item_id, piece)
@@ -290,8 +293,9 @@ static func _collect_deltas(deltas: Array[Dictionary], slot: String,
 
 
 static func rarity_color(rarity: String) -> Color:
-	if rarity == GearStats.RARITY_UNIQUE:
-		return GearStats.UNIQUE_COLOR
+	var norm := GearStats.normalize_rarity(rarity)
+	if norm in [GearStats.RARITY_NORMAL, GearStats.RARITY_MAGIC, GearStats.RARITY_RARE, GearStats.RARITY_UNIQUE]:
+		return GearStats.rarity_color(norm)
 	return ArmorLoot.Mods.RARITY_COLOUR.get(rarity, INK)
 
 

@@ -362,16 +362,23 @@ func _check_travel() -> void:
 	var saw_boss_gear := false
 	for serial in run._owed_chests.keys():
 		var hoard: Node3D = run.prop_for_serial(serial)
-		var hp_payout := str(Props.payload_of(hoard).get("payout", ""))
-		if hp_payout == Mods.PAYOUT_GEAR:
-			saw_boss_gear = true
-		check(hp_payout in [Mods.PAYOUT_GEAR, Mods.PAYOUT_SKILLS], "the boss re-deals personal gear hoard & skill chests")
 		body.global_position = hoard.global_position + Vector3.BACK
 		run._open_chest(serial, body)
-		var h_offers: Array = run._offers_for(serial, 1)
-		if not h_offers.is_empty():
+		var guard := 0
+		while run._owed_chests.has(serial) and guard < 6:
+			guard += 1
+			var cur: Node3D = run.prop_for_serial(serial)
+			if cur == null:
+				break
+			var hp_payout := str(Props.payload_of(cur).get("payout", ""))
+			if hp_payout == Mods.PAYOUT_GEAR:
+				saw_boss_gear = true
+			check(hp_payout in [Mods.PAYOUT_GEAR, Mods.PAYOUT_SKILLS], "the boss re-deals unified Skill + Gear slides")
+			var h_offers: Array = run._offers_for(serial, 1)
+			if h_offers.is_empty():
+				break
 			run.choose_draft(1, serial, 0, str(h_offers[0]))
-	check(saw_boss_gear, "the boss re-deals the personal gear hoard")
+	check(saw_boss_gear, "the boss re-deals the personal gear hoard inside the unified chest")
 	check(meta.keys == bank and _count_gates() == 2 and _count_market_portals() == 0,
 		"the re-dealt Act 1 boss settles cleanly with two branching biome gates and no legacy key bounty")
 	var town: Dictionary = run.admin_goto_town()
@@ -761,16 +768,21 @@ func _gate_labels() -> PackedStringArray:
 
 
 func _check_opener_deal() -> void:
-	var gear_boxes := 0
-	var skill_boxes := 0
+	var unified_boxes := 0
+	var gear_slides := 0
+	var skill_slides := 0
 	for serial in run._owed_chests:
 		var payload := Props.payload_of(run.prop_for_serial(serial))
 		check(run._owed_chests[serial] == 1 and payload.get("owner") == 1, "the admin's opener box is personal")
-		if payload.get("payout") == Mods.PAYOUT_GEAR:
-			check(payload.get("offer_kind") == "gear" and payload.get("offers", {}).get(1, []).size() == 3,
-				"the opener box deals three PoE gear offers")
-			gear_boxes += 1
-		elif payload.get("payout") == Mods.PAYOUT_SKILLS:
-			skill_boxes += 1
-	check(gear_boxes == 1 and skill_boxes >= 1,
-		"an opener deal stands one personal PoE gear chest plus skill chest (gear=%d skill=%d)" % [gear_boxes, skill_boxes])
+		if bool(payload.get("unified", false)):
+			unified_boxes += 1
+			for sl in (payload.get("slides", []) as Array):
+				var sp: Dictionary = sl
+				if str(sp.get("payout", "")) == Mods.PAYOUT_GEAR:
+					check((sp.get("offers", {}) as Dictionary).get(1, []).size() == 3,
+						"the opener gear slide deals three PoE gear offers")
+					gear_slides += 1
+				elif str(sp.get("payout", "")) == Mods.PAYOUT_SKILLS:
+					skill_slides += 1
+	check(unified_boxes == 1 and skill_slides == 1 and gear_slides >= 1,
+		"an opener deal stands one unified personal chest with Skill + Gear slides (unified=%d skill=%d gear=%d)" % [unified_boxes, skill_slides, gear_slides])

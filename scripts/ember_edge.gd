@@ -25,7 +25,7 @@ func activate(actor, level: int, copies: int) -> void:
 		return
 	var bonus := clampi(level, 1, Skills.MAX_LEVEL) - 1
 	# Fold repeated casts into one stronger flame, not extra contact receipts.
-	_damage = (18.0 + 3.0 * bonus) * clampi(copies, 1, 3)
+	_damage = (10.0 + 1.8 * bonus) * clampi(copies, 1, 3)
 	_radius = 0.7 + 0.08 * bonus
 	_set_left(actor, SECONDS)
 

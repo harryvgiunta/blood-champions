@@ -199,7 +199,7 @@ func check_return() -> void:
 		check(second != first and second.has_node(Director.CorpseHold.RANK_TAG), "fresh foe, same elite rank")
 		second.take_damage(1.0e7, 1)
 		run.tick(0.01)
-		check(run.level_cleared and run._owed_chests.size() == 2, "no infinite resurrections; one gear chest and one Skill Chest on milestone floor 5")
+		check(run.level_cleared and run._owed_chests.size() == 1, "no infinite resurrections; one unified personal reward chest on milestone floor 5")
 	run.level = saved_level
 
 

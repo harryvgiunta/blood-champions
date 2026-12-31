@@ -13,6 +13,7 @@ const Controller = preload("res://scripts/warband/possession_controller.gd")
 const Clone = preload("res://scripts/ranger_clone.gd")
 const Rules = preload("res://scripts/ability_rules.gd")
 const ProcFixture = preload("res://tests/combat_proc_fixture.gd")
+const Elements = preload("res://scripts/elements.gd")
 const ARMOR := {"head": 0, "chest": 0, "hands": 0, "legs": 0, "feet": 0}
 const STEP := 1.0 / 60.0
 
@@ -326,7 +327,8 @@ func around_corner(blocked: bool) -> void:
 	await physics_frame
 	await physics_frame
 	shot._fly(.026)
-	check(a.paid_once(amount) and (b.injuries.is_empty() if blocked else b.paid_once(amount * shot.bounce_scale)),
+	var elem_mult := Elements.multiplier(a, shot.element, actor)
+	check(a.paid_once(amount * elem_mult) and (b.injuries.is_empty() if blocked else b.paid_once(amount * shot.bounce_scale * elem_mult)),
 		"the real hop pays only the bodies before the wall: blocked=%s" % blocked)
 	check(not shot.flying and marks.size() == (2 if blocked else 3) and blasts.is_empty(),
 		"hop, optional pierce and terminal wall resolve within the same tick")
@@ -353,8 +355,9 @@ func burst(wall_first: bool) -> void:
 	await physics_frame
 	await physics_frame
 	shot._fly(.04)
-	var hop := amount * shot.bounce_scale
-	check(a.paid_once(amount) and b.paid_once(hop) and bystander.paid_once(hop),
+	var elem_mult := Elements.multiplier(a, shot.element, actor)
+	var hop := amount * shot.bounce_scale * elem_mult
+	check(a.paid_once(amount * elem_mult) and b.paid_once(hop) and bystander.paid_once(hop),
 		"one real area, not area plus direct or a second injury to the first body")
 	check(marks.size() == 2 and blasts.size() == 1 and marks.back().at == blasts[0]
 		and bodies == [true, not wall_first] and is_equal_approx(marks.back().radius, shot.blast_radius)

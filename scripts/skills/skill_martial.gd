@@ -109,7 +109,7 @@ func _split(c) -> bool:
 				continue
 			if _on_wave(c, middle, unit):
 				_struck[key] = true
-				c.hit(unit, c.weapon_damage * 2.0)
+				c.hit(unit, c.weapon_damage * 1.25)
 		_floor = next
 		_travelled += distance
 		if _line_start.distance_squared_to(_floor) >= FISSURE_SEGMENT * FISSURE_SEGMENT:
@@ -135,7 +135,7 @@ func _quake(c) -> bool:
 	var newest := mini(WAVE_COUNT - 1, floori(c.elapsed / WAVE_GAP))
 	if newest == _beat and not finished and c.elapsed - _last_front < 0.03:
 		return false
-	var power: float = c.weapon_damage * 0.76 * (1.0 + 0.05 * c.bonus)
+	var power: float = c.weapon_damage * 0.48 * (1.0 + 0.03 * c.bonus)
 	var bodies: Array = c.enemies(_floor + WAIST, radius + 2.0)
 	for wave: int in newest + 1:
 		var age: float = c.elapsed - wave * WAVE_GAP
@@ -188,7 +188,7 @@ func _dance(c, dt: float) -> bool:
 				if aim.is_finite() and aim.length_squared() > 0.01:
 					_heading = aim.normalized()
 			c.fx("slash", c.actor.global_position + WAIST, _heading, reach, 0.29 if finisher else 0.23)
-		var power: float = c.weapon_damage * (1.15 * (1.0 + 0.1 * c.bonus) if finisher else 0.78)
+		var power: float = c.weapon_damage * (0.75 * (1.0 + 0.06 * c.bonus) if finisher else 0.50)
 		if fresh:
 			_sweep(c, reach, power, true)
 			_next_contact = c.elapsed + 0.045
@@ -235,12 +235,12 @@ func _spin(c) -> bool:
 		var facing := _heading.rotated(Vector3.UP, _beat * 0.55)
 		if not c.triggered:
 			c.fx("slash", c.actor.global_position + WAIST, facing, reach, 0.24)
-		_sweep(c, reach, c.weapon_damage * 0.32, false)
+		_sweep(c, reach, c.weapon_damage * 0.20, false)
 		_next_contact = c.elapsed + 0.05
 	# Pick up new contacts as the player runs through the pack, not just
 	# those present at the start of each revolution.
 	if c.elapsed >= _next_contact:
-		_sweep(c, reach, c.weapon_damage * 0.32, false)
+		_sweep(c, reach, c.weapon_damage * 0.20, false)
 		_next_contact = c.elapsed + 0.05
 	return c.elapsed >= count * SPIN_TIME
 

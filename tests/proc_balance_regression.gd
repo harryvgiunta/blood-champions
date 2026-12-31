@@ -304,7 +304,7 @@ func crit_stacks() -> void:
 			"Lucky Charm rank %d adds exactly five percentage points" % rank)
 	check(not engine.add_mod("lucky_charm"), "Lucky Charm refuses an eleventh rank")
 	engine.add_mod("crit_sharpshooter", 2)
-	check(is_equal_approx(engine.stat("crit_chance"), 0.58) and is_equal_approx(engine.crit_multiplier(), 2.1),
+	check(is_equal_approx(engine.stat("crit_chance"), 0.58) and is_equal_approx(engine.crit_multiplier(), Proc.CRIT_MULTIPLIER + 0.1),
 		"Sharpshooter trades a point of chance for extra critical damage")
 	engine.add_mod("anti_crit")
 	check(is_equal_approx(engine.stat("crit_chance"), 0.53), "Anti Crit subtracts five points")
@@ -314,7 +314,7 @@ func crit_stacks() -> void:
 	engine.replace_stacks({"lucky_charm": 1, "anti_crit": 1})
 	check(is_zero_approx(engine.stat("crit_chance")), "crit penalties retain the zero floor")
 	engine.replace_stacks({"crit_sharpshooter": 10})
-	check(is_equal_approx(engine.stat("crit_chance"), 0.4) and is_equal_approx(engine.crit_multiplier(), 2.5),
+	check(is_equal_approx(engine.stat("crit_chance"), 0.4) and is_equal_approx(engine.crit_multiplier(), Proc.CRIT_MULTIPLIER + 0.5),
 		"Sharpshooter alone has ten effective ranks below the shared chance cap")
 	var skill_only := sample_seed(0.41, 0.59)
 	engine.rng.seed = skill_only

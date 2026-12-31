@@ -336,7 +336,7 @@ func blast(keg: Body) -> void:
 		if unit is Director.BloodSpawn:
 			payout[0] += int(value > 0 and unit.state != "BURST")
 		else:
-			payout[0] += ceili(maxf(1.0, value) * 0.5)
+			payout[0] += ceili(maxf(1.0, value) * 0.45)
 	for foe in foes: foe.defeated.connect(note_defeat)
 	var purse: int = director.gold()
 	var saves := [0]

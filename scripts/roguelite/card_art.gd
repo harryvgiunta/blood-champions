@@ -15,7 +15,20 @@ const DIR := "res://assets/ui/cards/"
 const MANIFEST := DIR + "cards.json"
 const FALLBACK_RARITY := "neutral"
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
-const PAINT_BASE := {"uncommon": "common", "rare": "epic"}
+const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
+const PAINT_BASE := {
+	"uncommon": "common",
+	"normal": "common",
+	"magic": "common",
+	"rare": "legendary",
+	"unique": "legendary",
+}
+const POE_COLOURS := {
+	"normal": GearStats.NORMAL_COLOR,
+	"magic": GearStats.MAGIC_COLOR,
+	"rare": GearStats.RARE_COLOR,
+	"unique": GearStats.UNIQUE_COLOR,
+}
 
 static var _frames: Dictionary = {}
 static var _plaques: Dictionary = {}
@@ -92,12 +105,16 @@ static func _paint_key(rarity: String, painted: Dictionary) -> String:
 static func paint_tint(rarity: String, world_plaque: bool = false) -> Color:
 	_load()
 	var painted := _plaques if world_plaque else _frames
+	if POE_COLOURS.has(rarity) and not painted.has(rarity):
+		return POE_COLOURS[rarity]
 	if PAINT_BASE.has(rarity) and not painted.has(rarity):
-		return Mods.RARITY_COLOUR[rarity]
+		return Mods.RARITY_COLOUR.get(rarity, Color.WHITE)
 	return Color.WHITE
 
 
 static func title_colour(rarity: String, fallback: Color) -> Color:
+	if POE_COLOURS.has(rarity):
+		return POE_COLOURS[rarity]
 	return Mods.RARITY_COLOUR.get(rarity, fallback)
 
 

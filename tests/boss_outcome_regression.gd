@@ -112,8 +112,8 @@ func fight(biome: String, peer: int) -> void:
 		biome + ": no stranded escort, births, or late-join constructors")
 	expect(run.total_kills == kills + 1 and int(run.players[peer].kills) == own_kills + 1, biome + ": the kill belongs only to the shooter")
 	expect(run.keys_earned == keys and int(meta.keys) == bank, biome + ": killing the boss does not bank the keys")
-	var expected_boss_gold := ceili(2.5 * bounty) * 2
-	var expected_clear_gold := 2 * (10 + 3 * run.level + 10 * run.stage_index)
+	var expected_boss_gold := ceili(2.2 * bounty)
+	var expected_clear_gold := 6 + 2 * run.level + 4 * run.stage_index
 	if biome == "arena":
 		expected_boss_gold = roundi(float(expected_boss_gold) * Director.BLOOD_ARENA_KILL_GOLD_MULT)
 		expected_clear_gold = roundi(float(expected_clear_gold) * Director.BLOOD_ARENA_CLEAR_GOLD_MULT)
@@ -125,8 +125,8 @@ func fight(biome: String, peer: int) -> void:
 	run.tick(20.0)
 	expect(run.gold() == gold and run.keys_earned == keys and int(meta.keys) == bank and debts == run._owed_chests,
 		biome + ": waiting neither pays the bounty nor deals another chest")
-	expect(not debts.values().has(0) and debts.size() == run.player_peers().size() * 3 and gates() == 0,
-		biome + ": personal Skill Chest + Boss Ascension Chest + Warden's Hoard stand with no legacy shared Key chest")
+	expect(not debts.values().has(0) and debts.size() == run.player_peers().size() and gates() == 0,
+		biome + ": one unified personal chest per player stands with no legacy shared Key chest")
 	run.advance_level("caves")
 	expect(run.level == Director.BOSS_EVERY, biome + ": travel refused while no chest has been touched")
 	var claim_order := debts.keys()
@@ -156,15 +156,30 @@ func fight(biome: String, peer: int) -> void:
 			stranger.global_position = box.global_position + Vector3.RIGHT
 			run._open_chest(serial, stranger)
 			expect(run._owed_chests.has(serial), "another seat cannot spend the boss hoard")
-		if payload.payout == Director.Mods.PAYOUT_GEAR:
+		var slides: Array = payload.get("slides", [])
+		for sl in slides:
+			if str((sl as Dictionary).get("payout", "")) == Director.Mods.PAYOUT_GEAR:
+				hoards.append(owner)
+				break
+		if slides.is_empty() and payload.payout == Director.Mods.PAYOUT_GEAR:
 			hoards.append(owner)
 		actor.global_position = box.global_position + Vector3.BACK
 		run._open_chest(serial, actor)
-		var kind_offer := str(payload.get("offer_kind", ""))
-		if kind_offer in ["gear", "skill"]:
-			var offers: Array = run._offers_for(serial, owner)
-			if not offers.is_empty():
+		var guard := 0
+		while run._owed_chests.has(serial) and guard < 6:
+			guard += 1
+			var cur_box := run.prop_for_serial(serial)
+			if cur_box == null:
+				break
+			var cur_payload := Props.payload_of(cur_box)
+			var kind_offer := str(cur_payload.get("offer_kind", ""))
+			if kind_offer in ["gear", "skill"]:
+				var offers: Array = run._offers_for(serial, owner)
+				if offers.is_empty():
+					break
 				run.choose_draft(owner, serial, 0, str(offers[0]))
+			else:
+				break
 		expect(not run._owed_chests.has(serial), "one eligible opener settles this reward")
 		if peer == GUEST: expect(not run.players[1].body.downed, "the first real claim revives the host")
 	hoards.sort()

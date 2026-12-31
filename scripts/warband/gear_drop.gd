@@ -23,7 +23,8 @@ static func personal_action(band, player_id: int, verb: String, kind: String, ke
 		if verb == "equip_off" and item.category != "1h": return refused
 		var slot := "off" if verb == "equip_off" else State.EquipmentRules.auto_slot(item, worn)
 		var showing := str(overlays.get(slot, {}).get("uid", worn.get(slot, "")))
-		if expected != showing:
+		var is_starter_mirror := bool(overlays.get(slot, {}).get("starter", false))
+		if expected != showing and not (is_starter_mirror and expected == str(worn.get(slot, ""))):
 			return {"ok":false, "message":"The equipped piece has changed."}
 		var result: Dictionary = band.equip_player(player_id, slot, key)
 		result["slot"] = slot

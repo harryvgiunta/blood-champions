@@ -2476,8 +2476,13 @@ static func stall_price(tier: String, level: int) -> int:
 
 ## Even a half-price delivery with the full 40% discount costs 30% of list.
 static func sell_price(tier: String, level: int) -> int:
-	if tier == "unique":
-		return int(stall_price(RARITY_LEGENDARY, level) * 1.4 / 4.0)
+	match tier:
+		"normal":
+			tier = RARITY_COMMON
+		"magic":
+			tier = RARITY_UNCOMMON
+		"unique":
+			return int(stall_price(RARITY_LEGENDARY, level) * 1.4 / 4.0)
 	if tier not in STANDARD_TIERS: return 0
 	return int(stall_price(tier, level) / 4)
 

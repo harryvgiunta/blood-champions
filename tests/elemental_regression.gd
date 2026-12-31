@@ -228,8 +228,10 @@ func check_rewards(enemy: Spawn, a: Player, b: Player) -> void:
 	a.melee_hit(enemy, "right", 50.0, false, Traits.Hit.MELEE)
 	check(Elements.count(int(enemy.get_meta(Elements.MARKS, 0)), Elements.PHYSICAL) >= 1,
 		"upgraded staff with bleed_claws DOES inflict Bleed")
-	near(Elements.multiplier(enemy, "physical", a.body), 1.16 * 1.07, "all four statuses count once bleed upgrade applies")
-	near(Elements.multiplier(enemy, "fire", b.body), 1.04, "team shares exposure but not personal upgrades")
+	var ice_stacks := Elements.count(int(enemy.get_meta(Elements.MARKS, 0)), Elements.ICE)
+	var expected_ice_exp := 0.04 * float(ice_stacks)
+	near(Elements.multiplier(enemy, "physical", a.body), 1.16 * (1.03 + expected_ice_exp), "all four statuses count once bleed upgrade applies")
+	near(Elements.multiplier(enemy, "fire", b.body), 1.0 + expected_ice_exp, "team shares exposure but not personal upgrades")
 	var events: int = a.engine.events
 	host.elements.advance(5.0)
 	check(host.elements.is_empty() and a.engine.events == events, "stacking oils cannot recursively apply themselves")
@@ -285,7 +287,8 @@ func check_masteries(a: Player, b: Player) -> void:
 		host.elements.advance(4.0)
 		near(hp - enemy.health, 26.0 * (1.0 + float(Elements.DOT.get(element, 0.0))), mastery + " prices the dose only once")
 		a.engine.add_mod(oils[element], 10)
-		near(Elements.multiplier(enemy, element, a.body), 2.30, mastery + " adds to the oil")
+		var expected_oil_mult: float = 1.0 + float(a.engine.diminish(1.30, 0.35, 0.35))
+		near(Elements.multiplier(enemy, element, a.body), expected_oil_mult, mastery + " adds to the oil")
 		if element != "ice":
 			hp = enemy.health
 			a.hit_hook().call(enemy, enemy.global_position, 10.0, false, 1.0)

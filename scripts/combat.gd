@@ -35,7 +35,7 @@ const TWO_HAND_STAMINA := 24.0
 ## the arena's two crossbows. The scout bow is priced for a rapid hand - almost
 ## a recurve's shaft (35) on a nock clock (`Archer.BOW_DATA`'s
 ## `recover_seconds`) that runs at half a war bow's.
-const BASE_DAMAGE := [35.0, 38.0, 60.0, 90.0, 16.0, 20.0]
+const BASE_DAMAGE := [35.0, 38.0, 60.0, 90.0, 16.0, 11.0]
 ## How far from a body an aim point may lie and still be a place that body could
 ## be shooting at. The longest ray either mode casts is 120 m, so this is the
 ## sanity bound with room to spare, not a reach.

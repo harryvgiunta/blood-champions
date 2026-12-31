@@ -352,13 +352,13 @@ static func base_item_of(definition: Dictionary) -> String:
 
 ## Base damage per catalog item. A definition's `damage_scale` multiplies it.
 const ITEM_DAMAGE := {
-	"bow_twig": 20.0,
+	"bow_twig": 11.0,
 	"bow_short": 30.0,
 	"bow_recurve": 38.0,
 	"bow_long": 60.0,
 	"xbow_heavy": 90.0,
 	"xbow_auto": 16.0,
-	"sword_makeshift": 16.0,
+	"sword_makeshift": 10.0,
 	"sword_short": 30.0,
 	"sword_arming": 38.0,
 	"sword_great": 50.0,
@@ -370,7 +370,7 @@ const ITEM_DAMAGE := {
 	"dagger_iron": 14.0,
 	"staff_fire": 50.0,
 	"staff_bone": 50.0,
-	"staff_makeshift": 16.0,
+	"staff_makeshift": 10.0,
 	"shield_buckler": 18.0,
 	"shield_kite": 18.0,
 	"shield_tower": 18.0,

@@ -27,6 +27,7 @@ const Props = preload("res://scripts/roguelite/roguelite_props.gd")
 const ChestVisual = preload("res://scripts/roguelite/chest_visual.gd")
 const GateVisual = preload("res://scripts/roguelite/gate_visual.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
+const Elements = preload("res://scripts/elements.gd")
 const State = preload("res://scripts/player_state.gd")
 const ArmorData = preload("res://scripts/armor_data.gd")
 const ArmorLoot = preload("res://scripts/roguelite/armor_loot.gd")
@@ -189,7 +190,7 @@ func _check_armory() -> void:
 	check(Weapons.class_of("sword_makeshift") == "melee", "the starter Makeshift Sword is melee")
 	check(Weapons.class_of("staff_makeshift") == "staff" and Weapons.class_of("staff_fire") == "staff", "staff and ranged are distinct classes")
 	var heavy: Dictionary = Weapons.get_weapon("xbow_heavy")
-	check(float(heavy.get("proc", 0.0)) == 1.5, "the heavy crossbow carries a 1.5 proc coefficient")
+	check(float(heavy.get("proc", 0.0)) == 1.4, "the heavy crossbow carries a 1.4 proc coefficient")
 	check(int(heavy.get("pierce", 0)) >= 1, "and a pierce budget")
 	var auto: Dictionary = Weapons.get_weapon("xbow_auto")
 	check(float(auto.get("proc", 0.0)) == 0.5, "the repeater carries a 0.5 proc coefficient")
@@ -278,8 +279,8 @@ func _check_engine() -> void:
 	var hand = ProcEngineScript.new(21, 1)
 	hand.add_mod("ring_of_precision", 2)
 	hand.add_mod("power_punch", 3)
-	check(absf(hand.crit_multiplier() - (2.0 + 0.25 * 2.0 + 0.2 * 3.0)) < 0.0001,
-		"crit multiplier stacks on top of the base 2.0x")
+	check(absf(hand.crit_multiplier() - (ProcEngineScript.CRIT_MULTIPLIER + ProcEngineScript.diminish(0.25 * 2.0 + 0.2 * 3.0, 0.65, 0.25))) < 0.0001,
+		"crit multiplier stacks on top of the base CRIT_MULTIPLIER through diminish")
 	var marked := Node3D.new()
 	root.add_child(marked)
 	var triggers = ProcEngineScript.new(22, 1)
@@ -642,23 +643,18 @@ func _check_armor_loot() -> void:
 	check(late_guard > early_guard and late_life > early_life, "later gear improves both guard and rolled life")
 	for slot: String in GearStats.BASE:
 		var seen := {}
-		for _sample in 100:
-			var piece := ArmorLoot.roll(rng, 5, 1, {}, 0, 2, slot)
-			check(piece.stats.size() == 4 and not piece.has("mods"), "legendary equipment has four distinct numeric stats")
+		for _sample in 80:
+			var piece := ArmorLoot.roll(rng, 18, 4, {}, 0, 2, slot)
+			var mc := GearStats.mod_counts_for_rarity(str(piece.get("rarity", "normal")))
+			check(GearStats.explicit_mod_count(piece) == mc.x + mc.y and not piece.has("mods"),
+				"PoE equipment has exact 2/4/6 explicit mods (got %d vs %d)" % [GearStats.explicit_mod_count(piece), mc.x + mc.y])
 			if slot in ArmorData.SLOTS:
-				check(ArmorLoot.quality_rank(piece.set) >= 4, "legendary armour starts at mail even on an empty slot")
-			if slot in ["hands", "ring"]: check(piece.stats.power > 0, "the hand and ring both raise base damage")
-			if slot == "legs": check(piece.stats.stamina >= 80, "legs always raise stamina by at least 80")
-			if piece.stats.has("stamina"):
-				var capacity := int(piece.stats.stamina)
-				check(capacity >= 80 and capacity <= 200 and capacity % 10 == 0, "flat stamina rolls in tens")
-			if piece.stats.has("stamina_on_kill"):
-				var refund := int(piece.stats.stamina_on_kill)
-				check(refund >= 20 and refund <= 60 and refund % 10 == 0, "kill refunds roll in tens")
-			if slot == "feet": check(piece.stats.move_mult > 0, "boots always improve movement")
+				check(ArmorLoot.quality_rank(piece.set) >= 4, "high-floor armour starts at mail even on an empty slot")
+			if slot == "hands": check(float(piece.stats.get("power", 0.0)) > 0.0, "hands implicit raises base damage")
+			if slot == "legs": check(float(piece.stats.get("stamina", 0.0)) > 0.0, "legs implicit raises stamina")
+			if slot == "feet": check(float(piece.stats.get("move_mult", 0.0)) > 0.0, "boots implicit improves movement")
 			for key in piece.stats: seen[key] = true
-		check(seen.has("damage_taken_mult"), "all-hit mitigation can roll on " + slot)
-		check(seen.has("max_stamina_mult") and seen.has("stamina_on_kill"), "capacity and flat kill refunds can roll on " + slot)
+		check(seen.has("stamina") and seen.has("stamina_on_kill"), "stamina and kill refunds can roll on " + slot)
 		if slot in ["hands", "legs", "ring", "neck"]:
 			check(seen.has("damage_fresh") or seen.has("damage_wounded"), "multiple attack styles are available on " + slot)
 	var engine := ProcEngineScript.new(81, 1)
@@ -1023,7 +1019,13 @@ func _check_run_kit() -> void:
 		check(game.inventory_action("unequip", "run_worn", worn.slot, worn.uid).ok, "put away the auto-equipped reward for inspection")
 	check(not opener.packed_armor.is_empty(), "the owner has a carried piece to inspect")
 	if opener.packed_armor.is_empty(): return
-	var uid := str(opener.packed_armor.keys()[0])
+	var uid := ""
+	for k in opener.packed_armor:
+		if str((opener.packed_armor[k] as Dictionary).get("slot", "")) != GearStats.WEAPON_SLOT:
+			uid = str(k)
+			break
+	if uid.is_empty():
+		uid = str(opener.packed_armor.keys()[0])
 	var piece: Dictionary = opener.packed_armor[uid]
 	var slot := str(piece.slot)
 	game.paperdoll.open(opener.player_id)
@@ -1036,8 +1038,9 @@ func _check_run_kit() -> void:
 	check(opener.packed_armor.has(uid), "inspection leaves the piece in the owner's pack")
 	game.paperdoll.action_buttons.equip.pressed.emit()
 	check(opener.armor_piece(slot) == piece and not opener.packed_armor.has(uid), "Equip moves this exact piece")
-	check(int(body.rig.armor_piece(slot)) == int(piece.set), "the rig wears the newly selected set")
-	check(opener.engine.gear_stats == GearStats.total(opener.armor), "only worn stats reach combat")
+	if slot in ArmorData.SLOTS:
+		check(int(body.rig.armor_piece(slot)) == int(piece.set), "the rig wears the newly selected set")
+	check(opener.engine.gear_stats == GearStats.total(opener.worn_all()), "only worn stats reach combat")
 	game.paperdoll.slot_rows[slot].button.pressed.emit()
 	check(run.armor_for_player(opener.player_id).get(slot) == piece, "inspecting worn armor leaves it equipped")
 	game.paperdoll.close()
@@ -1092,7 +1095,8 @@ func _check_ability_in_hand() -> void:
 				if not ball.flying:
 					break
 				ball._physics_process(1.0 / 60.0)
-			check(not ball.flying and is_equal_approx(target.max_health - target.health, 36.0),
+			var fire_mult := Elements.multiplier(target, Elements.FIRE, body)
+			check(not ball.flying and is_equal_approx(target.max_health - target.health, 36.0 * fire_mult),
 				"the authoritative projectile lands and its blast spends the doubled damage once")
 		body.ability.advance((float(def.duration) - body.ability.elapsed + 0.001) / body.ability.playback_rate)
 		check(body.combat.begin_staff(), "the next primary can cast after the first finishes")
@@ -1230,7 +1234,7 @@ func _check_waves() -> void:
 	check(absf(left.dot(right) - 1.0) > 0.000001, "the split shafts carry a real spread")
 	var newest = game.projectiles[game.projectiles.size() - 1]
 	check(int(newest.get("pierce")) >= 1, "the heavy crossbow's pierce rides the arrow")
-	check(absf(float(newest.get("proc_coeff")) - 1.5) < 0.001, "and its proc coefficient")
+	check(absf(float(newest.get("proc_coeff")) - 1.4) < 0.001, "and its proc coefficient")
 	check(run.admin_give_weapon(player.peer_id, "hatchet_makeshift").ok, "equip the throwing hatchet in the field")
 	check(player.take_mod("melee_shockwave").ok, "the equipped hatchet accepts Crescent Wave")
 	body.skill_id = "throw"
@@ -1401,12 +1405,11 @@ func _check_rewards() -> void:
 		game.roguelite_hud.close_all()
 	check(_gates().size() == 1 and run._opened.has("chest"),
 		"touching and claiming floor 1 Skill Chest keeps the single forward gate open")
-	check(bool(run.admin_stand_chests(false).get("ok", false)),
-		"host admin_stand_chests deals the opener's personal PoE gear chest on demand")
+	check(bool(run.admin_stand_chests(true).get("ok", false)),
+		"host admin_stand_chests deals the opener's unified personal chest on demand")
 	var primaries := _contracted_chests()
-	var skill_owed := _props_of_payout(Mods.PAYOUT_SKILLS)
-	check(primaries.size() == 1 and skill_owed.size() == 1 and run._owed_chests.size() == 2,
-		"the opener owes one personal PoE gear chest and one personal Skill Chest")
+	check(primaries.size() == 1 and run._owed_chests.size() == 1,
+		"the opener owes one unified personal chest (Slide 1 Skill + Slide 2 Gear)")
 	if primaries.size() != 1: return
 	var chest := primaries[0]
 	check(_prop_of("pedestal") == null,
@@ -1418,15 +1421,6 @@ func _check_rewards() -> void:
 	var saved_level: int = run.level
 	run.advance_level("caves")
 	check(run.level == saved_level, "there is no route past a sealed floor")
-	if skill_owed.size() == 1:
-		var sc_box := skill_owed[0]
-		var sc_ser := int(sc_box.get_meta("serial"))
-		body.teleport_to(sc_box.global_position + Vector3.BACK * 1.5, 0.0)
-		run._open_chest(sc_ser, body)
-		var sc_off: Array = run._offers_for(sc_ser, 1)
-		if not sc_off.is_empty():
-			check(bool(run.choose_draft(1, sc_ser, 0, str(sc_off[0])).ok), "claiming the admin Skill Chest clears its debt")
-		game.roguelite_hud.close_all()
 	var chest_serial := int(chest.get_meta("serial"))
 	var chest_owner := int(Props.payload_of(chest).get("owner", 0))
 	check(chest_owner == 1, "the box is stood for the soul that owns it (%d)" % chest_owner)
@@ -1457,16 +1451,25 @@ func _check_rewards() -> void:
 	RewardAim.face(game, 0.0, 0.12)
 	check(not bool(run.choose_draft(1, chest_serial, 0, str(draft_table[1][0])).ok), "an unopened box cannot be spent")
 	run._open_chest(chest_serial, body)
-	check(not run._opened.has(chest_serial), "the chest waits for its pick")
+	check(not run._opened.has(chest_serial), "the unified chest waits for its slides")
 	check(not _gates().is_empty() and run._opened.has("chest"), "touching a chest opens exit portals immediately even before picking")
+	# Claim Slide 1 (Skill Path) -> advances smoothly to Slide 2 (PoE Gear Drop)!
+	var sk_offers: Array = run._offers_for(chest_serial, 1)
+	check(sk_offers.size() == 3 and bool(run.choose_draft(1, chest_serial, 0, str(sk_offers[0])).ok),
+		"claiming Slide 1 (Skill Path) advances smoothly to Slide 2 (PoE Gear)")
 	var chest_offers: Array = run._offers_for(chest_serial, 1)
-	check(chest_offers.size() == 3, "the chest offers three rolled PoE gear pieces")
+	check(chest_offers.size() == 3, "Slide 2 offers three rolled PoE gear pieces")
 	var chest_payload := Props.payload_of(chest)
 	check(str(chest_payload.get("payout", "")) == Mods.PAYOUT_GEAR,
-		"floor chests pay PoE gear + gold + supplies")
+		"Slide 2 pays PoE gear + gold")
 	check(str(chest_payload.get("offer_kind", "")) == "gear",
-		"and their choice opens as PoE gear")
+		"and Slide 2 opens as PoE gear")
 	var pick_idx := 1
+	for i in chest_offers.size():
+		var p_cand: Dictionary = chest_payload.get("gear", {}).get(str(chest_offers[i]), {})
+		if str(p_cand.get("slot", "")) in ArmorData.SLOTS:
+			pick_idx = i
+			break
 	var pick := str(chest_offers[pick_idx])
 	var chosen_piece: Dictionary = chest_payload.get("gear", {}).get(pick, {})
 	body.global_position += Vector3.BACK * 6.0
@@ -1474,9 +1477,11 @@ func _check_rewards() -> void:
 	body.teleport_to(chest.global_position + Vector3.BACK * 2.5, 0.0)
 	check(bool(run.choose_draft(1, chest_serial, pick_idx, pick).ok), "claiming within reach equips the offered PoE gear")
 	game.roguelite_hud.close_all()
-	check(run.prop_for_serial(chest_serial) == null, "confirming spends the chest")
-	check(player.armor_piece(str(chosen_piece.slot)) == chosen_piece,
-		"claiming the gear equips it onto its slot")
+	check(run.prop_for_serial(chest_serial) == null, "confirming final slide spends the unified chest")
+	if str(chosen_piece.get("slot", "")) == GearStats.WEAPON_SLOT:
+		check(player.weapon_piece == chosen_piece, "claiming the weapon equips it onto weapon_piece")
+	else:
+		check(player.armor_piece(str(chosen_piece.slot)) == chosen_piece, "claiming the gear equips it onto its slot")
 	check(run._opened.has(chest_serial) and run._opened.has("chest"), "claiming the personal chest unseals the forward gate")
 	var gates := _gates()
 	check(gates.size() == 1, "one single forward gate stands on the cleared level (%d)" % gates.size())
@@ -1879,26 +1884,25 @@ func _check_double_chest() -> void:
 	var saved_level: int = int(run.level)
 	run.level = 11
 	run._clear_level()
-	var f11_gear: Array[Node3D] = _contracted_chests().filter(func(c: Node3D): return str(Props.payload_of(c).get("payout", "")) != Mods.PAYOUT_SKILLS)
-	var f11_skills: Array[Node3D] = _props_of_payout(Mods.PAYOUT_SKILLS)
-	check(f11_gear.is_empty() and f11_skills.size() == 1 and not run._opened.has("chest"),
-		"non-milestone floor 11 clear stands 0 gear chests and 1 personal Skill Chest")
+	var f11_chests: Array[Node3D] = _contracted_chests()
+	check(f11_chests.size() == 1 and str(Props.payload_of(f11_chests[0]).get("offer_kind", "")) == "skill" and not run._opened.has("chest"),
+		"non-milestone floor 11 clear stands 1 unified personal chest starting on Skill Path")
 	run.level = 15
 	run.level_cleared = false
 	run._clear_stage_props()
 	run._clear_level()
-	var solo_chests := _contracted_chests().filter(func(c: Node3D): return str(Props.payload_of(c).get("payout", "")) != Mods.PAYOUT_SKILLS)
+	var solo_chests := _contracted_chests()
 	check(solo_chests.size() == 1 and _chest_owners(solo_chests) == [1],
-		"one personal PoE gear chest stands for the one living player on milestone floor 15")
+		"one unified personal chest stands for the one living player on milestone floor 15")
 	spectator.alive = true
 	run.peer_field_ready(guest_peer)
 	check(run.players.has(guest_peer), "Seating a late guest adds it to the live run")
 	run._clear_stage_props()
 	run._clear_level()
-	var party_chests := _contracted_chests().filter(func(c: Node3D): return str(Props.payload_of(c).get("payout", "")) != Mods.PAYOUT_SKILLS)
+	var party_chests := _contracted_chests()
 	var owners := _chest_owners(party_chests)
 	check(party_chests.size() == 2 and owners.count(1) == 1 and owners.count(guest_peer) == 1,
-		"two players stand one personal chest each (%s)" % str(owners))
+		"two players stand one unified personal chest each (%s)" % str(owners))
 	var foreign: Node3D = null
 	for chest in party_chests:
 		if int(Props.payload_of(chest).get("owner", 0)) == guest_peer:
@@ -1943,11 +1947,15 @@ func _claim_test_chest(chest: Node3D, peer: int) -> void:
 	actor.global_position = chest.global_position + Vector3.BACK * 1.5
 	var serial := int(chest.get_meta("serial"))
 	run._open_chest(serial, actor)
-	if not run._offers_for(serial, peer).is_empty():
-		check(bool(run.choose_draft(peer, serial, 0, str(run._offers_for(serial, peer)[0])).ok), "the owner takes a remaining plaque")
-		# The fixture calls the authority directly; close its local UI before the next interaction.
-		if peer == run.local_peer() and game.roguelite_hud.draft_open():
-			game.roguelite_hud.close_all()
+	var guard := 0
+	while run._owed_chests.has(serial) and guard < 6:
+		guard += 1
+		var offers: Array = run._offers_for(serial, peer)
+		if offers.is_empty():
+			break
+		check(bool(run.choose_draft(peer, serial, 0, str(offers[0])).ok), "the owner takes a remaining slide")
+	if peer == run.local_peer() and game.roguelite_hud.draft_open():
+		game.roguelite_hud.close_all()
 
 
 ## Every chest standing on the level that wears a contract: the level's main boxes.

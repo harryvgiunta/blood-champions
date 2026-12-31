@@ -51,23 +51,33 @@ func _spend_chest() -> void:
 	var body = run.body
 	director.admin_kill_all()
 	director.tick(0.2)
-	check(director._owed_chests.is_empty() and director._opened.has("chest"),
-		"clearing floor 1 stands no reward chest and opens the forward gate immediately")
+	check(director._owed_chests.size() == 1 and not director._opened.has("chest"),
+		"clearing floor 1 stands one unified personal reward chest sealing the gate")
 	director.admin_goto_level(5)
 	director.admin_kill_all()
 	director.tick(0.2)
 	var chest: Node3D
 	for prop in director._props:
 		var payload := Props.payload_of(prop)
-		if Props.prop_kind(prop) == "chest" and int(payload.get("owner", 0)) == 1 and payload.get("offer_kind") == "gear":
+		if Props.prop_kind(prop) == "chest" and int(payload.get("owner", 0)) == 1 and bool(payload.get("unified", false)):
 			chest = prop
 			break
-	if not check(is_instance_valid(chest), "clearing milestone floor 5 stands a private PoE gear chest"): return
+	if not check(is_instance_valid(chest), "clearing milestone floor 5 stands one unified personal chest"): return
 	var serial := int(chest.get_meta("serial"))
+	var gold_before := int(director.gold())
+	body.global_position = chest.global_position + Vector3.BACK
+	director._open_chest(serial, body)
+	check(int(director.gold()) > gold_before and game.roguelite_hud.draft_open(),
+		"opening the boss unified chest pays gold and opens Slide 1 (Skill Path)")
+	# Claim Slide 1 (Skill Path) -> advances smoothly into Slide 2 (PoE Gear Drop)!
+	var skill_offers: Array = director._offers_for(serial, 1)
+	if not check(not skill_offers.is_empty(), "Slide 1 offers Skill Path choices"): return
+	var sk_res: Dictionary = director.choose_draft(1, serial, 0, str(skill_offers[0]))
+	if not check(sk_res.get("ok", false) and sk_res.has("next_slide"), "claiming Slide 1 advances to Slide 2 (Gear Drop)"): return
 	var payload := Props.payload_of(chest)
 	var offers: Array = director.offers_of(payload, 1)
 	var gear_map: Dictionary = payload.get("gear", {})
-	if not check(offers.size() == 3 and gear_map.size() == 3, "the gear chest offers three rolled PoE pieces"): return
+	if not check(offers.size() == 3 and gear_map.size() == 3, "Slide 2 offers three rolled PoE pieces"): return
 	var pick_idx := -1
 	var pick_id := ""
 	for i in offers.size():
@@ -77,16 +87,11 @@ func _spend_chest() -> void:
 			pick_idx = i
 			pick_id = uid
 			break
-	if not check(pick_idx >= 0 and not pick_id.is_empty(), "the chest contains an equippable armor or jewelry offer"): return
+	if not check(pick_idx >= 0 and not pick_id.is_empty(), "the gear slide contains an equippable armor or jewelry offer"): return
 	var chosen_piece: Dictionary = gear_map[pick_id]
-	var gold_before := int(director.gold())
-	body.global_position = chest.global_position + Vector3.BACK
-	director._open_chest(serial, body)
-	check(int(director.gold()) > gold_before and game.roguelite_hud.draft_open(),
-		"opening the chest pays gold and opens the gear equip-or-sell overlay")
 	var result: Dictionary = director.choose_draft(1, serial, pick_idx, pick_id)
 	game.roguelite_hud.close_all()
-	if not check(result.get("ok", false) and director.prop_for_serial(serial) == null, "a real accepted choice spends its chest"): return
+	if not check(result.get("ok", false) and director.prop_for_serial(serial) == null, "a real accepted final slide spends its unified chest"): return
 	check(run.armor_piece(str(chosen_piece.slot)) == chosen_piece, "the claimed PoE piece is equipped in its slot")
 	var duplicate: Dictionary = director.choose_draft(1, serial, pick_idx, pick_id)
 	check(not duplicate.get("ok", false), "stale choice cannot spend the chest twice")

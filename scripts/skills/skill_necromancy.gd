@@ -69,7 +69,7 @@ func begin(c) -> void:
 		var body := bodies[i % bodies.size()]
 		var blast := Blast.new()
 		blast.at = body.global_position
-		blast.damage = float(body.get("max_health")) * (0.45 + 0.05 * c.bonus)
+		blast.damage = float(body.get("max_health")) * (0.25 + 0.025 * c.bonus)
 		blast.due = BLAST_DELAY + BLAST_STAGGER * _blasts.size()
 		_blasts.append(blast)
 		c.fx("tell", blast.at, Vector3.UP, _radius(c), blast.due)
@@ -127,7 +127,7 @@ func _harvest(c) -> void:
 				if kept.size() >= max_links:
 					break
 	_links = kept
-	var damage: float = c.weapon_damage * (0.14 + 0.015 * c.bonus)
+	var damage: float = c.weapon_damage * (0.09 + 0.010 * c.bonus)
 	var drained := 0.0
 	var active_links := 0
 	for victim in _links:
@@ -141,7 +141,7 @@ func _harvest(c) -> void:
 		if not practice:
 			drained += paid
 	if drained > 0.0:
-		c.actor.heal_from_hit(drained * (0.30 + 0.02 * c.bonus))
+		c.actor.heal_from_hit(drained * (0.18 + 0.01 * c.bonus))
 	if active_links > 0:
 		var stamina_gain: float = float(active_links) * (8.0 + 1.0 * float(c.bonus))
 		c.actor.stamina = minf(float(c.actor.max_stamina), float(c.actor.stamina) + stamina_gain)

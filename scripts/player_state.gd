@@ -15,7 +15,7 @@ const ITEMS := {
 	"bow_twig": {"name":"Twig Bow", "short":"Twig Bow", "kind":"bow", "index":5, "price":5,
 		"category":"bow", "grip":"bow", "slot":"main",
 		"summary":"A bent forest sapling strung with raw sinew",
-		"detail":"20 damage at full draw / 1.25 s draw / crude starter bow"},
+		"detail":"11 damage at full draw / 1.25 s draw / crude starter bow"},
 	"bow_short": {"name":"Shortbow", "short":"Shortbow", "kind":"bow", "index":0, "price":120,
 		"category":"bow", "grip":"bow", "slot":"main",
 		"summary":"Quick ashwood scout bow",
@@ -55,7 +55,7 @@ const ITEMS := {
 	"sword_makeshift": {"name":"Makeshift Sword", "short":"Msh Sword", "kind":"sword", "index":7, "price":6,
 		"category":"1h", "grip":"1h", "slot":"main",
 		"summary":"A hammered scrap-iron blade lashed to a rough oak hilt",
-		"detail":"16 damage / 1.0 s swing / 1.72 m reach / crude starter sword"},
+		"detail":"10 damage / 1.0 s swing / 1.72 m reach / crude starter sword"},
 	# The makeshift tier: what a prisoner actually carries out of the wood. Every
 	# piece is worse than the cheapest forged steel, because the whole point of the
 	# opening is that a body is not yet a fighter.
@@ -167,7 +167,7 @@ const ITEMS := {
 	"staff_makeshift": {"name":"Gnarled Staff", "short":"Gnrl Stf", "kind":"staff", "index":2, "price":5,
 		"category":"staff", "grip":"staff", "slot":"main",
 		"summary":"A crooked forest stave lashed with frayed twine",
-		"detail":"16 melee damage / two-handed sweep / no innate spell — unlocks spells via Skill Chests"},
+		"detail":"10 melee damage / two-handed sweep / no innate spell — unlocks spells via Skill Chests"},
 	"shield_buckler": {"name":"Buckler", "short":"Buckler", "kind":"shield", "index":0, "price":90,
 		"category":"shield", "slot":"off",
 		"summary":"A small steel boss for the off hand",

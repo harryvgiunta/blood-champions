@@ -259,18 +259,20 @@ func spawn_blades(count: int = 1) -> int:
 
 
 func _blade_damage() -> float:
-	var base_wep := 24.0
-	if is_instance_valid(actor) and is_instance_valid(actor.get("rig")):
-		base_wep = maxf(12.0, Combat.throw_damage(actor.rig) / Combat.THROW_DAMAGE)
+	var base_wep := 12.0
+	if is_instance_valid(run) and run.has_method("weapon_base_damage") and float(run.weapon_base_damage("right")) > 0.0:
+		base_wep = float(run.weapon_base_damage("right"))
+	elif is_instance_valid(actor) and is_instance_valid(actor.get("rig")):
+		base_wep = maxf(10.0, Combat.throw_damage(actor.rig) / Combat.THROW_DAMAGE)
 	var mult := 1.0
 	if is_instance_valid(run) and run.engine != null:
 		var eff_local_pct: float = float(run.local_phys_pct())
-		base_wep = (base_wep + float(run.local_phys_flat())) * (1.0 + eff_local_pct * 0.65)
+		base_wep = (base_wep + float(run.local_phys_flat())) * (1.0 + eff_local_pct * 0.50)
 		var raw: float = float(run.engine.stat("damage_mult")) + maxf(
 			float(run.engine.stat("melee_damage_mult")),
 			maxf(float(run.engine.stat("spell_damage_mult")), float(run.engine.stat("arrow_damage_mult"))))
-		mult = maxf(0.5, 1.0 + raw * 0.75)
-	return base_wep * (0.36 + 0.05 * float(maxi(0, skill_level - 1))) * mult
+		mult = maxf(0.5, 1.0 + raw * 0.55)
+	return base_wep * (0.22 + 0.03 * float(maxi(0, skill_level - 1))) * mult
 
 
 func step(dt: float) -> void:

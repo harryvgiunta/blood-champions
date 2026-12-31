@@ -239,7 +239,8 @@ func _check_tagged_stats() -> void:
 		"not a sword")
 	engine.add_mod("heavy_robes", 1)
 	check(is_equal_approx(engine.stat("move_mult"), -0.03), "Heavy Robes trades movement for spell power")
-	check(is_equal_approx(engine.stat_for("staff", "spell_damage_mult"), 1.0 / 6.0),
+	var cap_sd := float(ProcEngineScript.TAGGED_CAP["spell_damage_mult"])
+	check(is_equal_approx(engine.stat_for("staff", "spell_damage_mult"), cap_sd * 0.2 / (cap_sd + 0.2)),
 		"the robe's 20 spell power points give a bounded spell bonus")
 	check(engine.stat_for("shield", "passive_block_chance") > 0.0,
 		"Guardian's Instinct reaches a shield")
@@ -342,7 +343,8 @@ func _check_stack_curves() -> void:
 		check(gain > 0.0 and gain < last_gain, "equal family power buys less actual spell damage")
 		previous = damage
 		last_gain = gain
-	check(is_equal_approx(previous, 100.0 * (1.0 + 0.4 / 1.4)),
+	var cap_sp := float(ProcEngineScript.TAGGED_CAP["skill_power"])
+	check(is_equal_approx(previous, 100.0 * (1.0 + cap_sp * 0.4 / (cap_sp + 0.4))),
 		"generic and staff rows use one budget, not multiplied channels")
 	var archer := carrier("bow_short")
 	var bow := RunPlayerScript.new()
@@ -350,14 +352,15 @@ func _check_stack_curves() -> void:
 	check(bow.engine.add_mod("focused_force", 2) and not bow.engine.add_mod("arcane_focus"), "the bow only earns generic power")
 	check(is_equal_approx(float(bow.fire_plan(Vector3.ZERO, Vector3.FORWARD).damage_scale), 1.0), "generic skill power does not improve a basic draw")
 	var bow_skill := float(bow.spell_plan(100.0, "bow").damage)
-	check(is_equal_approx(bow_skill, 100.0 * (1.0 + 0.2 / 1.2)), "the bow gets only generic power")
+	check(is_equal_approx(bow_skill, 100.0 * (1.0 + cap_sp * 0.2 / (cap_sp + 0.2))), "the bow gets only generic power")
 	check(bow.engine.add_mod("spiral_shot") and not caster.engine.add_mod("spiral_shot")
 		and float(bow.fire_plan(Vector3.ZERO, Vector3.FORWARD).damage_scale) > 1.0
 		and float(bow.spell_plan(100.0, "bow").damage) > bow_skill, "Spiral Shot upgrades both kinds of arrow, never staff")
 	bow.free()
 	archer.free()
 	caster.engine.add_mod("heavy_caliber")
-	check(is_equal_approx(float(caster.spell_plan(100.0, "staff").damage), previous + 16.0),
+	check(is_equal_approx(float(caster.spell_plan(100.0, "staff").damage),
+		100.0 * (1.0 + ProcEngineScript.diminish(cap_sp * 0.4 / (cap_sp + 0.4) + 0.16, 0.45, 0.90))),
 		"general weapon power is additive, not a second multiplier on the upgrade")
 	var curves := ProcEngineScript.new(77, 1)
 	for id in ["bloodletting", "whirling_fury", "guardians_instinct", "echo_cast"]:
@@ -395,7 +398,8 @@ func _check_costs_and_counters() -> void:
 	var fighter := RunPlayerScript.new()
 	fighter.bind(sword, null, 2, 2, "sword_short")
 	var bare: float = fighter.engine.melee_damage_multiplier()
-	check(fighter.engine.add_mod("brawler", 3) and is_equal_approx(fighter.engine.melee_damage_multiplier() - bare, 3.0 * (0.30 - 0.12)),
+	check(fighter.engine.add_mod("brawler", 3) and is_equal_approx(fighter.engine.melee_damage_multiplier() - bare,
+		ProcEngineScript.diminish(3.0 * (0.30 - 0.12), 0.45, 0.90)),
 		"three Brawler bonuses and all three global costs are applied to the actual hand")
 	fighter.free()
 	sword.free()

@@ -23,6 +23,7 @@ const Weapons = preload("res://scripts/roguelite/weapon_registry.gd")
 const Mods = preload("res://scripts/roguelite/mod_catalog.gd")
 const AbilityRules = preload("res://scripts/ability_rules.gd")
 const GearStats = preload("res://scripts/roguelite/gear_stats.gd")
+const ItemBases = preload("res://scripts/roguelite/item_bases.gd")
 const LecternTree = preload("res://scripts/roguelite/lectern_tree.gd")
 const ItemPassives = preload("res://scripts/item_passives.gd")
 const State = preload("res://scripts/player_state.gd")
@@ -55,16 +56,16 @@ const MIN_POOL := 25.0
 ## Overheat (upgrade after Ember Edge): +5% attack speed per attack while Ember
 ## Edge is active (20s/stack), starting at 5 max stacks (+2/level, 10 ranks).
 ## Reaching max stacks detonates for 10% self max HP and huge AoE fire damage.
-const OVERHEAT_ATK_PER_STACK := 0.05
+const OVERHEAT_ATK_PER_STACK := 0.03
 const OVERHEAT_STACK_DURATION := 20.0
 const OVERHEAT_BASE_MAX_STACKS := 5
 const OVERHEAT_STACKS_PER_LEVEL := 2
 const OVERHEAT_SELF_HP_FRAC := 0.10
 const OVERHEAT_BASE_RADIUS := 8.5
 ## "The Liar" Legendary Dagger — Uncapped Blade Growth:
-## Every consecutive hit adds +3% weapon length, +3% bleed, and +3% cleave force
+## Every consecutive hit adds +1.5% weapon length, +1.5% bleed, and +1.5% cleave force
 ## for the rest of the wave (no cap).
-const LIAR_GROWTH_PER_HIT := 0.03
+const LIAR_GROWTH_PER_HIT := 0.015
 ## Starting gold price of a Skill Point from the Peddler; doubles with every buy.
 const PEDDLER_SP_BASE_PRICE := 100
 
@@ -323,6 +324,7 @@ func restore_inventory(snapshot: Dictionary) -> bool:
 	var state: Dictionary = snapshot.get("state", {})
 	var main := str(gear.weapon_id)
 	var changed := main != weapon_id
+	var piece_changed := false
 	set_weapon(main)
 	var cap := int(_profile.get("throw_charges", 0))
 	skill_charges = Vector2i(clampi(int(gear.throw_charges), 0, cap), clampi(int(gear.get("skill_f_charges", cap)), 0, cap))
@@ -332,7 +334,7 @@ func restore_inventory(snapshot: Dictionary) -> bool:
 	var next_weapon_piece: Dictionary = gear.get("weapon_piece", {})
 	if next_weapon_piece != weapon_piece:
 		weapon_piece = next_weapon_piece.duplicate(true)
-		changed = true
+		piece_changed = true
 	var next_off_id := str(gear.get("off_weapon_id", ""))
 	if next_off_id != off_weapon_id:
 		off_weapon_id = next_off_id if (is_one_hand_melee_id(next_off_id) or is_shield_id(next_off_id)) else ""
@@ -340,7 +342,7 @@ func restore_inventory(snapshot: Dictionary) -> bool:
 	var next_off_piece: Dictionary = gear.get("off_weapon_piece", {})
 	if next_off_piece != off_weapon_piece:
 		off_weapon_piece = next_off_piece.duplicate(true)
-		changed = true
+		piece_changed = true
 	var worn: Dictionary = gear.armor
 	if worn != armor:
 		armor = worn.duplicate(true)
@@ -360,7 +362,7 @@ func restore_inventory(snapshot: Dictionary) -> bool:
 	var bias_changed := next_bias != practice_bias
 	if bias_changed:
 		practice_bias = next_bias.duplicate()
-	if changed or lectern_changed or sp_changed:
+	if changed or piece_changed or lectern_changed or sp_changed:
 		engine.set_lectern(LecternTree.stat_totals(lectern_ranks))
 		engine.set_worn(worn_all())
 	var levels: Dictionary = upgrades.ability_levels
@@ -415,7 +417,7 @@ func restore_inventory(snapshot: Dictionary) -> bool:
 				body.extra_skills[slot_key] = str(extra[slot_key])
 	var stacks_changed: bool = engine.replace_stacks(upgrades.stacks)
 	# The caller dresses changed gear and refreshes once against the finished rig.
-	if not changed and (stacks_changed or levels_changed or starters_changed or state_changed or lectern_changed or sp_changed or bias_changed):
+	if not changed and (piece_changed or stacks_changed or levels_changed or starters_changed or state_changed or lectern_changed or sp_changed or bias_changed):
 		apply_stats()
 	return changed
 
@@ -519,18 +521,18 @@ func _apply_rate() -> void:
 	var overheat_atk: float = overheat_attack_speed_bonus()
 	var raw_rate: float = base_atk + timed_add + local_attack_speed()
 	var common_rate: float = maxf(EngineScript.MIN_ATTACK_SCALE,
-		(1.0 + EngineScript.diminish(raw_rate, 0.45, 0.65) + overheat_atk) * compact_rate)
-	var want: float = common_rate * float(profile.get("attack_mult", 1.0))
+		(1.0 + EngineScript.diminish(raw_rate, 0.30, 0.45) + overheat_atk) * compact_rate)
+	var want: float = common_rate * float(profile.get("attack_mult", 1.0)) * weapon_base_speed("right")
 	var raw_spell_rate: float = engine.stat("attack_mult") + timed_add + local_attack_speed()
 	rig.run_spell_rate_scale = maxf(EngineScript.MIN_ATTACK_SCALE,
-		(1.0 + EngineScript.diminish(raw_spell_rate, 0.45, 0.65) + overheat_atk) * compact_rate) * float(profile.get("attack_mult", 1.0))
+		(1.0 + EngineScript.diminish(raw_spell_rate, 0.30, 0.45) + overheat_atk) * compact_rate) * float(profile.get("attack_mult", 1.0)) * weapon_base_speed("right")
 	if absf(float(rig.run_rate_scale) - want) > 0.0001:
 		rig.run_rate_scale = want
 	if rig.weapon == "dual":
 		var raw_off_rate: float = base_atk + timed_add + local_attack_speed("left")
 		var off_rate: float = maxf(EngineScript.MIN_ATTACK_SCALE,
-			(1.0 + EngineScript.diminish(raw_off_rate, 0.45, 0.65) + overheat_atk) * compact_rate)
-		rig.run_off_rate_scale = off_rate * float(_melee_profile("left").get("attack_mult", 1.0))
+			(1.0 + EngineScript.diminish(raw_off_rate, 0.30, 0.45) + overheat_atk) * compact_rate)
+		rig.run_off_rate_scale = off_rate * float(_melee_profile("left").get("attack_mult", 1.0)) * weapon_base_speed("left")
 	if profile.get("item_kind") == "bow":
 		var draw := bow_draw_scale()
 		if absf(float(rig.get("bow_draw_scale")) - draw) > 0.0001:
@@ -568,21 +570,26 @@ func _apply_standing_drain(delta: float) -> void:
 			return
 
 
-## Regenerator: a slow mending for the first `regen_window` seconds of a wave, and
-## nothing at all under Bloodthirst, which is the row's whole bargain.
+## Regenerator + PoE standing-regen junk mod: mending during a live wave,
+## suppressed entirely under Bloodthirst.
 func _apply_regen(delta: float) -> void:
 	if engine == null or body == null:
 		return
-	var rate: float = engine.stat("regen_hp_per_s")
-	if rate <= 0.0 or engine.has_flag("bloodthirst"):
+	if engine.has_flag("bloodthirst"):
 		return
 	if director == null or not bool(director.get("wave_active")):
 		return
-	if _level_clock > engine.stat("regen_window"):
-		return
 	if not _flag(body, "alive", true) or _flag(body, "downed", false):
 		return
-	heal(rate * delta)
+	var total_rate := 0.0
+	var rate: float = engine.stat("regen_hp_per_s")
+	if rate > 0.0 and _level_clock <= engine.stat("regen_window"):
+		total_rate += rate
+	var stand: float = engine.stat("standing_regen")
+	if stand > 0.0 and _planted():
+		total_rate += stand
+	if total_rate > 0.0:
+		heal(total_rate * delta)
 
 
 ## The standing aura, the deferred melee wounds and any timed row that has to
@@ -674,6 +681,13 @@ func apply_stats() -> void:
 		body.max_health = pool
 		body.health = minf(float(body.health), pool)
 	body.refresh_stamina_limit()
+	if body.get("combat") != null:
+		var trinket_stagger: float = 1.0
+		if body.has_method("_sync_trinket_limits") and body.get("trinket_stats") is Dictionary:
+			var TrinketStatsScript = load("res://scripts/trinket_stats.gd")
+			if TrinketStatsScript != null:
+				trinket_stagger = float(TrinketStatsScript.stagger_scale(body.trinket_stats))
+		body.combat.stagger_scale = trinket_stagger * stagger_scale_multiplier()
 	_sync_gear_granted_slots()
 	OssuaryChains.trim_of(body, ossuary_chain_cap())
 	if not hand_has_liar("right"):
@@ -795,6 +809,47 @@ func local_crit_chance(hand := "right") -> float:
 	return float(GearStats.local_stats(piece).get("local_crit_chance", 0.0))
 
 
+func weapon_base_damage(hand := "right") -> float:
+	var piece := _weapon_piece_for_hand(hand)
+	if not piece.is_empty():
+		var bd := float(piece.get("base_damage", 0.0))
+		if bd > 0.0:
+			return bd
+		var bid := str(piece.get("base_id", ""))
+		if not bid.is_empty():
+			var b := ItemBases.get_weapon(bid)
+			if not b.is_empty():
+				return float(b.get("base_damage", 0.0))
+	var id := off_weapon_id if hand == "left" else weapon_id
+	if not id.is_empty():
+		var starter := ItemBases.starter_base_for(id)
+		if not starter.is_empty():
+			return float(starter.get("base_damage", 0.0))
+	return 0.0
+
+
+func weapon_base_speed(hand := "right") -> float:
+	var piece := _weapon_piece_for_hand(hand)
+	if not piece.is_empty():
+		var bs := float(piece.get("base_speed", 0.0))
+		if bs > 0.0:
+			return bs
+	return 1.0
+
+
+func weapon_base_crit(hand := "right") -> float:
+	var piece := _weapon_piece_for_hand(hand)
+	if piece.is_empty() or bool(piece.get("starter", false)):
+		return 0.0
+	return maxf(0.0, float(piece.get("base_crit", 0.0)) - 0.05)
+
+
+func stagger_scale_multiplier() -> float:
+	if engine == null:
+		return 1.0
+	return maxf(0.25, 1.0 - clampf(float(engine.stat("stagger_resist")), 0.0, 0.75))
+
+
 func _granted_skills() -> Dictionary:
 	var granted := GearStats.granted_skills(worn_all())
 	if not weapon_id.is_empty():
@@ -831,28 +886,54 @@ func ensure_weapon_piece() -> Dictionary:
 		return weapon_piece
 	if weapon_id.is_empty() or not State.ITEMS.has(weapon_id):
 		return {}
+	var starter := ItemBases.starter_base_for(weapon_id)
 	var implicit := LecternTree.weapon_implicit(weapon_id)
+	var imp_list: Array = []
+	var imp_stats: Dictionary = {}
+	if not starter.is_empty():
+		for imp_raw in starter.get("implicits", []):
+			if imp_raw is Dictionary:
+				imp_list.append((imp_raw as Dictionary).duplicate())
+				var ik := str((imp_raw as Dictionary).get("key", ""))
+				imp_stats[ik] = float(imp_stats.get(ik, 0.0)) + float((imp_raw as Dictionary).get("val", 0.0))
+	if not implicit.is_empty() and implicit.has("stats"):
+		for ik: String in implicit.stats:
+			if not imp_stats.has(ik):
+				imp_stats[ik] = float(implicit.stats[ik])
+				imp_list.append({"key": ik, "val": float(implicit.stats[ik])})
+	var base_name := str(starter.get("name", State.ITEMS[weapon_id].name))
+	var base_dmg := float(starter.get("base_damage", AbilityRules.ITEM_DAMAGE.get(weapon_id, 10.0)))
 	var piece := {
 		"uid": starter_weapon_uid(peer_id, weapon_id),
 		"starter": true,
 		"slot": GearStats.WEAPON_SLOT,
 		"set": -1,
 		"item_id": weapon_id,
-		"name": str(State.ITEMS[weapon_id].name),
-		"base_name": str(State.ITEMS[weapon_id].name),
+		"base_id": str(starter.get("base_id", "")),
+		"base_tier": int(starter.get("tier", 0)),
+		"base_damage": base_dmg,
+		"base_speed": float(starter.get("base_speed", 1.0)),
+		"base_crit": float(starter.get("base_crit", 0.05)),
+		"name": base_name,
+		"base_name": base_name,
+		"ilvl": 1,
 		"level": 1,
-		"tier": 1,
-		"rarity": Mods.RARITY_COMMON,
-		"upgrade_level": 0,
-		"stats": {},
+		"tier": int(starter.get("tier", 0)),
+		"rarity": GearStats.RARITY_NORMAL,
+		"implicits": imp_list,
+		"implicit_stats": imp_stats.duplicate(),
+		"prefixes": [],
+		"suffixes": [],
+		"stats": imp_stats.duplicate(),
+		"reforges": 0,
 	}
-	if not implicit.is_empty():
-		if implicit.has("stats"):
-			piece["implicit_stats"] = (implicit.stats as Dictionary).duplicate()
-			piece["stats"] = (implicit.stats as Dictionary).duplicate()
-		if implicit.has("grants"):
-			piece["grants"] = (implicit.grants as Dictionary).duplicate()
+	if not implicit.is_empty() and implicit.has("grants"):
+		piece["grants"] = (implicit.grants as Dictionary).duplicate()
+	elif not starter.is_empty() and starter.has("grants"):
+		piece["grants"] = (starter.grants as Dictionary).duplicate()
 	weapon_piece = piece
+	if engine != null:
+		engine.set_worn(worn_all())
 	return weapon_piece
 
 
@@ -894,16 +975,12 @@ func peddler_sp_price() -> int:
 
 
 func buy_peddler_skill_point() -> Dictionary:
-	skill_points_earned += 1
-	skill_points_bought += 1
-	var sp := available_skill_points()
-	var next_price := peddler_sp_price()
 	return {
-		"ok": true,
-		"sp": sp,
+		"ok": false,
+		"sp": available_skill_points(),
 		"bought": skill_points_bought,
-		"next_price": next_price,
-		"message": "+1 Skill Point (%d available, press T)  ·  Next SP costs %dg." % [sp, next_price],
+		"next_price": peddler_sp_price(),
+		"message": "Skill Points are only earned from floor chests (1 per floor).",
 	}
 
 
@@ -1008,39 +1085,104 @@ func forge_reforge_cost(piece: Dictionary) -> int:
 	return maxi(5, roundi(float(base) * (1.0 - disc)))
 
 
-func upgrade_equipped_weapon(available_gold: int) -> Dictionary:
-	var piece := ensure_weapon_piece()
+func resolve_craft_piece(target_key: String) -> Dictionary:
+	var key := target_key if not target_key.is_empty() else "main"
+	if key == "main":
+		return ensure_weapon_piece()
+	if key == "off":
+		return off_weapon_piece if (not off_weapon_piece.is_empty() and not off_weapon_id.is_empty()) else {}
+	if armor.has(key) and armor[key] is Dictionary:
+		return armor[key] as Dictionary
+	if packed_armor.has(key) and packed_armor[key] is Dictionary:
+		return packed_armor[key] as Dictionary
+	return {}
+
+
+func _commit_craft_piece(target_key: String, piece: Dictionary) -> void:
+	var key := target_key if not target_key.is_empty() else "main"
+	if key == "main":
+		weapon_piece = piece
+	elif key == "off":
+		off_weapon_piece = piece
+	elif armor.has(key):
+		armor[key] = piece
+	elif packed_armor.has(key):
+		packed_armor[key] = piece
+	if engine != null:
+		engine.set_worn(worn_all())
+	apply_stats()
+
+
+## Ordered list of worn & packed items eligible for inspection in the Peddler Forge tab.
+func craft_targets() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var main_p := ensure_weapon_piece()
+	if not main_p.is_empty():
+		out.append({"key": "main", "label": "MAIN HAND", "slot": GearStats.WEAPON_SLOT, "worn": true, "piece": main_p})
+	if not off_weapon_piece.is_empty() and not off_weapon_id.is_empty():
+		out.append({"key": "off", "label": "OFF HAND", "slot": str(off_weapon_piece.get("slot", "off")), "worn": true, "piece": off_weapon_piece})
+	for slot_key in ["head", "chest", "hands", "legs", "feet", "ring", "neck"]:
+		var p := armor_piece(slot_key)
+		if not p.is_empty():
+			out.append({"key": slot_key, "label": slot_key.to_upper(), "slot": slot_key, "worn": true, "piece": p})
+	var packed_uids: Array[String] = []
+	for uid in packed_armor:
+		packed_uids.append(str(uid))
+	packed_uids.sort()
+	for uid in packed_uids:
+		var p: Dictionary = packed_armor[uid]
+		out.append({"key": uid, "label": "PACK", "slot": str(p.get("slot", "")), "worn": false, "piece": p})
+	return out
+
+
+func upgrade_item_piece(target_key: String, available_gold: int) -> Dictionary:
+	var piece := resolve_craft_piece(target_key)
 	if piece.is_empty():
-		return {"ok": false, "cost": 0, "message": "No weapon equipped."}
+		return {"ok": false, "cost": 0, "message": "Select an item to upgrade."}
+	if GearStats.is_unique_piece(piece):
+		return {"ok": false, "cost": 0, "message": "Uniques cannot be upgraded."}
+	if not GearStats.can_upgrade_piece(piece):
+		return {"ok": false, "cost": 0, "message": "Already at max crafted tier (Rare · 6 mods)."}
 	var cost := forge_upgrade_cost(piece)
 	if cost < 0:
-		return {"ok": false, "cost": 0, "message": "Already forged to maximum (+%d)." % GearStats.MAX_UPGRADE}
+		return {"ok": false, "cost": 0, "message": "Cannot upgrade this item."}
 	if available_gold < cost:
 		return {"ok": false, "cost": cost, "message": "Upgrading costs %d gold." % cost}
-	if not GearStats.upgrade_weapon(piece):
-		return {"ok": false, "cost": 0, "message": "Cannot upgrade this weapon."}
-	weapon_piece = piece
-	if engine != null: engine.set_worn(worn_all())
-	apply_stats()
-	return {"ok": true, "cost": cost, "level": GearStats.upgrade_level(piece),
-		"message": "Forged %s!" % GearStats.display_name(piece)}
+	var updated := piece.duplicate(true)
+	var up_res := GearStats.upgrade_tier(updated, engine.rng)
+	if not bool(up_res.get("ok", false)):
+		return {"ok": false, "cost": 0, "message": "Cannot upgrade this item."}
+	_commit_craft_piece(target_key, updated)
+	var next_r := GearStats.rarity_label(GearStats.normalize_rarity(str(updated.get("rarity", ""))))
+	return {"ok": true, "cost": cost, "rarity": str(updated.get("rarity", "")),
+		"target_key": target_key,
+		"message": "Upgraded to %s: %s (+2 random mods)!" % [next_r, GearStats.display_name(updated)]}
+
+
+func reforge_item_piece(target_key: String, available_gold: int) -> Dictionary:
+	var piece := resolve_craft_piece(target_key)
+	if piece.is_empty():
+		return {"ok": false, "cost": 0, "message": "Select an item to reforge."}
+	if not GearStats.can_reforge_piece(piece):
+		return {"ok": false, "cost": 0, "message": "Uniques cannot be reforged."}
+	var cost := forge_reforge_cost(piece)
+	if cost < 0:
+		return {"ok": false, "cost": 0, "message": "Cannot reforge this item."}
+	if available_gold < cost:
+		return {"ok": false, "cost": cost, "message": "Reforging costs %d gold." % cost}
+	var updated := piece.duplicate(true)
+	GearStats.reforge_item(updated, engine.rng)
+	_commit_craft_piece(target_key, updated)
+	return {"ok": true, "cost": cost, "target_key": target_key,
+		"message": "Reforged %s!" % GearStats.display_name(updated)}
+
+
+func upgrade_equipped_weapon(available_gold: int) -> Dictionary:
+	return upgrade_item_piece("main", available_gold)
 
 
 func reforge_equipped_weapon(available_gold: int) -> Dictionary:
-	var piece := ensure_weapon_piece()
-	if piece.is_empty():
-		return {"ok": false, "cost": 0, "message": "No weapon equipped."}
-	if bool(piece.get("unique", false)):
-		return {"ok": false, "cost": 0, "message": "Uniques cannot be reforged."}
-	var cost := forge_reforge_cost(piece)
-	if available_gold < cost:
-		return {"ok": false, "cost": cost, "message": "Reforging costs %d gold." % cost}
-	GearStats.reforge_weapon(piece, engine.rng)
-	weapon_piece = piece
-	if engine != null: engine.set_worn(worn_all())
-	apply_stats()
-	return {"ok": true, "cost": cost,
-		"message": "Reforged %s!" % GearStats.display_name(piece)}
+	return reforge_item_piece("main", available_gold)
 
 
 func is_skill_unlocked(skill_id: String) -> bool:
@@ -1323,7 +1465,7 @@ func damage_multiplier() -> float:
 		return 1.0
 	var raw: float = engine.stat("damage_mult") \
 		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0)
-	return maxf(0.0, 1.0 + EngineScript.diminish(raw, 0.65, 1.25)) * engine.stat("compact_damage_factor")
+	return maxf(0.0, 1.0 + EngineScript.diminish(raw, 0.45, 0.85)) * engine.stat("compact_damage_factor")
 
 
 func conditional_multiplier() -> float:
@@ -1952,8 +2094,10 @@ func _trigger_overheat_explosion(lv: int) -> void:
 	body.health = maxf(0.0, float(body.health) - self_dmg)
 	DamageNumbers.spawn(body, body.get_aim_position(), self_dmg, true)
 	# 2. Explosion base damage: (weapon_dmg + fire_dmg_from_ember) * level of skill!
-	var base_wep: float = Combat.throw_damage(body.rig) / Combat.THROW_DAMAGE if is_instance_valid(body.rig) else 20.0
-	var eff_local_pct := EngineScript.diminish(local_phys_pct(), 0.55, 0.35)
+	var base_wep: float = weapon_base_damage("right")
+	if base_wep <= 0.0:
+		base_wep = Combat.throw_damage(body.rig) / Combat.THROW_DAMAGE if is_instance_valid(body.rig) else 12.0
+	var eff_local_pct := EngineScript.diminish(local_phys_pct(), 0.40, 0.30)
 	var weapon_dmg: float = (base_wep + local_phys_flat()) * (1.0 + eff_local_pct) * float(_profile.get("damage_mult", 1.0))
 	var edge = body.get("ember_edge")
 	var ember_fire := 0.0
@@ -2022,15 +2166,17 @@ func mace_launch_speed() -> float:
 
 ## True weapon damage of the player's equipped 2H Mace for flying ragdoll collisions.
 func mace_weapon_damage() -> float:
-	var base_wep: float = float(body.rig.swing_damage("right")) if (is_instance_valid(body) and is_instance_valid(body.rig)) else 32.0
+	var base_wep: float = weapon_base_damage("right")
+	if base_wep <= 0.0:
+		base_wep = float(body.rig.swing_damage("right")) if (is_instance_valid(body) and is_instance_valid(body.rig)) else 20.0
 	if engine == null:
 		return base_wep
 	var profile := _melee_profile("right")
 	var raw_off: float = float(engine.stat("damage_mult")) + float(engine.stat("melee_damage_mult")) \
 		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0)
-	var eff_off: float = maxf(0.5, 1.0 + EngineScript.diminish(raw_off, 0.65, 1.35)) \
+	var eff_off: float = maxf(0.5, 1.0 + EngineScript.diminish(raw_off, 0.45, 0.90)) \
 		* float(engine.stat("compact_damage_factor"))
-	var eff_local: float = 1.0 + EngineScript.diminish(local_phys_pct("right"), 0.55, 0.35)
+	var eff_local: float = 1.0 + EngineScript.diminish(local_phys_pct("right"), 0.40, 0.30)
 	return (base_wep + local_phys_flat("right")) * eff_local * eff_off * float(profile.get("damage_mult", 1.0))
 
 
@@ -2186,11 +2332,13 @@ func yeet_meatball(aim_point: Vector3) -> Node3D:
 		return null
 	if is_instance_valid(director) and director.is_client():
 		return null
-	var base_wep: float = Combat.throw_damage(body.rig) / Combat.THROW_DAMAGE if is_instance_valid(body.rig) else 46.0
-	var eff_local_pct := EngineScript.diminish(local_phys_pct(), 0.55, 0.35)
+	var base_wep: float = weapon_base_damage("right")
+	if base_wep <= 0.0:
+		base_wep = Combat.throw_damage(body.rig) / Combat.THROW_DAMAGE if is_instance_valid(body.rig) else 26.0
+	var eff_local_pct := EngineScript.diminish(local_phys_pct(), 0.40, 0.30)
 	var raw_off: float = engine.stat("damage_mult") + engine.stat("melee_damage_mult") \
 		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0)
-	var eff_off: float = maxf(0.5, 1.0 + EngineScript.diminish(raw_off, 0.65, 1.35))
+	var eff_off: float = maxf(0.5, 1.0 + EngineScript.diminish(raw_off, 0.45, 0.90))
 	var blunt_mult: float = 1.0 + Meatball.BLUNT_PER_BODY * float(count)
 	var wep_dmg: float = (base_wep + local_phys_flat()) * (1.0 + eff_local_pct) \
 		* float(_profile.get("damage_mult", 1.0)) * eff_off * blunt_mult
@@ -2331,12 +2479,12 @@ func fire_plan(origin: Vector3, direction: Vector3, damage_only := false, is_cop
 		return {}
 	# A regular draw uses arrow bonuses, not ability-only power.
 	var arrow_power: float = engine.stat_for("bow", "arrow_damage_mult") + engine.stat("arrow_damage_mult")
-	var plan: Dictionary = engine.on_weapon_fire(active_profile(), origin, direction, arrow_power, damage_only, local_crit_chance(), not is_copy)
+	var plan: Dictionary = engine.on_weapon_fire(active_profile(), origin, direction, arrow_power, damage_only, local_crit_chance() + weapon_base_crit("right"), not is_copy)
 	var raw_off: float = engine.stat("damage_mult") + arrow_power \
 		+ (engine.windup_multiplier() - 1.0) + (engine.streak_multiplier() - 1.0) \
 		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0)
-	var eff_off: float = maxf(0.0, 1.0 + EngineScript.diminish(raw_off, 0.65, 1.20)) * engine.stat("compact_damage_factor")
-	var eff_local: float = 1.0 + EngineScript.diminish(local_phys_pct(), 0.55, 0.35)
+	var eff_off: float = maxf(0.0, 1.0 + EngineScript.diminish(raw_off, 0.45, 0.85)) * engine.stat("compact_damage_factor")
+	var eff_local: float = 1.0 + EngineScript.diminish(local_phys_pct(), 0.40, 0.30)
 	var wh_active := warthog_active()
 	var wh_speed := warthog_speed() if wh_active else 0.0
 	var wh_mult := Warthog.speed_damage_multiplier(wh_speed) if wh_active else 1.0
@@ -2382,15 +2530,15 @@ func melee_swing(forward: Vector3, hand := "right", damage_only := false, is_cop
 	if engine == null:
 		return {"crit": false, "damage_scale": 1.0}
 	var profile := _melee_profile(hand)
-	var out: Dictionary = engine.on_melee_swing(profile, forward, damage_only, local_crit_chance(hand))
-	var hand_mult := maxf(0.2, 1.0 + EngineScript.diminish(engine.stat("offhand_damage_mult"), 0.50, 0.45)) if hand == "left" else 1.0
+	var out: Dictionary = engine.on_melee_swing(profile, forward, damage_only, local_crit_chance(hand) + weapon_base_crit(hand))
+	var hand_mult := maxf(0.2, 1.0 + EngineScript.diminish(engine.stat("offhand_damage_mult"), 0.40, 0.35)) if hand == "left" else 1.0
 	var share: float = engine.stat("melee_delay_share")
 	var raw_off: float = engine.stat("damage_mult") + engine.stat("melee_damage_mult") \
 		+ shield_damage_bonus() \
 		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0)
-	var eff_off: float = maxf(0.0, 1.0 + EngineScript.diminish(raw_off, 0.65, 1.35)) \
+	var eff_off: float = maxf(0.0, 1.0 + EngineScript.diminish(raw_off, 0.45, 0.90)) \
 		* engine.stat("compact_damage_factor") * maxf(0.0, 1.0 - share) * float(out.get("crit_mult", 1.0))
-	var eff_local: float = 1.0 + EngineScript.diminish(local_phys_pct(hand), 0.55, 0.35)
+	var eff_local: float = 1.0 + EngineScript.diminish(local_phys_pct(hand), 0.40, 0.30)
 	var meatball_active := hand == "right" and screaming_meatball_active()
 	var meatball_mult := (1.0 + meatball_blunt_bonus()) if meatball_active else 1.0
 	out["damage_add"] = local_phys_flat(hand)
@@ -2442,7 +2590,7 @@ func melee_swing(forward: Vector3, hand := "right", damage_only := false, is_cop
 func spell_plan(base_damage: float, family: String = "staff", _element: String = "") -> Dictionary:
 	if engine == null:
 		return {"damage": base_damage, "crit": false, "proc": 1.0}
-	var rolled: Dictionary = engine.roll_crit()
+	var rolled: Dictionary = engine.roll_crit(weapon_base_crit("right"))
 	var crit := bool(rolled.get("crit", false))
 	# A cast's matching family, global spell rows, and weapon bonuses all add into
 	# ONE unified pool curved smoothly above the knee so late-run spell hits stay bounded.
@@ -2453,7 +2601,7 @@ func spell_plan(base_damage: float, family: String = "staff", _element: String =
 		+ (engine.stat("damage_mult") - penalty) \
 		+ (conditional_multiplier() - 1.0) + (timed_damage_multiplier() - 1.0) \
 		+ _bonus_global("spell_damage_mult") + ossuary_spell_damage_bonus()
-	var mult := maxf(0.0, 1.0 + EngineScript.diminish(raw_spell, 0.65, 1.30) + penalty)
+	var mult := maxf(0.0, 1.0 + EngineScript.diminish(raw_spell, 0.45, 0.90) + penalty)
 	if is_instance_valid(body) and (cue_runner == null or cue_runner == body.get("ability")):
 		record_overheat_attack()
 		proc_spectral_orbit(1)
@@ -2866,6 +3014,12 @@ func filter_incoming(amount: float, source_id: int) -> Dictionary:
 	_execute(answer.get("requests", []))
 	if bool(answer.get("dodged", false)):
 		return answer
+	var thorns := maxf(0.0, float(engine.stat("thorns_flat")))
+	if thorns > 0.0 and is_instance_valid(director) and not director.is_client() \
+			and float(_trigger_cd.get("_thorns_flat", 0.0)) <= 0.0:
+		_trigger_cd["_thorns_flat"] = 0.25
+		if director.has_method("shield_block_thorns"):
+			director.shield_block_thorns(self, thorns, null)
 	var pool_floor := float(engine.stat("max_hp_flat_on_hit"))
 	if pool_floor < 0.0 and body != null:
 		_pool_loss(-pool_floor)

@@ -63,27 +63,31 @@ func setup(scene: Node3D, caster, skill: String, handler, at: Vector3, point: Ve
 	target = at.move_toward(point, MAX_TARGET_DISTANCE)
 	weapon_damage = Combat.throw_damage(actor.rig) / Combat.THROW_DAMAGE
 	if is_instance_valid(run):
+		if run.has_method("weapon_base_damage"):
+			var wep_base := float(run.weapon_base_damage("right"))
+			if wep_base > 0.0:
+				weapon_damage = wep_base
 		_field = run.director.pose_field()
 		var family_bonus := 0.0
-		var cap_extra := 1.25
+		var cap_extra := 0.85
 		var ossuary_bonus: float = float(run.ossuary_spell_damage_bonus()) if run.has_method("ossuary_spell_damage_bonus") else 0.0
 		if id in ["fireball", "fire_ray", "fire_nova", "flame_wall", "meteor", "fire_tornado", "phoenix", "pyromancer", "ember_edge"]:
 			family_bonus = run.engine.stat("spell_damage_mult") + ossuary_bonus
 		elif id in ["bone_spear", "bone_shrapnel", "bone_prison", "soul_harvest", "corpse_explosion", "raise_dead", "summon_demon"]:
 			family_bonus = run.engine.stat("spell_damage_mult") + ossuary_bonus
-			cap_extra = 1.35
+			cap_extra = 0.90
 		elif id in ["arrow_rain", "barrage", "big_arrow"]:
 			family_bonus = run.engine.stat("arrow_damage_mult")
-			cap_extra = 1.20
+			cap_extra = 0.85
 		elif id in ["earthsplitter", "blade_dance", "earthquake", "bladestorm", "whirling_axe", "impale", "shield_ricochet"]:
 			family_bonus = run.engine.stat("melee_damage_mult") + (float(run.shield_damage_bonus()) if run.has_method("shield_damage_bonus") else 0.0)
-			cap_extra = 1.35
+			cap_extra = 0.90
 		var raw_power: float = run.engine.stat("damage_mult") + family_bonus \
 			+ run.engine.stat("throw_damage_mult") \
 			+ (run.conditional_multiplier() - 1.0) + (run.timed_damage_multiplier() - 1.0)
-		_power = maxf(0.0, 1.0 + ProcEngine.diminish(raw_power, 0.65, cap_extra)) \
+		_power = maxf(0.0, 1.0 + ProcEngine.diminish(raw_power, 0.45, cap_extra)) \
 			* run.engine.stat("compact_damage_factor")
-		var eff_local_pct := ProcEngine.diminish(run.local_phys_pct(), 0.55, 0.35)
+		var eff_local_pct := ProcEngine.diminish(run.local_phys_pct(), 0.40, 0.30)
 		weapon_damage = (weapon_damage + run.local_phys_flat()) * (1.0 + eff_local_pct) * float(run.active_profile().get("damage_mult", 1.0))
 	if is_instance_valid(actor) and actor.has_meta(&"copy_damage_dealt_mult"):
 		_power *= float(actor.get_meta(&"copy_damage_dealt_mult"))

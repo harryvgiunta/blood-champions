@@ -216,12 +216,14 @@ var _close_shop: Button
 var _supplies_button: Button
 var _forge_card: Card
 var _forge_controls: VBoxContainer
+var _forge_target := "main"
 var _tab_sparkles: Dictionary = {}  # ShopPage -> TabSparkleOverlay
 var _tab_fx_time := 0.0
 var _lectern: LecternPanel
 var _compare_popup: GearCompare.ComparePopup
 var _gear_choice: Control
 var _gear_choice_serial := 0
+var _gear_choice_slide_sig := ""
 var _gear_choice_pending := false
 var _gear_choice_count := 0
 var _shop_buttons: Array[Button] = []
@@ -1091,9 +1093,11 @@ func open_draft(serial: int, offers: Array, title: String = "REWARD CHEST",
 			or not is_instance_valid(actor) or not actor.alive or actor.downed \
 			or actor.global_position.distance_to(chest.global_position) > director.INTERACT_REACH + 1.0:
 		return
-	if is_instance_valid(_gear_choice) and _gear_choice_serial == serial:
+	var slide_sig := "%d:%s:%s" % [serial, kind, ",".join(offers.map(func(x): return str(x)))]
+	if is_instance_valid(_gear_choice) and _gear_choice_serial == serial and _gear_choice_slide_sig == slide_sig:
 		return
 	close_all()
+	_gear_choice_slide_sig = slide_sig
 	var driver = world.controller
 	driver.cancel_attack()
 	if actor.combat.blocking:
@@ -1393,10 +1397,14 @@ func _open_gear_choice(serial: int, chest: Node3D, offers: Array, title: String,
 			banner_lbl.text = " "
 		card_box.add_child(banner_lbl)
 
-		var meta := "%s  ·  %s  ·  LV %d" % [
-			("UNIQUE" if is_unique else rarity.capitalize()),
-			(GearStats.archetype_label(str(piece.item_id)) + " · T%d" % int(piece.get("tier", 1))) if is_wep else Armor.slot_label(slot_s),
-			int(piece.get("level", 1))]
+		var norm_rar := GearStats.normalize_rarity(rarity)
+		var mod_n := GearStats.explicit_mod_count(piece)
+		var ilvl := int(piece.get("ilvl", piece.get("level", 1)))
+		var meta := "%s  ·  %s  ·  iLvl %d%s" % [
+			GearStats.rarity_label(norm_rar).to_upper(),
+			(GearStats.archetype_label(str(piece.item_id)) + " · T%d" % int(piece.get("base_tier", piece.get("tier", 0)))) if is_wep else Armor.slot_label(slot_s),
+			ilvl,
+			"" if is_unique else "  ·  %d mods" % mod_n]
 		if is_wep:
 			var phys_ln := GearStats.weapon_phys_line(str(piece.get("item_id", "")), piece)
 			if not phys_ln.is_empty():
@@ -1409,7 +1417,7 @@ func _open_gear_choice(serial: int, chest: Node3D, offers: Array, title: String,
 		var terms := "\n".join(GearStats.lines(piece.get("stats", {}), piece))
 		var card := Card.new()
 		card.compose(GearStats.display_name(piece), meta, terms,
-			"legendary" if is_unique else rarity, InventoryArt.item_icon(str(piece.get("item_id", ""))))
+			norm_rar, InventoryArt.item_icon(str(piece.get("item_id", ""))))
 		if is_unique:
 			card.modulate = Color(1.08, 0.96, 0.88)
 		card.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1480,6 +1488,10 @@ func _on_chest_equip(peer: int, serial: int, index: int, uid: String, to_offhand
 		if director.is_client():
 			_gear_choice_pending = true
 			_set_gear_choice_disabled(true)
+		elif res.has("next_slide") and res.next_slide is Dictionary:
+			var ns: Dictionary = res.next_slide
+			open_draft(serial, ns.get("offers", []), str(ns.get("title", "FLOOR REWARDS")),
+				str(ns.get("hint", "")), str(ns.get("kind", "gear")), str(ns.get("tier", "")))
 		else:
 			_close_gear_choice()
 	elif director.prop_for_serial(serial) == null:
@@ -1496,6 +1508,10 @@ func _on_chest_sell(peer: int, serial: int, index: int, uid: String) -> void:
 		if director.is_client():
 			_gear_choice_pending = true
 			_set_gear_choice_disabled(true)
+		elif res.has("next_slide") and res.next_slide is Dictionary:
+			var ns: Dictionary = res.next_slide
+			open_draft(serial, ns.get("offers", []), str(ns.get("title", "FLOOR REWARDS")),
+				str(ns.get("hint", "")), str(ns.get("kind", "gear")), str(ns.get("tier", "")))
 		else:
 			_close_gear_choice()
 	elif director.prop_for_serial(serial) == null:
@@ -1508,6 +1524,7 @@ func _close_gear_choice() -> void:
 		_gear_choice.queue_free()
 	_gear_choice = null
 	_gear_choice_serial = 0
+	_gear_choice_slide_sig = ""
 	_gear_choice_pending = false
 	_gear_choice_count = 0
 
@@ -1733,7 +1750,7 @@ func _draw_shop(page: ShopPage, refreshing: bool = false) -> void:
 		if not refreshing:
 			_shop_scroll.scroll_vertical = 0
 			_overlay_hint.add_theme_color_override("font_color", MUTED)
-			_overlay_hint.text = "Upgrade your equipped weapon (+1..+5) or reforge its random affixes while keeping its +level."
+			_overlay_hint.text = "Pay gold to upgrade any non-Unique item up the rarity ladder (Normal 2 -> Magic 4 -> Rare 6 mods) or reforge all random mods."
 		return
 
 	var tab_key := "weapons" if page == ShopPage.WEAPONS else ("gear" if page == ShopPage.GEAR else "supplies")
@@ -1780,7 +1797,7 @@ func _draw_shop(page: ShopPage, refreshing: bool = false) -> void:
 			ShopPage.GEAR:
 				_overlay_hint.text = "PoE-style gear rolls local weapon stats, global modifiers, luck, and +skill bonuses."
 			ShopPage.SUPPLIES:
-				_overlay_hint.text = "Buy Skill Points (starts at 100g, doubles each purchase), Bandages (Z), Healing Potions (V), and Field Triage."
+				_overlay_hint.text = "Buy Bandages (Z), Healing Potions (V), and Field Triage. Skill Points are earned strictly 1 per floor from your reward chest."
 	_shop_scroll.follow_focus = not refreshing
 	var target: Control = _close_shop
 	if refreshing:
@@ -1804,15 +1821,56 @@ func _draw_forge_tab(runner, peer: int) -> void:
 	_overlay_body.add_child(grid)
 	if not is_instance_valid(runner):
 		return
-	var piece: Dictionary = runner.ensure_weapon_piece()
-	if piece.is_empty():
+	var targets: Array[Dictionary] = runner.craft_targets() if runner.has_method("craft_targets") else []
+	if targets.is_empty():
 		return
+	var selected_entry: Dictionary = {}
+	for entry: Dictionary in targets:
+		if str(entry.key) == _forge_target:
+			selected_entry = entry
+			break
+	if selected_entry.is_empty():
+		selected_entry = targets[0]
+		_forge_target = str(selected_entry.key)
+
+	# Item selector strip: craft ANY equipped or packed item!
+	var strip := HFlowContainer.new()
+	strip.name = "ForgeItemStrip"
+	strip.add_theme_constant_override("h_separation", 6)
+	strip.add_theme_constant_override("v_separation", 6)
+	strip.alignment = FlowContainer.ALIGNMENT_CENTER
+	_overlay_body.add_child(strip)
+	for entry: Dictionary in targets:
+		var tkey := str(entry.key)
+		var tp: Dictionary = entry.piece
+		var trar := GearStats.normalize_rarity(str(tp.get("rarity", GearStats.RARITY_NORMAL)))
+		var btn := Button.new()
+		btn.name = "ForgePick_" + tkey.replace(":", "_")
+		btn.custom_minimum_size = Vector2(118, 32)
+		var short_nm := GearStats.display_name(tp)
+		if short_nm.length() > 16:
+			short_nm = short_nm.substr(0, 15) + "…"
+		btn.text = "%s: %s" % [str(entry.label), short_nm]
+		btn.add_theme_color_override("font_color", GearStats.rarity_color(trar))
+		if tkey == _forge_target:
+			btn.theme_type_variation = &"PrimaryButton"
+		btn.pressed.connect(func() -> void:
+			_forge_target = tkey
+			_draw_shop(ShopPage.FORGE, true))
+		strip.add_child(btn)
+		_shop_buttons.append(btn)
+
+	var piece: Dictionary = selected_entry.piece
 	var purse := int(director.gold())
-	var up_lv := GearStats.upgrade_level(piece)
+	var rarity := GearStats.normalize_rarity(str(piece.get("rarity", GearStats.RARITY_NORMAL)))
+	var is_unique := GearStats.is_unique_piece(piece)
+	var mod_n := GearStats.explicit_mod_count(piece)
+	var ilvl := int(piece.get("ilvl", piece.get("level", 1)))
 	var up_cost := int(runner.forge_upgrade_cost(piece))
 	var rf_cost := int(runner.forge_reforge_cost(piece))
-	var is_unique := bool(piece.get("unique", false))
-	var rarity := str(piece.get("rarity", Mods.RARITY_COMMON))
+	var next_r := GearStats.next_craft_rarity(rarity)
+	var slot_s := str(piece.get("slot", ""))
+	var is_wep := slot_s == GearStats.WEAPON_SLOT
 
 	var box := HBoxContainer.new()
 	box.add_theme_constant_override("separation", 20)
@@ -1820,17 +1878,22 @@ func _draw_forge_tab(runner, peer: int) -> void:
 	_overlay_body.add_child(box)
 
 	var card := Card.new()
-	var meta := "%s  ·  %s  ·  LV %d  ·  +%d / +%d" % [
-		"UNIQUE" if is_unique else rarity.capitalize(),
-		GearStats.archetype_label(str(piece.item_id)),
-		int(piece.get("level", 1)), up_lv, GearStats.MAX_UPGRADE]
-	var forge_phys := GearStats.weapon_phys_line(str(piece.item_id), piece)
-	if not forge_phys.is_empty():
-		meta += "\n" + forge_phys
+	var meta := "%s  ·  %s  ·  iLvl %d%s" % [
+		GearStats.rarity_label(rarity).to_upper(),
+		(GearStats.archetype_label(str(piece.item_id)) + " · T%d" % int(piece.get("base_tier", piece.get("tier", 0)))) if is_wep else Armor.slot_label(slot_s),
+		ilvl,
+		"" if is_unique else "  ·  %d / 6 mods" % mod_n]
+	if is_wep:
+		var forge_phys := GearStats.weapon_phys_line(str(piece.item_id), piece)
+		if not forge_phys.is_empty():
+			meta += "\n" + forge_phys
+	elif slot_s in Armor.SLOTS:
+		meta += "\n%s%% %s guard" % [String.num(Armor.reduction_for(int(piece.get("set", 0)), slot_s) * 100.0, 1),
+			"head" if slot_s == "head" else "body"]
 	var terms := "\n".join(GearStats.lines(piece.get("stats", {}), piece))
 	card.compose(GearStats.display_name(piece), meta, terms,
-		"legendary" if is_unique else rarity, InventoryArt.item_icon(str(piece.get("item_id", ""))))
-	card.custom_minimum_size = Vector2(410, 260)
+		rarity, InventoryArt.item_icon(str(piece.get("item_id", ""))))
+	card.custom_minimum_size = Vector2(420, 285)
 	card.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
 	card.disabled = true
 	box.add_child(card)
@@ -1845,26 +1908,43 @@ func _draw_forge_tab(runner, peer: int) -> void:
 	_forge_controls = controls
 
 	var preview_box := VBoxContainer.new()
-	preview_box.custom_minimum_size.y = 126
+	preview_box.custom_minimum_size.y = 128
 	preview_box.add_theme_constant_override("separation", 6)
 	controls.add_child(preview_box)
-	var preview_head := _ledger_label(preview_box, 20, BRASS,
-		"FORGED TO MAX (+%d)" % GearStats.MAX_UPGRADE if up_cost < 0 else "NEXT UPGRADE (+%d -> +%d)" % [up_lv, up_lv + 1])
+	var next_cnt := GearStats.mod_counts_for_rarity(next_r) if not next_r.is_empty() else Vector2i.ZERO
+	var head_txt := "UNIQUE RELIC (FIXED)" if is_unique else (
+		"MAX CRAFTED TIER (RARE · 6 MODS)" if next_r.is_empty() else
+		"UPGRADE: %s (%d) -> %s (%d MODS)" % [
+			GearStats.rarity_label(rarity).to_upper(), mod_n,
+			GearStats.rarity_label(next_r).to_upper(),
+			next_cnt.x + next_cnt.y])
+	var preview_head := _ledger_label(preview_box, 19, GearStats.rarity_color(next_r) if not next_r.is_empty() else BRASS, head_txt)
 	preview_head.add_theme_font_override("font", Ledger.FONT_DISPLAY)
-	if up_cost >= 0:
-		var delta := GearStats.upgrade_preview(piece)
-		var delta_txt := "\n".join(GearStats.lines(delta))
-		var delta_lbl := _ledger_label(preview_box, 15, Color("7fe39c"), delta_txt)
-		delta_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var preview_body := ""
+	if is_unique:
+		preview_body = "Handcrafted Uniques cannot be tier-upgraded or reforged."
+	elif not next_r.is_empty():
+		preview_body = "• Adds +1 random Prefix & +1 random Suffix weighted by iLvl %d.\n• Preserves all existing implicits & modifiers.\n• Pool includes junk & low-tier rolls — gamble wisely!" % ilvl
+	else:
+		preview_body = "• Rare (Yellow) is the highest crafted tier (3 Prefixes + 3 Suffixes).\n• Use Reforge below to reroll all 6 modifiers at iLvl %d." % ilvl
+	var body_lbl := _ledger_label(preview_box, 14, MUTED, preview_body)
+	body_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 	var up_btn := Button.new()
 	up_btn.name = "ForgeUpgrade"
 	up_btn.custom_minimum_size.y = 44
-	up_btn.text = "MAX UPGRADE REACHED" if up_cost < 0 else "UPGRADE TO +%d  ·  %d GOLD" % [up_lv + 1, up_cost]
-	up_btn.disabled = up_cost < 0 or purse < up_cost
+	if is_unique:
+		up_btn.text = "UNIQUES CANNOT BE UPGRADED"
+		up_btn.disabled = true
+	elif up_cost < 0 or next_r.is_empty():
+		up_btn.text = "MAX CRAFTED TIER (RARE)"
+		up_btn.disabled = true
+	else:
+		up_btn.text = "UPGRADE TO %s (+2 MODS)  ·  %d GOLD" % [GearStats.rarity_label(next_r).to_upper(), up_cost]
+		up_btn.disabled = purse < up_cost
 	if not up_btn.disabled: up_btn.theme_type_variation = &"PrimaryButton"
 	up_btn.pressed.connect(func() -> void:
-		var res: Dictionary = director.forge_upgrade(peer)
+		var res: Dictionary = director.forge_upgrade(peer, _forge_target)
 		_overlay_hint.text = str(res.get("message", ""))
 		_overlay_hint.add_theme_color_override("font_color", Color("7fe39c") if bool(res.get("ok", false)) else Color("e57c6c"))
 		_draw_shop(ShopPage.FORGE, true))
@@ -1877,10 +1957,10 @@ func _draw_forge_tab(runner, peer: int) -> void:
 		rf_btn.text = "UNIQUES CANNOT BE REFORGED"
 		rf_btn.disabled = true
 	else:
-		rf_btn.text = "REFORGE AFFIXES  ·  %d GOLD" % rf_cost
-		rf_btn.disabled = purse < rf_cost
+		rf_btn.text = "REFORGE ALL MODS (%d)  ·  %d GOLD" % [maxi(2, mod_n), rf_cost]
+		rf_btn.disabled = rf_cost < 0 or purse < rf_cost
 	rf_btn.pressed.connect(func() -> void:
-		var res: Dictionary = director.forge_reforge(peer)
+		var res: Dictionary = director.forge_reforge(peer, _forge_target)
 		_overlay_hint.text = str(res.get("message", ""))
 		_overlay_hint.add_theme_color_override("font_color", Color("7fe39c") if bool(res.get("ok", false)) else Color("e57c6c"))
 		_draw_shop(ShopPage.FORGE, true))
@@ -2120,11 +2200,15 @@ func _link_shop_focus(grid: GridContainer) -> void:
 func _gear_card(ware: Dictionary, runner) -> Card:
 	var piece: Dictionary = ware.piece
 	var is_wep := str(piece.get("slot", "")) == GearStats.WEAPON_SLOT
-	var is_unique := str(ware.rarity) == GearStats.RARITY_UNIQUE or bool(piece.get("unique", false))
-	var meta := "%s  ·  %s  ·  LV %d" % [
-		"UNIQUE" if is_unique else str(ware.rarity).capitalize(),
-		(GearStats.archetype_label(str(piece.item_id)) + " · T%d" % int(piece.get("tier", 1))) if is_wep else Armor.slot_label(piece.slot),
-		piece.level]
+	var norm_rar := GearStats.normalize_rarity(str(ware.rarity))
+	var is_unique := norm_rar == GearStats.RARITY_UNIQUE or bool(piece.get("unique", false))
+	var ilvl := int(piece.get("ilvl", piece.get("level", 1)))
+	var mod_n := GearStats.explicit_mod_count(piece)
+	var meta := "%s  ·  %s  ·  iLvl %d%s" % [
+		GearStats.rarity_label(norm_rar).to_upper(),
+		(GearStats.archetype_label(str(piece.item_id)) + " · T%d" % int(piece.get("base_tier", piece.get("tier", 0)))) if is_wep else Armor.slot_label(piece.slot),
+		ilvl,
+		"" if is_unique else "  ·  %d mods" % mod_n]
 	if is_wep:
 		var shop_phys := GearStats.weapon_phys_line(str(piece.item_id), piece)
 		if not shop_phys.is_empty():
@@ -2143,9 +2227,10 @@ func _gear_card(ware: Dictionary, runner) -> Card:
 	if can_auto_dw:
 		meta += "\n⚔ Pairs with %s (Dual Wield)" % GearStats.display_name(runner.ensure_weapon_piece())
 	var terms := "\n".join(GearStats.lines(piece.stats, piece))
+	var norm_ware_rar := GearStats.normalize_rarity(str(ware.rarity))
 	var card := Card.new()
 	card.compose(GearStats.display_name(piece), meta, terms,
-		"legendary" if is_unique else ware.rarity, InventoryArt.item_icon(piece.item_id))
+		norm_ware_rar, InventoryArt.item_icon(piece.item_id))
 	if is_unique:
 		card.modulate = Color(1.08, 0.96, 0.88)
 	var sold := bool(ware.get("sold", false))

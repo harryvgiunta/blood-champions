@@ -49,7 +49,7 @@ func step(c, _dt: float) -> bool:
 			continue
 		if shot.next_burn == 0.0:
 			c.fx("impact", shot.at, Vector3.UP, BLAST, 0.42)
-			c.blast(shot.at, BLAST, c.weapon_damage * (1.4 + 0.12 * c.bonus), "fire")
+			c.blast(shot.at, BLAST, c.weapon_damage * (0.90 + 0.07 * c.bonus), "fire")
 			if not shot.ground.is_finite():
 				_active.remove_at(i)
 				continue
@@ -59,7 +59,7 @@ func step(c, _dt: float) -> bool:
 		# Reacquire occupants on the burn clock, without spawning more effects.
 		var end := shot.impact + BURN
 		while shot.next_burn <= minf(now, end + EPS):
-			c.blast(shot.ground + Vector3.UP * SHELL, PATCH, c.weapon_damage * 0.2, "fire")
+			c.blast(shot.ground + Vector3.UP * SHELL, PATCH, c.weapon_damage * 0.13, "fire")
 			shot.next_burn += BEAT
 		if now >= end:
 			_active.remove_at(i)

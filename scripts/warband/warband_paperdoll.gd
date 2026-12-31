@@ -265,12 +265,14 @@ func refresh() -> void:
 			piece = off_weapon_piece
 		else:
 			piece = armor.get(slot, {})
-		var is_run_rolled := not piece.is_empty() and ((slot != GearStats.WEAPON_SLOT and slot != "off") or not str(piece.get("uid", "")).is_empty())
+		var is_run_rolled := not piece.is_empty() and (not bool(piece.get("starter", false)) or GearStats.explicit_mod_count(piece) > 0) \
+			and ((slot != GearStats.WEAPON_SLOT and slot != "off") or not str(piece.get("uid", "")).is_empty())
 		var source := "run_worn" if is_run_rolled else "worn"
 		var data := _gear_entry(item_id, piece, source, slot)
 		data.caption = Rules.slot_label(slot)
-		data.expected = str(piece.get("uid", item_id))
+		data.expected = str(piece.get("uid", item_id)) if source == "run_worn" else item_id
 		var is_only_starter_main: bool = slot == "main" and bool(piece.get("starter", false)) \
+			and _warband.is_armory_issue(selected_player, slot) \
 			and (not is_instance_valid(run) or run.off_weapon_piece.is_empty() or not bool(run.is_one_hand_melee_id(run.off_weapon_id)))
 		data.can_unequip = not item_id.is_empty() and not Rules.bare_garment(item_id) and (not in_town or slot == "off") and not is_only_starter_main
 		data.can_drop = data.can_unequip and (source == "run_worn" or not _warband.is_armory_issue(selected_player, slot))

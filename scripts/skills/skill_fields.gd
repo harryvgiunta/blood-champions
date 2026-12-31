@@ -129,7 +129,7 @@ func _meteor(c) -> bool:
 		return false
 	c.fx("impact", _start, Vector3.UP, _radius, 0.45)
 	c.fx("ring", _start, Vector3.UP, _radius, 0.32)
-	c.blast(_start + CHEST, _radius, c.weapon_damage * (2.8 + 0.22 * c.bonus), "fire")
+	c.blast(_start + CHEST, _radius, c.weapon_damage * (1.75 + 0.13 * c.bonus), "fire")
 	return true
 
 
@@ -147,7 +147,7 @@ func _rain(c) -> bool:
 		if Vector2(delta.x, delta.z).length_squared() > _radius * _radius or absf(delta.y) > 3.5:
 			continue
 		if c.clear_line(source, point) and c.clear_line(point + Vector3.UP * 1.8, point):
-			c.hit(unit, c.weapon_damage * 0.31)
+			c.hit(unit, c.weapon_damage * 0.20)
 	_next_hit += VOLLEY_TIME
 	return _next_hit >= RAIN_DELAY + _duration - 0.001
 
@@ -173,7 +173,7 @@ func _wall(c) -> bool:
 		if absf(offset.y) <= 1.5 and Vector2(offset.x, offset.z).length_squared() <= 0.8 * 0.8 \
 				and c.clear_line(nearest, point):
 			_contacts[key] = c.elapsed + 0.45
-			c.hit(unit, c.weapon_damage * 0.48, "fire")
+			c.hit(unit, c.weapon_damage * 0.30, "fire")
 	return false
 
 
@@ -200,7 +200,7 @@ func _nova(c, dt: float) -> bool:
 		if distance < inner or distance > outer or not c.clear_line(source, point):
 			continue
 		_contacts[key] = true
-		if c.hit(unit, c.weapon_damage * 1.05, "fire") <= 0.0 or not _movable(unit):
+		if c.hit(unit, c.weapon_damage * 0.68, "fire") <= 0.0 or not _movable(unit):
 			continue
 		# Keep vertical and tangential velocity. Overlapping rings must not
 		# compound an already-fast shove into a launch across the arena.
@@ -228,7 +228,7 @@ func _tornado(c) -> bool:
 		if pull.length_squared() > _radius * _radius or not c.clear_line(source, point):
 			continue
 		if burn:
-			c.hit(unit, c.weapon_damage * 0.32, "fire")
+			c.hit(unit, c.weapon_damage * 0.20, "fire")
 		if not _movable(unit) or unit.get("elite") == true or unit.get("boss") == true \
 				or unit.get("matriarch") == true:
 			continue
@@ -252,7 +252,7 @@ func _erupt(c) -> void:
 		var offset := point - source
 		if absf(offset.y) > 1.7 or Vector2(offset.x, offset.z).length_squared() > _radius * _radius:
 			continue
-		if c.clear_line(source, point) and c.hit(unit, c.weapon_damage * 0.85) > 0.0 and _movable(unit):
+		if c.clear_line(source, point) and c.hit(unit, c.weapon_damage * 0.52) > 0.0 and _movable(unit):
 			_captives.append(unit)
 
 
@@ -304,7 +304,7 @@ func _launch(c) -> void:
 		actor.velocity.y = maxf(actor.velocity.y, 9.5 + 0.25 * c.bonus)
 	c.fx("impact", _start, c.forward, _radius, 0.42)
 	c.fx("ring", _start, c.forward, _radius, 0.28)
-	c.blast(_start + CHEST, _radius, c.weapon_damage * 1.15, "fire")
+	c.blast(_start + CHEST, _radius, c.weapon_damage * 0.75, "fire")
 
 
 func _phoenix(c) -> bool:
@@ -317,5 +317,5 @@ func _phoenix(c) -> bool:
 	var foot: Vector3 = c.ground(actor.global_position - Vector3.UP * 1.2)
 	if foot.is_finite() and c.clear_line(actor.global_position + CHEST, foot + CHEST):
 		c.fx("storm", foot, c.forward, _radius, 0.2)
-		c.blast(foot + CHEST, _radius, c.weapon_damage * 0.36, "fire")
+		c.blast(foot + CHEST, _radius, c.weapon_damage * 0.24, "fire")
 	return false
